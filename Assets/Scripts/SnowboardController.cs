@@ -1,0 +1,502 @@
+using System;
+using UnityEngine;
+
+namespace TrickyLines
+{
+    /// <summary>
+    /// SSX Tricky-inspired arcade snowboard controller:
+    /// responsive edge carving, boost tuck, jump charge/pop, mid-air spin/flip/grab,
+    /// magnetic rail grind snap & balance, and snow spray FX.
+    /// Supports both iPhone MobileTouchHUD inputs and keyboard/gamepad testing in Editor.
+    /// </summary>
+    [RequireComponent(typeof(Rigidbody))]
+    [RequireComponent(typeof(CapsuleCollider))]
+    public class SnowboardController : MonoBehaviour
+    {
+        [Header("Downhill Carving & Speed")]
+        public float baseDownhillSpeed = 24f;
+        public float maxCarveSpeed = 38f;
+        public float boostMaxSpeed = 48f;
+        public float acceleration = 18f;
+        public float carveTurnSpeed = 22f;
+        public float carveTiltAngle = 28f;
+        public float slopeHalfWidth = 22f;
+
+        [Header("Jump & Mid-Air Tricks")]
+        public float minJumpForce = 10.5f;
+        public float maxJumpForce = 16.5f;
+        public float jumpChargeTime = 0.65f;
+        public float coyoteTime = 0.14f;
+        public float airSpinSpeed = 320f;
+        public float airFlipSpeed = 250f;
+        public float extraGravity = 22f;
+
+        [Header("Rail Grind")]
+        public float railSnapRadius = 2.4f;
+        public float grindSpeed = 30f;
+        public float grindBalanceDrift = 0.85f;
+        public float grindBalanceControl = 2.2f;
+
+        [Header("Visuals & FX")]
+        public Transform riderVisualRoot;
+        public ParticleSystem snowSprayFX;
+        public ParticleSystem boostTrailFX;
+
+        // Public state for HUD & Camera
+        public float CurrentSpeedMph => _currentSpeed * 2.23694f;
+        public bool IsGrounded => _isGrounded;
+        public bool IsGrinding => _isGrinding;
+        public bool IsGrabbing => _isGrabbing;
+        public float JumpChargeNormalized => Mathf.Clamp01(_jumpCharge / jumpChargeTime);
+        public float GrindBalance => _grindBalance; // -1..+1
+        public float DistanceDownSlope => transform.position.z;
+        public int TotalScore => _totalScore;
+        public int ComboMultiplier => _comboMultiplier;
+        public bool RaceFinished => _raceFinished;
+        public float RaceTimer => _raceTimer;
+
+        // Events for HUD & UberTrickSystem
+        public event Action<string, int, float> OnTrickLanded; // (trickName, points, trickyGain)
+        public event Action<string> OnWipeout;
+        public event Action<int> OnCheckpointPassed;
+        public event Action<float> OnRaceFinished;
+
+        // Touch / External input overrides (wired by MobileTouchHUD)
+        [HideInInspector] public float touchSteerInput;
+        [HideInInspector] public bool touchJumpHeld;
+        [HideInInspector] public bool touchBoostHeld;
+
+        private Rigidbody _rb;
+        private UberTrickSystem _uberSystem;
+        private RagdollShoveHandler _shoveHandler;
+
+        private float _currentSpeed;
+        private bool _isGrounded;
+        private float _coyoteTimer;
+        private float _jumpCharge;
+        private bool _wasJumpHeld;
+
+        // Mid-air tracking
+        private float _airYawAccum;
+        private float _airPitchAccum;
+        private bool _isGrabbing;
+        private float _grabDuration;
+        private string _activeGrabName = "INDY GRAB";
+
+        // Rail grind state
+        private bool _isGrinding;
+        private Transform _activeRail;
+        private float _grindBalance;
+        private float _grindDuration;
+        private float _railCooldown;
+
+        // Score & Race
+        private int _totalScore;
+        private int _comboMultiplier = 1;
+        private float _comboResetTimer;
+        private bool _raceFinished;
+        private float _raceTimer;
+
+        private void Awake()
+        {
+            _rb = GetComponent<Rigidbody>();
+            _uberSystem = GetComponent<UberTrickSystem>();
+            _shoveHandler = GetComponent<RagdollShoveHandler>();
+
+            _rb.interpolation = RigidbodyInterpolation.Interpolate;
+            _rb.constraints = RigidbodyConstraints.FreezeRotation;
+            _rb.mass = 75f;
+            _currentSpeed = baseDownhillSpeed * 0.5f;
+        }
+
+        private void Update()
+        {
+            if (!_raceFinished)
+            {
+                _raceTimer += Time.deltaTime;
+            }
+
+            if (_railCooldown > 0f) _railCooldown -= Time.deltaTime;
+
+            if (_comboResetTimer > 0f)
+            {
+                _comboResetTimer -= Time.deltaTime;
+                if (_comboResetTimer <= 0f) _comboMultiplier = 1;
+            }
+
+            // Keyboard fallback shortcuts for quick Editor testing
+            if (Input.GetKeyDown(KeyCode.Q)) TriggerShove(-1);
+            if (Input.GetKeyDown(KeyCode.E)) TriggerShove(1);
+            if (Input.GetKeyDown(KeyCode.F) && _uberSystem != null) _uberSystem.TryTriggerUberTrick();
+
+            UpdateJumpAndAirInput();
+            UpdateRiderVisualTilt();
+            UpdateSnowFX();
+        }
+
+        private void FixedUpdate()
+        {
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown)
+            {
+                _currentSpeed = Mathf.MoveTowards(_currentSpeed, 6f, 20f * Time.fixedDeltaTime);
+                return;
+            }
+
+            CheckGround();
+
+            if (_isGrinding)
+            {
+                UpdateRailGrindPhysics();
+                return;
+            }
+
+            float steer = GetSteerInput();
+            bool boosting = IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+
+            float targetSpeed = boosting ? boostMaxSpeed : maxCarveSpeed;
+            if (_raceFinished) targetSpeed = 8f;
+
+            // Carving gently sheds a tiny bit of speed while building snappy lateral grip
+            float carveDrag = Mathf.Abs(steer) * 2.5f;
+            _currentSpeed = Mathf.MoveTowards(_currentSpeed, targetSpeed - carveDrag, acceleration * Time.fixedDeltaTime);
+
+            Vector3 vel = _rb.velocity;
+            vel.z = _currentSpeed;
+            vel.x = Mathf.Lerp(vel.x, steer * carveTurnSpeed, (_isGrounded ? 10f : 3.5f) * Time.fixedDeltaTime);
+
+            // Keep inside banked stadium walls
+            if (transform.position.x < -slopeHalfWidth && vel.x < 0f) vel.x = 0f;
+            if (transform.position.x > slopeHalfWidth && vel.x > 0f) vel.x = 0f;
+
+            if (!_isGrounded)
+            {
+                vel.y -= extraGravity * Time.fixedDeltaTime;
+                TrySnapToNearbyRail();
+            }
+
+            _rb.velocity = vel;
+        }
+
+        private float GetSteerInput()
+        {
+            float kb = Input.GetAxisRaw("Horizontal");
+            return Mathf.Clamp(kb + touchSteerInput, -1f, 1f);
+        }
+
+        private bool IsJumpInputHeld()
+        {
+            return Input.GetKey(KeyCode.Space) || touchJumpHeld;
+        }
+
+        private bool IsBoostInputHeld()
+        {
+            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || touchBoostHeld;
+        }
+
+        private void CheckGround()
+        {
+            bool prevGrounded = _isGrounded;
+            Vector3 origin = transform.position + Vector3.up * 0.6f;
+            _isGrounded = Physics.Raycast(origin, Vector3.down, 1.15f, ~0, QueryTriggerInteraction.Ignore);
+
+            if (_isGrounded)
+            {
+                _coyoteTimer = coyoteTime;
+                if (!prevGrounded)
+                {
+                    ResolveAirLanding();
+                }
+            }
+            else
+            {
+                _coyoteTimer -= Time.fixedDeltaTime;
+            }
+        }
+
+        private void UpdateJumpAndAirInput()
+        {
+            bool jumpHeld = IsJumpInputHeld();
+
+            if (_isGrounded || _coyoteTimer > 0f || _isGrinding)
+            {
+                if (jumpHeld)
+                {
+                    _jumpCharge = Mathf.Min(_jumpCharge + Time.deltaTime, jumpChargeTime);
+                }
+                else if (_wasJumpHeld && _jumpCharge > 0.01f)
+                {
+                    ExecuteJump();
+                }
+            }
+            else
+            {
+                // Mid-air: spin with horizontal steer, grab while holding Jump button!
+                float steer = GetSteerInput();
+                float vInput = Input.GetAxisRaw("Vertical");
+
+                float yawDelta = steer * airSpinSpeed * Time.deltaTime;
+                float pitchDelta = vInput * airFlipSpeed * Time.deltaTime;
+
+                _airYawAccum += yawDelta;
+                _airPitchAccum += pitchDelta;
+
+                if (riderVisualRoot != null)
+                {
+                    riderVisualRoot.Rotate(Vector3.up, yawDelta, Space.Self);
+                    riderVisualRoot.Rotate(Vector3.right, pitchDelta, Space.Self);
+                }
+
+                if (jumpHeld)
+                {
+                    if (!_isGrabbing)
+                    {
+                        _isGrabbing = true;
+                        _activeGrabName = steer < -0.25f ? "METHOD GRAB" : (steer > 0.25f ? "TAIL GRAB" : "INDY GRAB");
+                    }
+                    _grabDuration += Time.deltaTime;
+                }
+                else
+                {
+                    _isGrabbing = false;
+                }
+            }
+
+            _wasJumpHeld = jumpHeld;
+        }
+
+        public void ExecuteJump(float kickerBonus = 1f)
+        {
+            if (_isGrinding)
+            {
+                FinishRailGrind(true);
+            }
+
+            float chargeT = Mathf.Clamp01(_jumpCharge / jumpChargeTime);
+            float jumpImpulse = Mathf.Lerp(minJumpForce, maxJumpForce, chargeT) * kickerBonus;
+
+            Vector3 vel = _rb.velocity;
+            vel.y = jumpImpulse;
+            _rb.velocity = vel;
+
+            _isGrounded = false;
+            _coyoteTimer = 0f;
+            _jumpCharge = 0f;
+            _airYawAccum = 0f;
+            _airPitchAccum = 0f;
+            _grabDuration = 0f;
+            _isGrabbing = false;
+        }
+
+        private void ResolveAirLanding()
+        {
+            float absSpin = Mathf.Abs(_airYawAccum);
+            float absFlip = Mathf.Abs(_airPitchAccum);
+            int spins = Mathf.FloorToInt((absSpin + 60f) / 180f) * 180;
+            int flips = Mathf.FloorToInt((absFlip + 60f) / 360f);
+
+            // Reset visual orientation smoothly back to slope alignment
+            if (riderVisualRoot != null)
+            {
+                riderVisualRoot.localRotation = Quaternion.identity;
+            }
+
+            bool didTrick = spins >= 180 || flips >= 1 || _grabDuration >= 0.25f;
+            if (didTrick)
+            {
+                string label = "";
+                int pts = 0;
+                float trickyGain = 0f;
+
+                if (flips >= 1)
+                {
+                    label += flips > 1 ? $"{flips}X FLIP " : "BACKFLIP ";
+                    pts += flips * 1800;
+                    trickyGain += flips * 22f;
+                }
+                if (spins >= 180)
+                {
+                    label += $"{spins} ";
+                    pts += (spins / 180) * 650;
+                    trickyGain += (spins / 180) * 10f;
+                }
+                if (_grabDuration >= 0.25f)
+                {
+                    label += _activeGrabName;
+                    pts += Mathf.RoundToInt(_grabDuration * 1200f);
+                    trickyGain += Mathf.Min(20f, _grabDuration * 14f);
+                }
+
+                AwardTrick(label.Trim(), pts, trickyGain);
+                _currentSpeed = Mathf.Min(boostMaxSpeed, _currentSpeed + 5f); // Landing boost!
+            }
+
+            _airYawAccum = 0f;
+            _airPitchAccum = 0f;
+            _grabDuration = 0f;
+            _isGrabbing = false;
+        }
+
+        public void AwardTrick(string trickName, int basePoints, float trickyMeterGain)
+        {
+            int finalPoints = basePoints * _comboMultiplier;
+            _totalScore += finalPoints;
+            _comboMultiplier = Mathf.Min(8, _comboMultiplier + 1);
+            _comboResetTimer = 5.5f;
+
+            if (_uberSystem != null)
+            {
+                _uberSystem.AddTrickyCharge(trickyMeterGain);
+            }
+
+            OnTrickLanded?.Invoke(trickName, finalPoints, trickyMeterGain);
+        }
+
+        private void TrySnapToNearbyRail()
+        {
+            if (_railCooldown > 0f || _rb.velocity.y > 4f) return;
+
+            Collider[] hits = Physics.OverlapSphere(transform.position, railSnapRadius);
+            foreach (Collider hit in hits)
+            {
+                if (hit.CompareTag("GrindRail"))
+                {
+                    StartRailGrind(hit.transform);
+                    break;
+                }
+            }
+        }
+
+        private void StartRailGrind(Transform rail)
+        {
+            _isGrinding = true;
+            _activeRail = rail;
+            _grindBalance = UnityEngine.Random.Range(-0.18f, 0.18f);
+            _grindDuration = 0f;
+            _rb.useGravity = false;
+            _rb.velocity = Vector3.zero;
+            if (riderVisualRoot != null) riderVisualRoot.localRotation = Quaternion.Euler(0f, 90f, 0f); // Boardslide!
+        }
+
+        private void UpdateRailGrindPhysics()
+        {
+            if (_activeRail == null)
+            {
+                FinishRailGrind(false);
+                return;
+            }
+
+            _grindDuration += Time.fixedDeltaTime;
+            float steer = GetSteerInput();
+
+            // Natural balance wobble + player counter-steer
+            float wobbleDir = _grindBalance >= 0f ? 1f : -1f;
+            _grindBalance += (wobbleDir * grindBalanceDrift + steer * grindBalanceControl) * Time.fixedDeltaTime;
+
+            // Advance along rail Z
+            Vector3 railPos = _activeRail.position;
+            float halfLen = _activeRail.localScale.z * 0.5f;
+            Vector3 nextPos = transform.position + Vector3.forward * (grindSpeed * Time.fixedDeltaTime);
+            nextPos.x = railPos.x;
+            nextPos.y = railPos.y + 0.95f;
+            _rb.MovePosition(nextPos);
+
+            if (riderVisualRoot != null)
+            {
+                riderVisualRoot.localRotation = Quaternion.Euler(0f, 82f, -_grindBalance * 32f);
+            }
+
+            // Bail off rail if balance exceeds limit
+            if (Mathf.Abs(_grindBalance) >= 1.0f)
+            {
+                FinishRailGrind(false);
+                OnWipeout?.Invoke("RAIL BAIL!");
+                return;
+            }
+
+            // Clean dismount at end of rail
+            if (nextPos.z > railPos.z + halfLen)
+            {
+                FinishRailGrind(true);
+            }
+        }
+
+        private void FinishRailGrind(bool clean)
+        {
+            _isGrinding = false;
+            _activeRail = null;
+            _railCooldown = 0.6f;
+            _rb.useGravity = true;
+            _rb.velocity = new Vector3(0f, clean ? 5f : 1f, grindSpeed);
+
+            if (riderVisualRoot != null) riderVisualRoot.localRotation = Quaternion.identity;
+
+            if (clean && _grindDuration >= 0.35f)
+            {
+                int pts = Mathf.RoundToInt(_grindDuration * 1400f);
+                AwardTrick("50-50 BOARDSLIDE GRIND", pts, Mathf.Min(28f, _grindDuration * 16f));
+            }
+        }
+
+        public void TriggerShove(int direction)
+        {
+            if (_shoveHandler != null)
+            {
+                bool hit = _shoveHandler.TryShoveRival(direction);
+                if (hit)
+                {
+                    AwardTrick(direction < 0 ? "LEFT SHOVE KNOCKDOWN" : "RIGHT SHOVE KNOCKDOWN", 900, 18f);
+                }
+            }
+        }
+
+        private void UpdateRiderVisualTilt()
+        {
+            if (riderVisualRoot == null || !_isGrounded || _isGrinding) return;
+
+            float steer = GetSteerInput();
+            float targetRoll = -steer * carveTiltAngle;
+            float crouchY = -JumpChargeNormalized * 0.25f;
+
+            Quaternion targetRot = Quaternion.Euler(0f, steer * 16f, targetRoll);
+            riderVisualRoot.localRotation = Quaternion.Slerp(riderVisualRoot.localRotation, targetRot, 12f * Time.deltaTime);
+            riderVisualRoot.localPosition = Vector3.Lerp(riderVisualRoot.localPosition, new Vector3(0f, crouchY, 0f), 14f * Time.deltaTime);
+        }
+
+        private void UpdateSnowFX()
+        {
+            if (snowSprayFX != null)
+            {
+                var emission = snowSprayFX.emission;
+                bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f;
+                float carveIntensity = Mathf.Abs(GetSteerInput());
+                emission.rateOverTime = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
+            }
+
+            if (boostTrailFX != null)
+            {
+                var em = boostTrailFX.emission;
+                bool boostActive = IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+                em.rateOverTime = boostActive ? 60f : 0f;
+            }
+        }
+
+        private void OnTriggerEnter(Collider other)
+        {
+            if (other.CompareTag("Kicker"))
+            {
+                ExecuteJump(1.45f);
+            }
+            else if (other.CompareTag("Checkpoint"))
+            {
+                other.enabled = false;
+                AwardTrick("CHECKPOINT BONUS", 1000, 12f);
+                OnCheckpointPassed?.Invoke(_totalScore);
+            }
+            else if (other.CompareTag("FinishGate") && !_raceFinished)
+            {
+                _raceFinished = true;
+                OnRaceFinished?.Invoke(_raceTimer);
+            }
+        }
+    }
+}
