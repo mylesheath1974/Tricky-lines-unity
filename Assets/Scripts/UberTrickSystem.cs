@@ -99,11 +99,12 @@ namespace TrickyLines
 
             float elapsed = 0f;
             Transform vis = _controller != null ? _controller.riderVisualRoot : null;
+            bool animatorDriven = vis != null && vis.GetComponentInChildren<JettAnimatorBridge>() != null;
 
             while (elapsed < uberDurationRealtime)
             {
                 elapsed += Time.unscaledDeltaTime;
-                if (vis != null)
+                if (vis != null && !animatorDriven)
                 {
                     // Dramatic stylized 720 board-whip spin during slow-mo
                     vis.Rotate(Vector3.up, 440f * Time.unscaledDeltaTime, Space.Self);

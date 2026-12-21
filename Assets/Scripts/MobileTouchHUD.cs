@@ -193,8 +193,7 @@ namespace TrickyLines
             MakeHoldButton(canvasObj.transform, "BtnSteerRight", "CARVE ▶", font, new Vector2(0f, 0f), new Vector2(268, 54), new Vector2(190, 140), new Color(0.08f, 0.14f, 0.24f, 0.72f), hud.SetSteerRight);
 
             // Bottom-Right: JUMP/GRAB, SHOVE L/R, and UBER TRICK
-            MakeHoldButton(canvasObj.transform, "BtnJumpGrab", "JUMP /
-GRAB", font, new Vector2(1f, 0f), new Vector2(-54, 54), new Vector2(220, 150), new Color(0.05f, 0.65f, 0.88f, 0.82f), hud.SetJumpHeld);
+            MakeHoldButton(canvasObj.transform, "BtnJumpGrab", "JUMP /\nGRAB", font, new Vector2(1f, 0f), new Vector2(-54, 54), new Vector2(220, 150), new Color(0.05f, 0.65f, 0.88f, 0.82f), hud.SetJumpHeld);
             MakeClickButton(canvasObj.transform, "BtnShoveL", "SHOVE L", font, new Vector2(1f, 0f), new Vector2(-300, 54), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveLeft);
             MakeClickButton(canvasObj.transform, "BtnShoveR", "SHOVE R", font, new Vector2(1f, 0f), new Vector2(-300, 148), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveRight);
 

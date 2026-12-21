@@ -24,8 +24,8 @@ namespace TrickyLines
                 else DestroyImmediate(transform.GetChild(i).gameObject);
             }
 
-            Material snowMat = CreateLitMat("SnowRunMat", new Color(0.92f, 0.96f, 1.0f), 0.72f, 0.0f);
-            Material wallMat = CreateLitMat("BankWallMat", new Color(0.76f, 0.85f, 0.95f), 0.80f, 0.0f);
+            Material snowMat = CreateSnowMat();
+            Material wallMat = CreateSnowMat("BankWallSnowMat", new Color(0.80f, 0.88f, 0.98f), 0.18f);
             Material trussMat = CreateLitMat("MetalTrussMat", new Color(0.14f, 0.16f, 0.21f), 0.40f, 0.75f);
             Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", new Color(0.05f, 0.90f, 1.0f), 2.4f);
             Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", new Color(1.0f, 0.45f, 0.08f), 2.0f);
@@ -222,6 +222,7 @@ namespace TrickyLines
             main.startLifetime = 6f;
             main.startSpeed = 3.5f;
             main.startSize = 0.22f;
+            main.startColor = new Color(0.92f, 0.97f, 1f, 0.85f);
             main.maxParticles = 600;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
@@ -231,6 +232,8 @@ namespace TrickyLines
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = new Vector3(60f, 2f, 600f);
+
+            ApplyUrpParticleMaterial(fxObj.GetComponent<ParticleSystemRenderer>(), new Color(0.92f, 0.97f, 1f, 0.8f));
         }
 
         private static void DestroyCollider(GameObject go)
@@ -239,6 +242,39 @@ namespace TrickyLines
             if (c == null) return;
             if (Application.isPlaying) Destroy(c);
             else DestroyImmediate(c);
+        }
+
+        private static Material CreateSnowMat(string name = "SnowRunMat", Color? color = null, float detail = 0.28f)
+        {
+            Shader snowShader = Shader.Find("TrickyLines/TrickySnowURP");
+            if (snowShader == null)
+            {
+                return CreateLitMat(name, color ?? new Color(0.92f, 0.96f, 1.0f), 0.72f, 0.0f);
+            }
+
+            Material mat = new Material(snowShader) { name = name };
+            Color snowColor = color ?? new Color(0.93f, 0.97f, 1.0f, 1f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", snowColor);
+            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.42f, 0.62f, 0.92f, 1f));
+            if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", new Color(0.55f, 0.88f, 1.0f, 1f));
+            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", 1.35f);
+            if (mat.HasProperty("_DetailStrength")) mat.SetFloat("_DetailStrength", detail);
+            return mat;
+        }
+
+        public static void ApplyUrpParticleMaterial(ParticleSystemRenderer renderer, Color color)
+        {
+            if (renderer == null) return;
+            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                            ?? Shader.Find("Universal Render Pipeline/Particles/Simple Lit")
+                            ?? Shader.Find("Particles/Standard Unlit")
+                            ?? Shader.Find("Sprites/Default");
+            if (shader == null) return;
+
+            Material mat = new Material(shader) { name = "TrickyParticleURP" };
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+            renderer.sharedMaterial = mat;
         }
 
         private static Material CreateLitMat(string name, Color color, float roughness, float metallic)

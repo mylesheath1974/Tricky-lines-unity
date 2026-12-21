@@ -4,6 +4,8 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace TrickyLines.Editor
@@ -11,36 +13,57 @@ namespace TrickyLines.Editor
     /// <summary>
     /// One-click Unity Editor builder:
     /// Menu -> Tricky Lines / Build Gate 1 Vertical Slice
-    /// Auto-configures Jett as Humanoid, builds the 1,200m alpine slope, spawns Jett + snowboard + 5 pack rivals,
-    /// wires URP lighting, snow FX, UberCameraRig, and iPhone touch HUD, and saves Gate1_VerticalSlice.unity.
+    /// Also aliased as Tricky Lines / Build Vertical Slice Scene.
+    /// Auto-configures Jett v2 as Humanoid, builds the 1,200m alpine slope, spawns Jett + 5 pack rivals,
+    /// wires URP neon stadium lighting, snow FX, Animator, UberCameraRig, and iPhone touch HUD.
     /// </summary>
     public static class VerticalSliceSceneBuilder
     {
-        private const string JettFbxPath = "Assets/Characters/Jett/jett_rigged.fbx";
         private const string BoardFbxPath = "Assets/Characters/Jett/jett_board.fbx";
         private const string ScenePath = "Assets/Scenes/Gate1_VerticalSlice.unity";
+        private const string VolumeProfilePath = "Assets/Settings/TrickyStadiumVolume.asset";
 
         [MenuItem("Tricky Lines/Build Gate 1 Vertical Slice")]
         public static void BuildGate1VerticalSlice()
         {
-            // 1. Configure Jett FBX as Unity Humanoid Avatar
-            ConfigureJettHumanoidImport();
+            BuildVerticalSliceInternal();
+        }
+
+        [MenuItem("Tricky Lines/Build Vertical Slice Scene")]
+        public static void BuildVerticalSliceScene()
+        {
+            BuildVerticalSliceInternal();
+        }
+
+        private static void BuildVerticalSliceInternal()
+        {
+            // 1. Configure Jett v2 FBX, URP materials, and Animator Controller
+            JettUrpAssetSetup.EnsureAll();
+            AnimatorControllerAsset controllerAsset = new AnimatorControllerAsset
+            {
+                controller = JettAnimatorControllerBuilder.EnsureController()
+            };
 
             // 2. Create fresh scene
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // 3. Alpine Lighting & Atmosphere
-            SetupAlpineLighting();
+            // 3. Neon stadium lighting, fog, and URP post-processing
+            Volume volume = SetupNeonStadiumLighting();
 
             // 4. Build the 1,200m SSX Vertical Slice Slope
             GameObject slopeObj = new GameObject("VerticalSliceSlope");
             VerticalSliceSlope slope = slopeObj.AddComponent<VerticalSliceSlope>();
             slope.BuildSlopeGeometry();
 
-            // 5. Spawn Jett (Player Rider) + Snowboard + Snow Spray FX
-            GameObject playerObj = CreatePlayerRider();
+            // 5. Spawn Jett (Player Rider) + snowboard + snow spray FX + Animator
+            GameObject playerObj = CreatePlayerRider(controllerAsset.controller);
             SnowboardController controller = playerObj.GetComponent<SnowboardController>();
             UberTrickSystem uber = playerObj.GetComponent<UberTrickSystem>();
+
+            TrickyPostFxPulse pulse = volume.gameObject.AddComponent<TrickyPostFxPulse>();
+            pulse.volume = volume;
+            pulse.controller = controller;
+            pulse.uberSystem = uber;
 
             // 6. Spawn 5 Competitive Pack Rivals at the Start Gate
             SpawnPackRivals(playerObj.transform);
@@ -51,9 +74,14 @@ namespace TrickyLines.Editor
             Camera cam = camObj.AddComponent<Camera>();
             cam.fieldOfView = 68f;
             cam.farClipPlane = 1500f;
-            cam.backgroundColor = new Color(0.14f, 0.28f, 0.48f);
+            cam.backgroundColor = new Color(0.07f, 0.10f, 0.22f);
             cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.allowHDR = true;
             camObj.AddComponent<AudioListener>();
+
+            UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
+            camData.renderPostProcessing = true;
+            camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
 
             UberCameraRig camRig = camObj.AddComponent<UberCameraRig>();
             camRig.target = playerObj.transform;
@@ -79,72 +107,129 @@ namespace TrickyLines.Editor
             EditorUtility.DisplayDialog(
                 "Tricky Lines — Gate 1 Ready!",
                 "Gate 1 Vertical Slice built cleanly at Assets/Scenes/Gate1_VerticalSlice.unity.\n\n" +
-                "• Jett configured as Humanoid with his snowboard\n" +
+                "• Jett v2 Humanoid + 6 animation clips + URP Lit materials\n" +
+                "• Sparkling snow shader, neon stadium lighting, ACES/Bloom post\n" +
                 "• 5 Pack Rivals + 1,200m alpine slope + kickers + grind rails\n" +
                 "• iPhone Touch HUD + Keyboard test controls (A/D, Space, Q/E, F)\n\n" +
                 "Press Play to test right now, or File → Build Settings → iOS to deploy to your iPhone!",
                 "Let's Ride!");
         }
 
-        private static void ConfigureJettHumanoidImport()
+        private struct AnimatorControllerAsset
         {
-            ModelImporter importer = AssetImporter.GetAtPath(JettFbxPath) as ModelImporter;
-            if (importer == null)
-            {
-                Debug.LogWarning($"[Tricky Lines] Could not find {JettFbxPath} yet — Unity may still be importing assets.");
-                return;
-            }
-
-            bool changed = false;
-            if (importer.animationType != ModelImporterAnimationType.Human)
-            {
-                importer.animationType = ModelImporterAnimationType.Human;
-                changed = true;
-            }
-            if (importer.materialLocation != ModelImporterMaterialLocation.InPrefab)
-            {
-                importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
-                changed = true;
-            }
-
-            if (changed)
-            {
-                importer.SaveAndReimport();
-                Debug.Log("[Tricky Lines] Configured Jett FBX as Unity Humanoid Avatar.");
-            }
+            public UnityEditor.Animations.AnimatorController controller;
         }
 
-        private static void SetupAlpineLighting()
+        private static Volume SetupNeonStadiumLighting()
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.55f, 0.74f, 0.96f);
-            RenderSettings.ambientEquatorColor = new Color(0.38f, 0.46f, 0.58f);
-            RenderSettings.ambientGroundColor = new Color(0.22f, 0.28f, 0.36f);
+            RenderSettings.ambientSkyColor = new Color(0.22f, 0.34f, 0.62f);
+            RenderSettings.ambientEquatorColor = new Color(0.18f, 0.16f, 0.32f);
+            RenderSettings.ambientGroundColor = new Color(0.08f, 0.10f, 0.18f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.68f, 0.82f, 0.95f);
-            RenderSettings.fogDensity = 0.0018f;
+            RenderSettings.fogColor = new Color(0.16f, 0.22f, 0.42f);
+            RenderSettings.fogDensity = 0.0024f;
 
-            // Crisp alpine sun
             GameObject sunObj = new GameObject("AlpineSunLight");
             Light sun = sunObj.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.45f;
-            sun.color = new Color(1.0f, 0.96f, 0.90f);
+            sun.intensity = 1.15f;
+            sun.color = new Color(0.72f, 0.84f, 1.0f);
             sun.shadows = LightShadows.Soft;
-            sunObj.transform.rotation = Quaternion.Euler(42f, -32f, 0f);
+            sunObj.transform.rotation = Quaternion.Euler(28f, -38f, 0f);
 
-            // Stylized cyan rim fill light
             GameObject rimObj = new GameObject("CyanRimLight");
             Light rim = rimObj.AddComponent<Light>();
             rim.type = LightType.Directional;
-            rim.intensity = 0.45f;
-            rim.color = new Color(0.20f, 0.85f, 1.0f);
+            rim.intensity = 0.72f;
+            rim.color = new Color(0.18f, 0.88f, 1.0f);
             rim.shadows = LightShadows.None;
-            rimObj.transform.rotation = Quaternion.Euler(22f, 148f, 0f);
+            rimObj.transform.rotation = Quaternion.Euler(18f, 152f, 0f);
+
+            GameObject purpleObj = new GameObject("PurpleAccentLight");
+            Light purple = purpleObj.AddComponent<Light>();
+            purple.type = LightType.Directional;
+            purple.intensity = 0.48f;
+            purple.color = new Color(0.72f, 0.28f, 1.0f);
+            purple.shadows = LightShadows.None;
+            purpleObj.transform.rotation = Quaternion.Euler(12f, 48f, 0f);
+
+            CreateStadiumPointLight("CyanStadiumFill_L", new Vector3(-18f, 8f, 40f), new Color(0.15f, 0.85f, 1f), 3.2f, 28f);
+            CreateStadiumPointLight("PurpleStadiumFill_R", new Vector3(18f, 8f, 80f), new Color(0.75f, 0.28f, 1f), 2.8f, 28f);
+            CreateStadiumPointLight("CyanStadiumFill_Mid", new Vector3(0f, 10f, 420f), new Color(0.20f, 0.80f, 1f), 3.0f, 36f);
+
+            return CreatePostProcessVolume();
         }
 
-        private static GameObject CreatePlayerRider()
+        private static void CreateStadiumPointLight(string name, Vector3 pos, Color color, float intensity, float range)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.position = pos;
+            Light light = go.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = color;
+            light.intensity = intensity;
+            light.range = range;
+            light.shadows = LightShadows.None;
+        }
+
+        private static Volume CreatePostProcessVolume()
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/Settings"))
+            {
+                AssetDatabase.CreateFolder("Assets", "Settings");
+            }
+
+            VolumeProfile profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(profile, VolumeProfilePath);
+            }
+
+            Tonemapping tone = GetOrAdd<Tonemapping>(profile);
+            tone.active = true;
+            tone.mode.Override(TonemappingMode.ACES);
+
+            Bloom bloom = GetOrAdd<Bloom>(profile);
+            bloom.active = true;
+            bloom.threshold.Override(0.82f);
+            bloom.intensity.Override(0.38f);
+            bloom.scatter.Override(0.62f);
+            bloom.tint.Override(new Color(0.85f, 0.95f, 1f));
+
+            Vignette vignette = GetOrAdd<Vignette>(profile);
+            vignette.active = true;
+            vignette.intensity.Override(0.24f);
+            vignette.smoothness.Override(0.42f);
+            vignette.color.Override(new Color(0.04f, 0.05f, 0.10f));
+
+            ChromaticAberration chroma = GetOrAdd<ChromaticAberration>(profile);
+            chroma.active = true;
+            chroma.intensity.Override(0.04f);
+
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
+
+            GameObject volObj = new GameObject("TrickyStadiumVolume");
+            Volume volume = volObj.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = 1f;
+            volume.sharedProfile = profile;
+            return volume;
+        }
+
+        private static T GetOrAdd<T>(VolumeProfile profile) where T : VolumeComponent
+        {
+            if (!profile.TryGet(out T component))
+            {
+                component = profile.Add<T>(true);
+            }
+            return component;
+        }
+
+        private static GameObject CreatePlayerRider(RuntimeAnimatorController animatorController)
         {
             GameObject player = new GameObject("Jett_Player");
             player.transform.position = new Vector3(0f, 1.1f, 0f);
@@ -161,61 +246,185 @@ namespace TrickyLines.Editor
             UberTrickSystem uber = player.AddComponent<UberTrickSystem>();
             RagdollShoveHandler shove = player.AddComponent<RagdollShoveHandler>();
 
-            // Visual root for carving tilt, grabs, spins, and tumble
             GameObject visRoot = new GameObject("RiderVisualRoot");
             visRoot.transform.SetParent(player.transform, false);
             ctrl.riderVisualRoot = visRoot.transform;
             shove.visualRoot = visRoot.transform;
 
-            // Instantiate Jett Humanoid FBX (rotated sideways for snowboard stance facing downhill +Z)
-            GameObject jettPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(JettFbxPath);
+            string jettPath = JettUrpAssetSetup.ResolveJettFbxPath();
+            bool usingV2 = jettPath.EndsWith("jett_rigged_v2.fbx");
+            GameObject jettPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(jettPath);
+            GameObject jettInst = null;
             if (jettPrefab != null)
             {
-                GameObject jettInst = (GameObject)PrefabUtility.InstantiatePrefab(jettPrefab, visRoot.transform);
+                jettInst = (GameObject)PrefabUtility.InstantiatePrefab(jettPrefab, visRoot.transform);
                 jettInst.name = "Jett_Model";
                 jettInst.transform.localPosition = new Vector3(0f, 0.06f, 0f);
                 jettInst.transform.localRotation = Quaternion.Euler(0f, -72f, 0f);
+
+                Texture2D diffuse = JettUrpAssetSetup.LoadDiffuse();
+                Texture2D boardBase = JettUrpAssetSetup.LoadBoardBase();
+                JettUrpMaterialBinder binder = jettInst.AddComponent<JettUrpMaterialBinder>();
+                binder.bodyDiffuse = diffuse;
+                binder.boardBase = boardBase;
+                ApplyEditorUrpMaterials(jettInst);
+
+                Animator animator = jettInst.GetComponent<Animator>();
+                if (animator == null) animator = jettInst.AddComponent<Animator>();
+                animator.runtimeAnimatorController = animatorController;
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+                JettAnimatorBridge bridge = jettInst.AddComponent<JettAnimatorBridge>();
+                bridge.animator = animator;
+                bridge.controller = ctrl;
+                bridge.uberSystem = uber;
+                bridge.shoveHandler = shove;
             }
             else
             {
-                // Clean fallback capsule if FBX hasn't finished importing
                 GameObject cap = GameObject.CreatePrimitive(PrimitiveType.Capsule);
                 cap.transform.SetParent(visRoot.transform, false);
                 cap.transform.localPosition = new Vector3(0f, 1f, 0f);
                 Object.DestroyImmediate(cap.GetComponent<Collider>());
             }
 
-            // Instantiate Jett's Twin-Tip Snowboard under his boots
-            GameObject boardPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BoardFbxPath);
-            if (boardPrefab != null)
+            // v2 already includes the twin-tip board. Keep the separate v1 board as a fallback.
+            if (!usingV2 || jettInst == null || !HasEmbeddedBoard(jettInst.transform))
             {
-                GameObject boardInst = (GameObject)PrefabUtility.InstantiatePrefab(boardPrefab, visRoot.transform);
-                boardInst.name = "Jett_Snowboard";
-                boardInst.transform.localPosition = new Vector3(0f, 0.02f, 0f);
-                boardInst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                GameObject boardPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BoardFbxPath);
+                if (boardPrefab != null)
+                {
+                    GameObject boardInst = (GameObject)PrefabUtility.InstantiatePrefab(boardPrefab, visRoot.transform);
+                    boardInst.name = "Jett_Snowboard";
+                    boardInst.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+                    boardInst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                }
             }
 
-            // Snow spray & boost trail particle emitters
-            ctrl.snowSprayFX = CreateSprayEmitter(visRoot.transform, "SnowSprayFX", Color.white, new Vector3(0f, 0.1f, -0.6f));
-            ctrl.boostTrailFX = CreateSprayEmitter(visRoot.transform, "BoostTrailFX", new Color(0.05f, 0.90f, 1f), new Vector3(0f, 0.6f, -0.8f));
+            ctrl.snowSprayFX = CreateSprayEmitter(
+                visRoot.transform,
+                "SnowSprayFX",
+                new Color(0.92f, 0.97f, 1f, 0.9f),
+                new Vector3(0f, 0.1f, -0.6f),
+                false);
+            ctrl.boostTrailFX = CreateSprayEmitter(
+                visRoot.transform,
+                "BoostTrailFX",
+                new Color(0.15f, 0.85f, 1f, 0.95f),
+                new Vector3(0f, 0.55f, -0.85f),
+                true);
 
             return player;
         }
 
-        private static ParticleSystem CreateSprayEmitter(Transform parent, string name, Color color, Vector3 localPos)
+        private static bool HasEmbeddedBoard(Transform root)
+        {
+            Transform[] children = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                if (children[i].name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void ApplyEditorUrpMaterials(GameObject jettInst)
+        {
+            Renderer[] renderers = jettInst.GetComponentsInChildren<Renderer>(true);
+            foreach (Renderer renderer in renderers)
+            {
+                Material[] shared = renderer.sharedMaterials;
+                Material[] next = new Material[shared.Length];
+                for (int i = 0; i < shared.Length; i++)
+                {
+                    string key = ((renderer.name ?? string.Empty) + " " + (shared[i] != null ? shared[i].name : string.Empty)).ToLowerInvariant();
+                    string asset = "Jett_Body_URP";
+                    if (key.Contains("mirror") || key.Contains("lens")) asset = "Jett_Goggles_MirrorLens_URP";
+                    else if (key.Contains("strap")) asset = "Jett_Goggles_Strap_URP";
+                    else if (key.Contains("goggle") || key.Contains("frame")) asset = "Jett_Goggles_Frame_URP";
+                    else if (key.Contains("base")) asset = "Jett_Board_Base_URP";
+                    else if (key.Contains("bind")) asset = "Jett_Board_Bindings_URP";
+                    else if (key.Contains("cyan") || key.Contains("accent")) asset = "Jett_Board_CyanAccent_URP";
+                    else if (key.Contains("board") || key.Contains("topsheet")) asset = "Jett_Board_Topsheet_URP";
+
+                    Material mapped = JettUrpAssetSetup.LoadMaterial(asset);
+                    next[i] = mapped != null ? mapped : shared[i];
+                }
+                renderer.sharedMaterials = next;
+            }
+        }
+
+        private static ParticleSystem CreateSprayEmitter(Transform parent, string name, Color color, Vector3 localPos, bool boostTrail)
         {
             GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
+
             var main = ps.main;
-            main.startLifetime = 0.55f;
-            main.startSpeed = 4.5f;
-            main.startSize = 0.28f;
+            main.startLifetime = boostTrail ? 0.42f : 0.62f;
+            main.startSpeed = boostTrail ? 2.4f : 5.2f;
+            main.startSize = boostTrail ? 0.22f : 0.30f;
             main.startColor = color;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = boostTrail ? 180 : 240;
+            main.gravityModifier = boostTrail ? 0.05f : 0.55f;
+
             var em = ps.emission;
             em.rateOverTime = 0f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = boostTrail ? 12f : 28f;
+            shape.radius = boostTrail ? 0.08f : 0.18f;
+
+            var vel = ps.velocityOverLifetime;
+            vel.enabled = true;
+            vel.space = ParticleSystemSimulationSpace.Local;
+            vel.z = boostTrail ? -3.5f : -1.4f;
+            vel.y = boostTrail ? 0.4f : 1.1f;
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.55f, 1f, boostTrail ? 0.05f : 1.15f));
+
+            var col = ps.colorOverLifetime;
+            col.enabled = true;
+            Gradient gradient = new Gradient();
+            if (boostTrail)
+            {
+                gradient.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(0.15f, 0.95f, 1f), 0f),
+                        new GradientColorKey(new Color(0.95f, 0.25f, 0.85f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.95f, 0f),
+                        new GradientAlphaKey(0f, 1f)
+                    });
+            }
+            else
+            {
+                gradient.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(Color.white, 0f),
+                        new GradientColorKey(new Color(0.78f, 0.90f, 1f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.9f, 0f),
+                        new GradientAlphaKey(0f, 1f)
+                    });
+            }
+            col.color = gradient;
+
+            VerticalSliceSlope.ApplyUrpParticleMaterial(go.GetComponent<ParticleSystemRenderer>(), color);
             return ps;
         }
 
@@ -261,7 +470,6 @@ namespace TrickyLines.Editor
                 ai.visualRoot = vis.transform;
                 shove.visualRoot = vis.transform;
 
-                // Distinct high-contrast rival silhouette + board
                 GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
                 body.transform.SetParent(vis.transform, false);
                 body.transform.localPosition = new Vector3(0f, 1.0f, 0f);
@@ -270,6 +478,11 @@ namespace TrickyLines.Editor
                 Material mat = new Material(shader);
                 if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", colors[i]);
                 else mat.color = colors[i];
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.EnableKeyword("_EMISSION");
+                    mat.SetColor("_EmissionColor", colors[i] * 0.35f);
+                }
                 body.GetComponent<Renderer>().sharedMaterial = mat;
 
                 GameObject board = GameObject.CreatePrimitive(PrimitiveType.Cube);
