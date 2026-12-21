@@ -47,6 +47,9 @@ namespace TrickyLines
         public bool IsGrounded => _isGrounded;
         public bool IsGrinding => _isGrinding;
         public bool IsGrabbing => _isGrabbing;
+        public bool IsAirborne => !_isGrounded && !_isGrinding;
+        public bool IsBoosting => IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+        public float CurrentSteerInput => GetSteerInput();
         public float JumpChargeNormalized => Mathf.Clamp01(_jumpCharge / jumpChargeTime);
         public float GrindBalance => _grindBalance; // -1..+1
         public float DistanceDownSlope => transform.position.z;
@@ -60,6 +63,7 @@ namespace TrickyLines
         public event Action<string> OnWipeout;
         public event Action<int> OnCheckpointPassed;
         public event Action<float> OnRaceFinished;
+        public event Action<int> OnShoveStarted;
 
         // Touch / External input overrides (wired by MobileTouchHUD)
         [HideInInspector] public float touchSteerInput;
@@ -374,7 +378,12 @@ namespace TrickyLines
             _grindDuration = 0f;
             _rb.useGravity = false;
             _rb.velocity = Vector3.zero;
-            if (riderVisualRoot != null) riderVisualRoot.localRotation = Quaternion.Euler(0f, 90f, 0f); // Boardslide!
+            if (riderVisualRoot != null)
+            {
+                riderVisualRoot.localRotation = HasJettAnimator()
+                    ? Quaternion.identity
+                    : Quaternion.Euler(0f, 90f, 0f); // Boardslide fallback when no clip is bound
+            }
         }
 
         private void UpdateRailGrindPhysics()
@@ -402,7 +411,9 @@ namespace TrickyLines
 
             if (riderVisualRoot != null)
             {
-                riderVisualRoot.localRotation = Quaternion.Euler(0f, 82f, -_grindBalance * 32f);
+                riderVisualRoot.localRotation = HasJettAnimator()
+                    ? Quaternion.Euler(0f, 0f, -_grindBalance * 18f)
+                    : Quaternion.Euler(0f, 82f, -_grindBalance * 32f);
             }
 
             // Bail off rail if balance exceeds limit
@@ -439,6 +450,7 @@ namespace TrickyLines
 
         public void TriggerShove(int direction)
         {
+            OnShoveStarted?.Invoke(direction);
             if (_shoveHandler != null)
             {
                 bool hit = _shoveHandler.TryShoveRival(direction);
@@ -454,7 +466,8 @@ namespace TrickyLines
             if (riderVisualRoot == null || !_isGrounded || _isGrinding) return;
 
             float steer = GetSteerInput();
-            float targetRoll = -steer * carveTiltAngle;
+            float tiltScale = HasJettAnimator() ? 0.28f : 1f;
+            float targetRoll = -steer * carveTiltAngle * tiltScale;
             float crouchY = -JumpChargeNormalized * 0.25f;
 
             Quaternion targetRot = Quaternion.Euler(0f, steer * 16f, targetRoll);
@@ -475,9 +488,14 @@ namespace TrickyLines
             if (boostTrailFX != null)
             {
                 var em = boostTrailFX.emission;
-                bool boostActive = IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
-                em.rateOverTime = boostActive ? 60f : 0f;
+                bool boostActive = IsBoosting;
+                em.rateOverTime = boostActive ? 78f : 0f;
             }
+        }
+
+        private bool HasJettAnimator()
+        {
+            return riderVisualRoot != null && riderVisualRoot.GetComponentInChildren<JettAnimatorBridge>() != null;
         }
 
         private void OnTriggerEnter(Collider other)
