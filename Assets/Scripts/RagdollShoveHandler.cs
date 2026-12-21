@@ -18,6 +18,7 @@ namespace TrickyLines
         public Transform visualRoot;
 
         public bool IsKnockedDown => _isKnockedDown;
+        public event System.Action OnKnockedDown;
 
         private Rigidbody _rb;
         private float _lastShoveTime = -10f;
@@ -79,6 +80,7 @@ namespace TrickyLines
         private IEnumerator KnockdownRoutine(Vector3 impulse)
         {
             _isKnockedDown = true;
+            OnKnockedDown?.Invoke();
 
             if (_rb != null)
             {

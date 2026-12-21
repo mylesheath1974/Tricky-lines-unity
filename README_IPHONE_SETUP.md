@@ -17,13 +17,15 @@ Your Gate 1 Unity URP Mobile project is scaffolded and ready with Jett v2's upgr
      - Configures `jett_rigged_v2.fbx` as a **Humanoid** Avatar and imports `Idle_Lounge`, `Carve_Flow`, `Jump_Indy_Grab`, `Uber_Superman`, `Rail_Grind_Balance`, and `Shove_Check`
      - Builds `JettAnimator.controller` and binds `JettAnimatorBridge`
      - Applies URP Lit materials for Jett's jacket, mirrored cyan goggles, and cyan/white board base
-     - Builds the sparkling snow slope, neon stadium lighting, ACES/Bloom/Vignette post, carve spray, and Uber cyan/magenta trail
+     - Builds the sparkling snow slope, aurora alpine skybox, snow-capped pines, cliff walls, neon stadium props, fireworks, ACES/Bloom/Vignette post, carve spray, and Uber cyan/magenta trail
+     - Wires arcade camera juice (speed/Uber FOV, big-air pull-back, landing punch, hit-stop, radial speed lines) plus bold SSX trick popups
      - Places Jett + 5 pack rivals and the iPhone touch HUD
 
 3. **Test Right Away in Unity Editor (Play Mode)**
    - Press **Play** (▶).
    - **Keyboard test controls:** `A / D` (or Left/Right) to carve & spin, hold & release `Space` to charge jump (hold `Space` in mid-air to Grab), `Q / E` to Shove rivals left/right, `Shift` to Boost, and `F` when the **TRICKY** bar is full to fire a **0.35x slow-mo Uber Trick**.
    - Jett should idle/carve on snow, grab in the air, Superman during Uber, balance on rails, and play the shove check when you swipe a rival.
+   - Watch for aurora sky, neon arches, trick callouts (`INDY GRAB`, `RAIL GRIND!`, `SHOVE KO!`, `TRICKY!`), speed-line FOV kick, and finish-line fireworks.
 
 4. **Switch Platform to iOS & Export Xcode Project**
    - Go to **`File → Build Settings → iOS → Switch Platform`**.
@@ -39,6 +41,11 @@ Your Gate 1 Unity URP Mobile project is scaffolded and ready with Jett v2's upgr
 - `Assets/Characters/Jett/jett_diffuse_v2.png` & `jett_board_base_v2.png` — 1024 body diffuse + cyan/white board-base graphic
 - `Assets/Characters/Jett/jett_rigged.fbx` & `jett_board.fbx` — v1 fallback assets kept so older references stay intact
 - `Assets/Shaders/TrickySnowURP.shader` — Mobile URP sparkling snow shader
+- `Assets/Shaders/TrickyAlpineSkyboxURP.shader` — Procedural midnight aurora alpine skybox
+- `Assets/Scripts/CourseArtDressing.cs` — Procedural pines, cliffs, mountains, neon gates/arches/banners
+- `Assets/Scripts/ArcadeCameraJuice.cs` — Speed/Uber FOV, big-air framing, landing punch, hit-stop, speed lines
+- `Assets/Scripts/TrickPopupHUD.cs` — SSX-style arcade trick callouts and combo feedback
+- `Assets/Scripts/TrickyFireworksDirector.cs` — Uber and finish-line firework bursts
 - `Assets/Scripts/JettAnimatorBridge.cs` — Crossfades Jett's clips from live ride state
 - `Assets/Scripts/SnowboardController.cs` — Carving, boost, jump charge, mid-air spins/flips/grabs, rail grind snap & balance
 - `Assets/Scripts/UberTrickSystem.cs` — Segmented `T-R-I-C-K-Y` meter, 0.35x slow-mo Uber Tricks, swing-around `UberCameraRig`

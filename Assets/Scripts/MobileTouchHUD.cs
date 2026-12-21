@@ -30,9 +30,11 @@ namespace TrickyLines
 
         private float _bannerTimer;
         private int _touchSteerDir;
+        private bool _arcadePopupsActive;
 
         private void Start()
         {
+            _arcadePopupsActive = FindObjectOfType<TrickPopupHUD>() != null;
             if (player != null)
             {
                 player.OnTrickLanded += HandleTrickLanded;
@@ -41,7 +43,10 @@ namespace TrickyLines
             }
             if (uberSystem != null)
             {
-                uberSystem.OnUberStarted += name => ShowBanner($"UBER TRICK: {name}!", 2.2f);
+                uberSystem.OnUberStarted += name =>
+                {
+                    if (!_arcadePopupsActive) ShowBanner($"UBER TRICK: {name}!", 2.2f);
+                };
             }
             if (trickBannerText != null) trickBannerText.text = "DROP IN! CARVE & HIT KICKERS!";
             _bannerTimer = 2.5f;
@@ -112,11 +117,13 @@ namespace TrickyLines
 
         private void HandleTrickLanded(string trickName, int pts, float _)
         {
+            if (_arcadePopupsActive) return;
             ShowBanner($"{trickName}  +{pts:N0}!", 2.0f);
         }
 
         private void HandleWipeout(string msg)
         {
+            if (_arcadePopupsActive) return;
             ShowBanner(msg, 1.6f);
         }
 
@@ -148,6 +155,7 @@ namespace TrickyLines
             GameObject canvasObj = new GameObject("TrickyLines_MobileHUD");
             Canvas canvas = canvasObj.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 20;
             CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);

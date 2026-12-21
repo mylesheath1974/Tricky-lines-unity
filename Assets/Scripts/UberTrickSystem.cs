@@ -155,6 +155,8 @@ namespace TrickyLines
         private bool _uberOrbit;
         private float _orbitAngle;
 
+        public bool UberOrbitActive => _uberOrbit;
+
         public void SetUberOrbitMode(bool active)
         {
             _uberOrbit = active;
