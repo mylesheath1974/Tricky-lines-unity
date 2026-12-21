@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -27,7 +28,18 @@ namespace TrickyLines
 
         private void CacheOverride()
         {
-            VolumeProfile profile = volume != null ? volume.profile : null;
+            if (volume == null || volume.sharedProfile == null) return;
+
+            // Volume.profile clones the asset and throws MissingReferenceException
+            // when a Tonemapping sub-asset was destroyed across a domain reload.
+            VolumeProfile shared = volume.sharedProfile;
+            List<VolumeComponent> components = shared.components;
+            for (int i = 0; i < components.Count; i++)
+            {
+                if (components[i] == null) return;
+            }
+
+            VolumeProfile profile = volume.profile;
             if (profile != null)
             {
                 profile.TryGet(out _chromatic);

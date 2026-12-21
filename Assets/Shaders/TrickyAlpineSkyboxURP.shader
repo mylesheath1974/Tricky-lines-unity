@@ -89,6 +89,12 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
             {
                 Varyings output;
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                // Metal + URP reversed-Z clips a skybox that is not pinned to the far plane.
+#if defined(UNITY_REVERSED_Z)
+                output.positionCS.z = 1.0e-4 * output.positionCS.w;
+#else
+                output.positionCS.z = output.positionCS.w - 1.0e-4;
+#endif
                 output.viewDir = input.positionOS.xyz;
                 return output;
             }
@@ -107,8 +113,11 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
                 sky += _HorizonGlow.rgb * frost * 0.55;
                 sky = lerp(sky, _HorizonColor.rgb, pow(horizon, 3.2) * 0.72);
 
-                float t = _Time.y * _AuroraSpeed;
-                float azimuth = atan2(dir.x, dir.z);
+                // _TimeParameters is the SRP clock. Built-in _Time is not always declared for Metal.
+                float t = _TimeParameters.x * _AuroraSpeed;
+                // atan2(0, 0) is NaN on Metal when the view looks straight up the zenith.
+                float azimuthDenom = abs(dir.z) + abs(dir.x) < 1e-4 ? 1.0 : dir.z;
+                float azimuth = atan2(dir.x, azimuthDenom);
                 float ribbonA = sin(azimuth * 2.4 + y * 6.5 + t * 1.7);
                 float ribbonB = sin(azimuth * 3.6 - y * 4.2 - t * 1.15 + 1.7);
                 float band = saturate(y * 1.8 - 0.08) * saturate(1.15 - y);
@@ -127,7 +136,7 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
                 float starDist = length(starLocal);
                 float starCore = saturate(1.0 - starDist * 7.5);
                 float starGate = step(0.972, starHash);
-                float twinkle = 0.55 + 0.45 * sin(_Time.y * (2.0 + starHash * 6.0) + starHash * 20.0);
+                float twinkle = 0.55 + 0.45 * sin(_TimeParameters.x * (2.0 + starHash * 6.0) + starHash * 20.0);
                 float starMask = starGate * starCore * saturate(y * 2.4) * twinkle;
                 sky += _StarColor.rgb * starMask * _StarIntensity;
 

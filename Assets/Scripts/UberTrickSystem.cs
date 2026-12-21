@@ -145,8 +145,8 @@ namespace TrickyLines
     public class UberCameraRig : MonoBehaviour
     {
         public Transform target;
-        public Vector3 normalOffset = new Vector3(0f, 3.6f, -7.2f);
-        public Vector3 lookAheadOffset = new Vector3(0f, 1.4f, 6.0f);
+        public Vector3 normalOffset = new Vector3(0f, 2.45f, -5.8f);
+        public Vector3 lookAheadOffset = new Vector3(0f, 1.2f, 8.5f);
         public float followSmooth = 8f;
         public float uberOrbitSpeed = 145f;
         public float uberOrbitRadius = 4.2f;
@@ -154,8 +154,17 @@ namespace TrickyLines
 
         private bool _uberOrbit;
         private float _orbitAngle;
+        private bool _hasSnapped;
 
         public bool UberOrbitActive => _uberOrbit;
+
+        public void SnapToChase()
+        {
+            if (target == null) return;
+            transform.position = target.position + normalOffset;
+            transform.LookAt(target.position + lookAheadOffset);
+            _hasSnapped = true;
+        }
 
         public void SetUberOrbitMode(bool active)
         {
@@ -178,7 +187,15 @@ namespace TrickyLines
             else
             {
                 Vector3 desiredPos = target.position + normalOffset;
-                transform.position = Vector3.Lerp(transform.position, desiredPos, followSmooth * Time.deltaTime);
+                if (!_hasSnapped)
+                {
+                    transform.position = desiredPos;
+                    _hasSnapped = true;
+                }
+                else
+                {
+                    transform.position = Vector3.Lerp(transform.position, desiredPos, followSmooth * Time.deltaTime);
+                }
                 transform.LookAt(target.position + lookAheadOffset);
             }
         }
