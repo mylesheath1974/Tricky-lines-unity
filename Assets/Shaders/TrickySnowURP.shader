@@ -62,6 +62,7 @@ Shader "TrickyLines/TrickySnowURP"
                 float3 normalWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
                 float fogFactor : TEXCOORD3;
+                float4 shadowCoord : TEXCOORD4;
             };
 
             float Hash21(float2 p)
@@ -81,6 +82,7 @@ Shader "TrickyLines/TrickySnowURP"
                 output.normalWS = nrmInputs.normalWS;
                 output.uv = input.uv;
                 output.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
+                output.shadowCoord = TransformWorldToShadowCoord(posInputs.positionWS);
                 return output;
             }
 
@@ -89,9 +91,10 @@ Shader "TrickyLines/TrickySnowURP"
                 float3 normalWS = normalize(input.normalWS);
                 float3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
 
-                Light mainLight = GetMainLight();
+                Light mainLight = GetMainLight(input.shadowCoord);
                 float ndotl = saturate(dot(normalWS, mainLight.direction));
                 float wrap = saturate(ndotl * 0.65 + 0.35);
+                float shadow = mainLight.shadowAttenuation;
 
                 float slopeMask = saturate(1.0 - normalWS.y);
                 float track = sin(input.positionWS.z * 0.085) * 0.5 + 0.5;
@@ -100,13 +103,13 @@ Shader "TrickyLines/TrickySnowURP"
                 detail *= lerp(1.0, 0.92, slopeMask);
 
                 float3 albedo = _BaseColor.rgb * detail;
-                float3 lit = albedo * (mainLight.color * wrap + 0.22);
+                float3 lit = albedo * (mainLight.color * wrap * shadow + 0.22);
                 float3 shadowed = lerp(_ShadowTint.rgb * albedo, lit, wrap);
-                float3 color = lerp(shadowed, lit, wrap);
+                float3 color = lerp(shadowed, lit, shadow);
 
                 float3 halfDir = normalize(mainLight.direction + viewDirWS);
                 float spec = pow(saturate(dot(normalWS, halfDir)), lerp(12.0, 64.0, _Smoothness));
-                color += spec * mainLight.color * 0.18;
+                color += spec * mainLight.color * shadow * 0.18;
 
                 float sparkleCell = Hash21(floor(input.positionWS.xz * _SparkleScale) + floor(viewDirWS.xz * 12.0));
                 float sparkleGate = step(0.978, sparkleCell);

@@ -1,4 +1,5 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -25,6 +26,12 @@ namespace TrickyLines.Editor
         private const string VolumeProfilePath = "Assets/Settings/TrickyStadiumVolume.asset";
         private const string SkyboxMatPath = "Assets/Settings/TrickyAlpineSkybox.mat";
         private const string SkyboxShaderName = "TrickyLines/TrickyAlpineSkyboxURP";
+        private const string UrpRendererPath = "Assets/Settings/TrickyLines_URPRenderer.asset";
+        private const string UrpAssetPath = "Assets/Settings/TrickyLines_URPAsset.asset";
+        private const string UrpPackagePath = "Packages/com.unity.render-pipelines.universal";
+        private const float JettTargetHeight = 1.8f;
+        private static readonly Vector3 ChaseOffset = new Vector3(0f, 2.45f, -5.8f);
+        private static readonly Vector3 ChaseLookAhead = new Vector3(0f, 1.2f, 8.5f);
 
         [MenuItem("Tricky Lines/Build Gate 1 Vertical Slice")]
         public static void BuildGate1VerticalSlice()
@@ -40,6 +47,10 @@ namespace TrickyLines.Editor
 
         private static void BuildVerticalSliceInternal()
         {
+            // URP must be active before any URP Lit / snow / skybox material is created,
+            // otherwise Shader.Find falls back to Built-in and every material imports magenta.
+            EnsureUniversalRenderPipeline();
+
             // 1. Configure Jett v2 FBX, URP materials, and Animator Controller
             JettUrpAssetSetup.EnsureAll();
             AnimatorControllerAsset controllerAsset = new AnimatorControllerAsset
@@ -86,18 +97,25 @@ namespace TrickyLines.Editor
             camObj.tag = "MainCamera";
             Camera cam = camObj.AddComponent<Camera>();
             cam.fieldOfView = 66f;
+            cam.nearClipPlane = 0.08f;
             cam.farClipPlane = 2200f;
             cam.backgroundColor = new Color(0.07f, 0.10f, 0.22f);
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.allowHDR = true;
+            cam.allowMSAA = true;
             camObj.AddComponent<AudioListener>();
 
             UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
             camData.renderPostProcessing = true;
+            camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            camData.antialiasingQuality = AntialiasingQuality.High;
 
             UberCameraRig camRig = camObj.AddComponent<UberCameraRig>();
             camRig.target = playerObj.transform;
+            camRig.normalOffset = ChaseOffset;
+            camRig.lookAheadOffset = ChaseLookAhead;
+            camRig.SnapToChase();
             uber.cameraRig = camRig;
 
             ArcadeCameraJuice juice = camObj.AddComponent<ArcadeCameraJuice>();
@@ -129,6 +147,7 @@ namespace TrickyLines.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
             Selection.activeGameObject = playerObj;
+            FrameStartGateInSceneView(playerObj.transform);
             Debug.Log("[Tricky Lines] Gate 1 Vertical Slice built cleanly! Press Play to test or File > Build Settings > iOS to run on iPhone.");
             EditorUtility.DisplayDialog(
                 "Tricky Lines — Gate 1 Ready!",
@@ -259,6 +278,8 @@ namespace TrickyLines.Editor
                 AssetDatabase.CreateAsset(profile, VolumeProfilePath);
             }
 
+            RemoveDestroyedVolumeComponents(profile);
+
             Tonemapping tone = GetOrAdd<Tonemapping>(profile);
             tone.active = true;
             tone.mode.Override(TonemappingMode.ACES);
@@ -280,8 +301,15 @@ namespace TrickyLines.Editor
             chroma.active = true;
             chroma.intensity.Override(0.04f);
 
+            DestroyOrphanVolumeComponents(profile);
             EditorUtility.SetDirty(profile);
+            EditorUtility.SetDirty(tone);
+            EditorUtility.SetDirty(bloom);
+            EditorUtility.SetDirty(vignette);
+            EditorUtility.SetDirty(chroma);
             AssetDatabase.SaveAssets();
+
+            profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
 
             GameObject volObj = new GameObject("TrickyStadiumVolume");
             Volume volume = volObj.AddComponent<Volume>();
@@ -291,13 +319,246 @@ namespace TrickyLines.Editor
             return volume;
         }
 
+        private static void RemoveDestroyedVolumeComponents(VolumeProfile profile)
+        {
+            List<VolumeComponent> live = profile.components;
+            for (int i = live.Count - 1; i >= 0; i--)
+            {
+                if (live[i] == null)
+                {
+                    live.RemoveAt(i);
+                }
+            }
+
+            SerializedObject so = new SerializedObject(profile);
+            SerializedProperty list = so.FindProperty("components");
+            if (list != null && list.isArray)
+            {
+                for (int i = list.arraySize - 1; i >= 0; i--)
+                {
+                    SerializedProperty element = list.GetArrayElementAtIndex(i);
+                    if (element.propertyType != SerializedPropertyType.ObjectReference || element.objectReferenceValue != null)
+                    {
+                        continue;
+                    }
+
+                    int sizeBefore = list.arraySize;
+                    list.DeleteArrayElementAtIndex(i);
+                    if (list.arraySize == sizeBefore)
+                    {
+                        list.DeleteArrayElementAtIndex(i);
+                    }
+                }
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            EditorUtility.SetDirty(profile);
+        }
+
+        private static void DestroyOrphanVolumeComponents(VolumeProfile profile)
+        {
+            string path = AssetDatabase.GetAssetPath(profile);
+            if (string.IsNullOrEmpty(path)) return;
+
+            HashSet<VolumeComponent> live = new HashSet<VolumeComponent>();
+            List<VolumeComponent> components = profile.components;
+            for (int i = 0; i < components.Count; i++)
+            {
+                if (components[i] != null) live.Add(components[i]);
+            }
+
+            Object[] subs = AssetDatabase.LoadAllAssetsAtPath(path);
+            for (int i = 0; i < subs.Length; i++)
+            {
+                VolumeComponent component = subs[i] as VolumeComponent;
+                if (component == null || live.Contains(component)) continue;
+                Object.DestroyImmediate(component, true);
+            }
+        }
+
         private static T GetOrAdd<T>(VolumeProfile profile) where T : VolumeComponent
         {
-            if (!profile.TryGet(out T component))
+            T component = null;
+            List<VolumeComponent> components = profile.components;
+            for (int i = 0; i < components.Count; i++)
+            {
+                if (components[i] is T typed && typed != null)
+                {
+                    component = typed;
+                    break;
+                }
+            }
+
+            if (component == null)
             {
                 component = profile.Add<T>(true);
             }
+
+            if (component != null && !AssetDatabase.Contains(component))
+            {
+                component.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
+                AssetDatabase.AddObjectToAsset(component, profile);
+            }
+
+            if (component != null) EditorUtility.SetDirty(component);
+            EditorUtility.SetDirty(profile);
             return component;
+        }
+
+        private static void EnsureUniversalRenderPipeline()
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/Settings"))
+            {
+                AssetDatabase.CreateFolder("Assets", "Settings");
+            }
+
+            UniversalRendererData rendererData = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(UrpRendererPath);
+            if (rendererData == null)
+            {
+                rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
+                rendererData.name = "TrickyLines_URPRenderer";
+                AssetDatabase.CreateAsset(rendererData, UrpRendererPath);
+            }
+
+            if (rendererData.shaders == null)
+            {
+                rendererData.shaders = new UniversalRendererData.ShaderResources();
+            }
+
+            PostProcessData postProcessData = LoadDefaultPostProcessData();
+            if (postProcessData != null)
+            {
+                rendererData.postProcessData = postProcessData;
+            }
+
+            rendererData.renderingMode = RenderingMode.Forward;
+            ResourceReloader.TryReloadAllNullIn(rendererData, UrpPackagePath);
+            if (rendererData.postProcessData != null)
+            {
+                ResourceReloader.TryReloadAllNullIn(rendererData.postProcessData, UrpPackagePath);
+            }
+            if (rendererData.shaders == null || rendererData.shaders.blitPS == null)
+            {
+                Debug.LogWarning("[Tricky Lines] URP renderer shaders did not reload. Confirm com.unity.render-pipelines.universal 14.0.11 is imported.");
+            }
+            if (rendererData.postProcessData == null)
+            {
+                Debug.LogWarning("[Tricky Lines] URP PostProcessData was not found. Tonemapping and bloom will not run until it is assigned.");
+            }
+            EditorUtility.SetDirty(rendererData);
+
+            UniversalRenderPipelineAsset urpAsset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
+            if (urpAsset == null)
+            {
+                urpAsset = UniversalRenderPipelineAsset.Create(rendererData);
+                urpAsset.name = "TrickyLines_URPAsset";
+                AssetDatabase.CreateAsset(urpAsset, UrpAssetPath);
+            }
+
+            SerializedObject pipelineSO = new SerializedObject(urpAsset);
+            SerializedProperty rendererList = pipelineSO.FindProperty("m_RendererDataList");
+            if (rendererList != null)
+            {
+                if (!rendererList.isArray || rendererList.arraySize < 1)
+                {
+                    rendererList.arraySize = 1;
+                }
+                rendererList.GetArrayElementAtIndex(0).objectReferenceValue = rendererData;
+            }
+            SerializedProperty defaultRenderer = pipelineSO.FindProperty("m_DefaultRendererIndex");
+            if (defaultRenderer != null) defaultRenderer.intValue = 0;
+            pipelineSO.ApplyModifiedPropertiesWithoutUndo();
+
+            urpAsset.supportsHDR = true;
+            urpAsset.msaaSampleCount = 4;
+            urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
+            urpAsset.shadowDistance = Mathf.Max(urpAsset.shadowDistance, 80f);
+            SetPipelineFlag(urpAsset, "m_MainLightShadowsSupported", true);
+            SetPipelineFlag(urpAsset, "m_AnyShadowsSupported", true);
+            SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", true);
+            SetPipelineFlag(urpAsset, "m_RequireDepthTexture", true);
+
+            GraphicsSettings.defaultRenderPipeline = urpAsset;
+            QualitySettings.renderPipeline = urpAsset;
+
+            string[] qualityNames = QualitySettings.names;
+            int qualityCount = qualityNames != null ? qualityNames.Length : 0;
+            for (int i = 0; i < qualityCount; i++)
+            {
+                QualitySettings.SetRenderPipelineAssetAt(i, urpAsset);
+            }
+            AssignPipelineInProjectSettings(urpAsset);
+
+            EditorUtility.SetDirty(rendererData);
+            EditorUtility.SetDirty(urpAsset);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 4x MSAA, main-light shadows, post-processing).");
+        }
+
+        private static void SetPipelineFlag(UniversalRenderPipelineAsset urpAsset, string propertyName, bool value)
+        {
+            SerializedObject so = new SerializedObject(urpAsset);
+            SerializedProperty property = so.FindProperty(propertyName);
+            if (property != null && property.propertyType == SerializedPropertyType.Boolean)
+            {
+                property.boolValue = value;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+
+        private static PostProcessData LoadDefaultPostProcessData()
+        {
+            const string packaged = UrpPackagePath + "/Runtime/Data/PostProcessData.asset";
+            PostProcessData data = AssetDatabase.LoadAssetAtPath<PostProcessData>(packaged);
+            if (data != null) return data;
+
+            string[] guids = AssetDatabase.FindAssets("t:PostProcessData");
+            for (int i = 0; i < guids.Length; i++)
+            {
+                data = AssetDatabase.LoadAssetAtPath<PostProcessData>(AssetDatabase.GUIDToAssetPath(guids[i]));
+                if (data != null) return data;
+            }
+            return null;
+        }
+
+        private static void AssignPipelineInProjectSettings(UniversalRenderPipelineAsset urpAsset)
+        {
+            Object[] graphicsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (graphicsAssets != null && graphicsAssets.Length > 0 && graphicsAssets[0] != null)
+            {
+                SerializedObject graphics = new SerializedObject(graphicsAssets[0]);
+                SerializedProperty pipeline = graphics.FindProperty("m_CustomRenderPipeline");
+                if (pipeline != null)
+                {
+                    pipeline.objectReferenceValue = urpAsset;
+                    graphics.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            Object[] qualityAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/QualitySettings.asset");
+            if (qualityAssets == null || qualityAssets.Length == 0 || qualityAssets[0] == null) return;
+
+            SerializedObject quality = new SerializedObject(qualityAssets[0]);
+            SerializedProperty levels = quality.FindProperty("m_QualitySettings");
+            if (levels != null && levels.isArray)
+            {
+                for (int i = 0; i < levels.arraySize; i++)
+                {
+                    SerializedProperty custom = levels.GetArrayElementAtIndex(i).FindPropertyRelative("customRenderPipeline");
+                    if (custom != null) custom.objectReferenceValue = urpAsset;
+                }
+            }
+            quality.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void FrameStartGateInSceneView(Transform rider)
+        {
+            SceneView sceneView = SceneView.lastActiveSceneView;
+            if (sceneView == null || rider == null) return;
+
+            Vector3 pivot = rider.position + new Vector3(0f, 1.15f, 7f);
+            sceneView.LookAt(pivot, Quaternion.Euler(16f, 0f, 0f), 8.5f);
+            sceneView.Repaint();
         }
 
         private static void PersistGeneratedCourseArt(GameObject root)
@@ -389,12 +650,14 @@ namespace TrickyLines.Editor
         private static GameObject CreatePlayerRider(RuntimeAnimatorController animatorController)
         {
             GameObject player = new GameObject("Jett_Player");
-            player.transform.position = new Vector3(0f, 1.1f, 0f);
+            // Feet on the snow, just uphill of the start gate at z = 8 so the arch, pines, and run are ahead.
+            player.transform.position = new Vector3(0f, 0.02f, 3f);
+            player.transform.rotation = Quaternion.identity;
 
             CapsuleCollider col = player.AddComponent<CapsuleCollider>();
             col.height = 1.85f;
             col.radius = 0.42f;
-            col.center = new Vector3(0f, 0.95f, 0f);
+            col.center = new Vector3(0f, 0.925f, 0f);
 
             Rigidbody rb = player.AddComponent<Rigidbody>();
             rb.mass = 75f;
@@ -416,8 +679,7 @@ namespace TrickyLines.Editor
             {
                 jettInst = (GameObject)PrefabUtility.InstantiatePrefab(jettPrefab, visRoot.transform);
                 jettInst.name = "Jett_Model";
-                jettInst.transform.localPosition = new Vector3(0f, 0.06f, 0f);
-                jettInst.transform.localRotation = Quaternion.Euler(0f, -72f, 0f);
+                FitJettForDownhillStart(jettInst);
 
                 Texture2D diffuse = JettUrpAssetSetup.LoadDiffuse();
                 Texture2D boardBase = JettUrpAssetSetup.LoadBoardBase();
@@ -486,6 +748,194 @@ namespace TrickyLines.Editor
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Jett v2's bind pose is already about 1.78m and faces +Z, but the imported board
+        /// mesh is a vertical sheet (length along X, thin along Z) and the old -72° yaw
+        /// turned that sheet into a diagonal silhouette. Measure the live renderers so a
+        /// centimeters-scale import is corrected, then lay the board flat along downhill.
+        /// </summary>
+        private static void FitJettForDownhillStart(GameObject jettInst)
+        {
+            Transform model = jettInst.transform;
+            model.localPosition = Vector3.zero;
+            model.localRotation = Quaternion.identity;
+            model.localScale = Vector3.one;
+
+            Transform board = FindNamedChild(model, "board");
+            Bounds body = CalculateRendererBounds(model, board);
+            if (body.size.y > 0.01f && (body.size.y < 1.75f || body.size.y > 1.85f))
+            {
+                float uniform = JettTargetHeight / body.size.y;
+                model.localScale = new Vector3(uniform, uniform, uniform);
+            }
+
+            FaceModelDownhill(model, board);
+            if (board != null)
+            {
+                LayBoardAlongForward(board);
+            }
+
+            PlantFeet(model, board);
+            if (board != null)
+            {
+                PlantBoardOnSnow(board, model);
+            }
+
+            Bounds fitted = CalculateRendererBounds(model, board);
+            Debug.Log($"[Tricky Lines] Jett v2 fitted to {fitted.size.y:0.00}m, planted on the snow, facing downhill.");
+        }
+
+        private static void FaceModelDownhill(Transform model, Transform board)
+        {
+            Vector3 face = EstimateFaceDirection(model, board);
+            face.y = 0f;
+            if (face.sqrMagnitude < 0.0004f) return;
+
+            Quaternion yaw = Quaternion.FromToRotation(face.normalized, Vector3.forward);
+            model.rotation = yaw * model.rotation;
+        }
+
+        private static Vector3 EstimateFaceDirection(Transform model, Transform board)
+        {
+            Transform goggles = FindNamedChild(model, "goggle");
+            if (goggles == null) return Vector3.forward;
+
+            Bounds body = CalculateRendererBounds(model, board);
+            Renderer[] goggleRenderers = goggles.GetComponentsInChildren<Renderer>(true);
+            if (goggleRenderers.Length == 0) return Vector3.forward;
+
+            Bounds goggleBounds = goggleRenderers[0].bounds;
+            for (int i = 1; i < goggleRenderers.Length; i++) goggleBounds.Encapsulate(goggleRenderers[i].bounds);
+
+            Vector3 face = goggleBounds.center - body.center;
+            face.y = 0f;
+            return face.sqrMagnitude > 0.0004f ? face.normalized : Vector3.forward;
+        }
+
+        private static void LayBoardAlongForward(Transform board)
+        {
+            if (board.parent == null) return;
+
+            Mesh mesh = null;
+            MeshFilter meshFilter = board.GetComponent<MeshFilter>();
+            if (meshFilter == null) meshFilter = board.GetComponentInChildren<MeshFilter>(true);
+            if (meshFilter != null) mesh = meshFilter.sharedMesh;
+            if (mesh == null)
+            {
+                SkinnedMeshRenderer skinned = board.GetComponent<SkinnedMeshRenderer>();
+                if (skinned == null) skinned = board.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                if (skinned != null) mesh = skinned.sharedMesh;
+            }
+            if (mesh == null) return;
+
+            Vector3 size = mesh.bounds.size;
+            int lengthAxis = 0;
+            int thinAxis = 0;
+            float longest = -1f;
+            float thinnest = float.MaxValue;
+            float[] components = { Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z) };
+            for (int i = 0; i < 3; i++)
+            {
+                if (components[i] > longest)
+                {
+                    longest = components[i];
+                    lengthAxis = i;
+                }
+                if (components[i] < thinnest)
+                {
+                    thinnest = components[i];
+                    thinAxis = i;
+                }
+            }
+            if (lengthAxis == thinAxis || longest < 0.05f) return;
+
+            Vector3 lengthLocal = AxisVector(lengthAxis);
+            Vector3 thinLocal = AxisVector(thinAxis);
+            Quaternion lengthAndThinToForwardUp = Quaternion.Inverse(Quaternion.LookRotation(lengthLocal, thinLocal));
+            board.localRotation = Quaternion.LookRotation(Vector3.forward, Vector3.up) * lengthAndThinToForwardUp;
+
+            if (Vector3.Dot(board.TransformDirection(thinLocal), board.parent.up) < 0f)
+            {
+                board.Rotate(board.forward, 180f, Space.World);
+            }
+        }
+
+        private static Vector3 AxisVector(int axis)
+        {
+            if (axis == 0) return Vector3.right;
+            if (axis == 1) return Vector3.up;
+            return Vector3.forward;
+        }
+
+        private static void PlantFeet(Transform model, Transform board)
+        {
+            Transform anchor = model.parent != null ? model.parent : model;
+            Bounds body = CalculateRendererBounds(model, board);
+            if (body.size.y < 0.01f) return;
+
+            Vector3 pos = model.position;
+            pos.y += anchor.position.y - body.min.y;
+            pos.x += anchor.position.x - body.center.x;
+            pos.z += anchor.position.z - body.center.z;
+            model.position = pos;
+        }
+
+        private static void PlantBoardOnSnow(Transform board, Transform model)
+        {
+            Renderer[] renderers = board.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return;
+
+            Bounds bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+
+            Vector3 pos = board.position;
+            pos.x += model.position.x - bounds.center.x;
+            pos.z += model.position.z - bounds.center.z;
+            pos.y += model.position.y - bounds.min.y;
+            board.position = pos;
+        }
+
+        private static Bounds CalculateRendererBounds(Transform root, Transform excludeSubtree)
+        {
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            Bounds bounds = new Bounds(root.position, Vector3.zero);
+            bool any = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Transform candidate = renderers[i].transform;
+                if (excludeSubtree != null && (candidate == excludeSubtree || candidate.IsChildOf(excludeSubtree)))
+                {
+                    continue;
+                }
+
+                if (!any)
+                {
+                    bounds = renderers[i].bounds;
+                    any = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(renderers[i].bounds);
+                }
+            }
+            return bounds;
+        }
+
+        private static Transform FindNamedChild(Transform root, string token)
+        {
+            Transform[] children = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                if (children[i] == root) continue;
+                string childName = children[i].name;
+                if (!string.IsNullOrEmpty(childName) && childName.IndexOf(token, System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return children[i];
+                }
+            }
+            return null;
         }
 
         private static void ApplyEditorUrpMaterials(GameObject jettInst)
@@ -607,12 +1057,12 @@ namespace TrickyLines.Editor
                 GameObject rival = new GameObject($"Rival_{names[i]}");
                 rival.tag = "Rival";
                 rival.transform.SetParent(rivalsParent.transform, false);
-                rival.transform.position = new Vector3(startX[i], 1.1f, startZ[i]);
+                rival.transform.position = new Vector3(startX[i], 0.02f, startZ[i]);
 
                 CapsuleCollider col = rival.AddComponent<CapsuleCollider>();
                 col.height = 1.85f;
                 col.radius = 0.42f;
-                col.center = new Vector3(0f, 0.95f, 0f);
+                col.center = new Vector3(0f, 0.925f, 0f);
 
                 Rigidbody rb = rival.AddComponent<Rigidbody>();
                 rb.mass = 75f;
