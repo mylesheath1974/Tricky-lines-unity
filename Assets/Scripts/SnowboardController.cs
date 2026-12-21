@@ -64,6 +64,12 @@ namespace TrickyLines
         public event Action<int> OnCheckpointPassed;
         public event Action<float> OnRaceFinished;
         public event Action<int> OnShoveStarted;
+        public event Action OnShoveHit;
+        public event Action<float> OnLanded;
+        public event Action<string> OnGrabStarted;
+        public event Action OnGrindStarted;
+        public float AirTime => _airTime;
+        public bool IsBigAir => IsAirborne && _airTime >= 0.45f;
 
         // Touch / External input overrides (wired by MobileTouchHUD)
         [HideInInspector] public float touchSteerInput;
@@ -85,6 +91,7 @@ namespace TrickyLines
         private float _airPitchAccum;
         private bool _isGrabbing;
         private float _grabDuration;
+        private float _airTime;
         private string _activeGrabName = "INDY GRAB";
 
         // Rail grind state
@@ -127,6 +134,9 @@ namespace TrickyLines
                 _comboResetTimer -= Time.deltaTime;
                 if (_comboResetTimer <= 0f) _comboMultiplier = 1;
             }
+
+            if (IsAirborne) _airTime += Time.deltaTime;
+            else if (_isGrounded || _isGrinding) _airTime = 0f;
 
             // Keyboard fallback shortcuts for quick Editor testing
             if (Input.GetKeyDown(KeyCode.Q)) TriggerShove(-1);
@@ -208,7 +218,10 @@ namespace TrickyLines
                 _coyoteTimer = coyoteTime;
                 if (!prevGrounded)
                 {
+                    float landedAir = _airTime;
                     ResolveAirLanding();
+                    OnLanded?.Invoke(landedAir);
+                    _airTime = 0f;
                 }
             }
             else
@@ -256,6 +269,7 @@ namespace TrickyLines
                     {
                         _isGrabbing = true;
                         _activeGrabName = steer < -0.25f ? "METHOD GRAB" : (steer > 0.25f ? "TAIL GRAB" : "INDY GRAB");
+                        OnGrabStarted?.Invoke(_activeGrabName);
                     }
                     _grabDuration += Time.deltaTime;
                 }
@@ -289,6 +303,7 @@ namespace TrickyLines
             _airPitchAccum = 0f;
             _grabDuration = 0f;
             _isGrabbing = false;
+            _airTime = 0f;
         }
 
         private void ResolveAirLanding()
@@ -376,6 +391,7 @@ namespace TrickyLines
             _activeRail = rail;
             _grindBalance = UnityEngine.Random.Range(-0.18f, 0.18f);
             _grindDuration = 0f;
+            OnGrindStarted?.Invoke();
             _rb.useGravity = false;
             _rb.velocity = Vector3.zero;
             if (riderVisualRoot != null)
@@ -456,6 +472,7 @@ namespace TrickyLines
                 bool hit = _shoveHandler.TryShoveRival(direction);
                 if (hit)
                 {
+                    OnShoveHit?.Invoke();
                     AwardTrick(direction < 0 ? "LEFT SHOVE KNOCKDOWN" : "RIGHT SHOVE KNOCKDOWN", 900, 18f);
                 }
             }

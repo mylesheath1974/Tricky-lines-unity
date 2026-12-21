@@ -15,13 +15,16 @@ namespace TrickyLines.Editor
     /// Menu -> Tricky Lines / Build Gate 1 Vertical Slice
     /// Also aliased as Tricky Lines / Build Vertical Slice Scene.
     /// Auto-configures Jett v2 as Humanoid, builds the 1,200m alpine slope, spawns Jett + 5 pack rivals,
-    /// wires URP neon stadium lighting, snow FX, Animator, UberCameraRig, and iPhone touch HUD.
+    /// wires URP neon stadium lighting, aurora skybox, course art dressing, snow FX, Animator,
+    /// UberCameraRig, arcade camera juice, trick popups, and iPhone touch HUD.
     /// </summary>
     public static class VerticalSliceSceneBuilder
     {
         private const string BoardFbxPath = "Assets/Characters/Jett/jett_board.fbx";
         private const string ScenePath = "Assets/Scenes/Gate1_VerticalSlice.unity";
         private const string VolumeProfilePath = "Assets/Settings/TrickyStadiumVolume.asset";
+        private const string SkyboxMatPath = "Assets/Settings/TrickyAlpineSkybox.mat";
+        private const string SkyboxShaderName = "TrickyLines/TrickyAlpineSkyboxURP";
 
         [MenuItem("Tricky Lines/Build Gate 1 Vertical Slice")]
         public static void BuildGate1VerticalSlice()
@@ -50,10 +53,20 @@ namespace TrickyLines.Editor
             // 3. Neon stadium lighting, fog, and URP post-processing
             Volume volume = SetupNeonStadiumLighting();
 
-            // 4. Build the 1,200m SSX Vertical Slice Slope
+            // 4. Build the 1,200m SSX Vertical Slice Slope + alpine neon stadium dressing
             GameObject slopeObj = new GameObject("VerticalSliceSlope");
             VerticalSliceSlope slope = slopeObj.AddComponent<VerticalSliceSlope>();
             slope.BuildSlopeGeometry();
+
+            GameObject dressingObj = new GameObject("CourseArtDressing");
+            CourseArtDressing dressing = dressingObj.AddComponent<CourseArtDressing>();
+            dressing.slopeLength = slope.slopeLength;
+            dressing.slopeWidth = slope.slopeWidth;
+            dressing.Build();
+            PersistGeneratedCourseArt(dressingObj);
+            PersistGeneratedCourseArt(slopeObj);
+            StaticBatchingUtility.Combine(dressingObj);
+            PersistGeneratedCourseArt(dressingObj);
 
             // 5. Spawn Jett (Player Rider) + snowboard + snow spray FX + Animator
             GameObject playerObj = CreatePlayerRider(controllerAsset.controller);
@@ -72,10 +85,10 @@ namespace TrickyLines.Editor
             GameObject camObj = new GameObject("Main Camera");
             camObj.tag = "MainCamera";
             Camera cam = camObj.AddComponent<Camera>();
-            cam.fieldOfView = 68f;
-            cam.farClipPlane = 1500f;
+            cam.fieldOfView = 66f;
+            cam.farClipPlane = 2200f;
             cam.backgroundColor = new Color(0.07f, 0.10f, 0.22f);
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.allowHDR = true;
             camObj.AddComponent<AudioListener>();
 
@@ -87,7 +100,20 @@ namespace TrickyLines.Editor
             camRig.target = playerObj.transform;
             uber.cameraRig = camRig;
 
-            // 8. Build iPhone Mobile Touch HUD + EventSystem
+            ArcadeCameraJuice juice = camObj.AddComponent<ArcadeCameraJuice>();
+            juice.targetCamera = cam;
+            juice.controller = controller;
+            juice.uberSystem = uber;
+            juice.cameraRig = camRig;
+            juice.shoveHandler = playerObj.GetComponent<RagdollShoveHandler>();
+
+            if (dressing.Fireworks != null)
+            {
+                dressing.Fireworks.Bind(controller, uber);
+            }
+
+            // 8. Build iPhone Mobile Touch HUD + arcade trick popups + EventSystem
+            TrickPopupHUD.Create(controller, uber);
             MobileTouchHUD.CreateDefaultHUD(controller, uber);
             if (Object.FindObjectOfType<EventSystem>() == null)
             {
@@ -108,6 +134,8 @@ namespace TrickyLines.Editor
                 "Tricky Lines — Gate 1 Ready!",
                 "Gate 1 Vertical Slice built cleanly at Assets/Scenes/Gate1_VerticalSlice.unity.\n\n" +
                 "• Jett v2 Humanoid + 6 animation clips + URP Lit materials\n" +
+                "• Aurora skybox, snow-capped pines, cliffs, neon stadium props, fireworks\n" +
+                "• Arcade camera juice, speed lines, hit-stop, and SSX trick popups\n" +
                 "• Sparkling snow shader, neon stadium lighting, ACES/Bloom post\n" +
                 "• 5 Pack Rivals + 1,200m alpine slope + kickers + grind rails\n" +
                 "• iPhone Touch HUD + Keyboard test controls (A/D, Space, Q/E, F)\n\n" +
@@ -130,6 +158,7 @@ namespace TrickyLines.Editor
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = new Color(0.16f, 0.22f, 0.42f);
             RenderSettings.fogDensity = 0.0024f;
+            ApplyAlpineSkybox();
 
             GameObject sunObj = new GameObject("AlpineSunLight");
             Light sun = sunObj.AddComponent<Light>();
@@ -160,6 +189,48 @@ namespace TrickyLines.Editor
             CreateStadiumPointLight("CyanStadiumFill_Mid", new Vector3(0f, 10f, 420f), new Color(0.20f, 0.80f, 1f), 3.0f, 36f);
 
             return CreatePostProcessVolume();
+        }
+
+        private static void ApplyAlpineSkybox()
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/Settings"))
+            {
+                AssetDatabase.CreateFolder("Assets", "Settings");
+            }
+
+            Shader skyShader = Shader.Find(SkyboxShaderName);
+            if (skyShader == null)
+            {
+                Debug.LogWarning("[Tricky Lines] TrickyAlpineSkyboxURP shader not found. Camera will keep a solid twilight clear color.");
+                RenderSettings.skybox = null;
+                return;
+            }
+
+            Material skyMat = AssetDatabase.LoadAssetAtPath<Material>(SkyboxMatPath);
+            if (skyMat == null)
+            {
+                skyMat = new Material(skyShader) { name = "TrickyAlpineSkybox" };
+                AssetDatabase.CreateAsset(skyMat, SkyboxMatPath);
+            }
+            else if (skyMat.shader != skyShader)
+            {
+                skyMat.shader = skyShader;
+            }
+
+            if (skyMat.HasProperty("_ZenithColor")) skyMat.SetColor("_ZenithColor", new Color(0.03f, 0.04f, 0.14f, 1f));
+            if (skyMat.HasProperty("_MidColor")) skyMat.SetColor("_MidColor", new Color(0.08f, 0.10f, 0.28f, 1f));
+            if (skyMat.HasProperty("_HorizonColor")) skyMat.SetColor("_HorizonColor", RenderSettings.fogColor);
+            if (skyMat.HasProperty("_HorizonGlow")) skyMat.SetColor("_HorizonGlow", new Color(0.55f, 0.82f, 1.0f, 1f));
+            if (skyMat.HasProperty("_AuroraCyan")) skyMat.SetColor("_AuroraCyan", new Color(0.12f, 0.95f, 1.0f, 1f));
+            if (skyMat.HasProperty("_AuroraMagenta")) skyMat.SetColor("_AuroraMagenta", new Color(0.95f, 0.22f, 0.78f, 1f));
+            if (skyMat.HasProperty("_AuroraIntensity")) skyMat.SetFloat("_AuroraIntensity", 1.35f);
+            if (skyMat.HasProperty("_StarIntensity")) skyMat.SetFloat("_StarIntensity", 1.15f);
+            if (skyMat.HasProperty("_HorizonGlowStrength")) skyMat.SetFloat("_HorizonGlowStrength", 1.25f);
+
+            EditorUtility.SetDirty(skyMat);
+            AssetDatabase.SaveAssets();
+            RenderSettings.skybox = skyMat;
+            DynamicGI.UpdateEnvironment();
         }
 
         private static void CreateStadiumPointLight(string name, Vector3 pos, Color color, float intensity, float range)
@@ -227,6 +298,92 @@ namespace TrickyLines.Editor
                 component = profile.Add<T>(true);
             }
             return component;
+        }
+
+        private static void PersistGeneratedCourseArt(GameObject root)
+        {
+            if (root == null) return;
+
+            const string folder = "Assets/Settings/CourseArt";
+            if (!AssetDatabase.IsValidFolder("Assets/Settings"))
+            {
+                AssetDatabase.CreateFolder("Assets", "Settings");
+            }
+            if (!AssetDatabase.IsValidFolder(folder))
+            {
+                AssetDatabase.CreateFolder("Assets/Settings", "CourseArt");
+            }
+
+            MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
+            for (int i = 0; i < filters.Length; i++)
+            {
+                Mesh mesh = filters[i].sharedMesh;
+                if (mesh == null || AssetDatabase.Contains(mesh)) continue;
+                if (IsBuiltinPrimitiveMesh(mesh.name)) continue;
+
+                string path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{SanitizeAssetName(mesh.name)}.asset");
+                AssetDatabase.CreateAsset(mesh, path);
+                filters[i].sharedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            }
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Material[] mats = renderers[i].sharedMaterials;
+                bool changed = false;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material mat = mats[m];
+                    if (mat == null) continue;
+
+                    Texture tex = null;
+                    if (mat.HasProperty("_BaseMap")) tex = mat.GetTexture("_BaseMap");
+                    if (tex == null && mat.HasProperty("_MainTex")) tex = mat.GetTexture("_MainTex");
+                    if (tex != null && !AssetDatabase.Contains(tex))
+                    {
+                        string texPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{SanitizeAssetName(tex.name)}.asset");
+                        AssetDatabase.CreateAsset(tex, texPath);
+                        Texture savedTex = AssetDatabase.LoadAssetAtPath<Texture>(texPath);
+                        if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", savedTex);
+                        if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", savedTex);
+                    }
+
+                    if (!AssetDatabase.Contains(mat))
+                    {
+                        string matPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{SanitizeAssetName(mat.name)}.mat");
+                        AssetDatabase.CreateAsset(mat, matPath);
+                        mats[m] = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                        changed = true;
+                    }
+                }
+
+                if (changed) renderers[i].sharedMaterials = mats;
+            }
+
+            AssetDatabase.SaveAssets();
+        }
+
+        private static bool IsBuiltinPrimitiveMesh(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name == "Cube"
+                   || name == "Sphere"
+                   || name == "Capsule"
+                   || name == "Cylinder"
+                   || name == "Plane"
+                   || name == "Quad";
+        }
+
+        private static string SanitizeAssetName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "CourseArtAsset";
+            char[] chars = name.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                char c = chars[i];
+                if (!(char.IsLetterOrDigit(c) || c == '_' || c == '-')) chars[i] = '_';
+            }
+            return new string(chars);
         }
 
         private static GameObject CreatePlayerRider(RuntimeAnimatorController animatorController)
