@@ -480,13 +480,8 @@ namespace TrickyLines.Editor
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
             QualitySettings.renderPipeline = urpAsset;
-
-            string[] qualityNames = QualitySettings.names;
-            int qualityCount = qualityNames != null ? qualityNames.Length : 0;
-            for (int i = 0; i < qualityCount; i++)
-            {
-                QualitySettings.SetRenderPipelineAssetAt(i, urpAsset);
-            }
+            // Every quality level's customRenderPipeline is written on the serialized
+            // QualitySettings asset. QualitySettings has no per-index setter in 2022.3.
             AssignPipelineInProjectSettings(urpAsset);
 
             EditorUtility.SetDirty(rendererData);
