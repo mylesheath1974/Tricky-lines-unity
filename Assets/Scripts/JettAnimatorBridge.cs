@@ -120,40 +120,13 @@ namespace TrickyLines
             travelForward.Normalize();
 
             AlignBoardDownhill(model, travelForward);
-
-            Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
-
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) return;
-            across.Normalize();
-
-            // Face across the board and slightly downhill so the chase camera
-            // sees the back or back three-quarter, not the face.
-            Vector3 desiredA = (across + travelForward * 0.4f).normalized;
-            Vector3 desiredB = (-across + travelForward * 0.4f).normalized;
-            Vector3 desiredFace = Vector3.Dot(face, desiredB) > Vector3.Dot(face, desiredA) ? desiredB : desiredA;
-
-            Transform spine = null;
-            if (animator != null && animator.isHuman)
-            {
-                spine = animator.GetBoneTransform(HumanBodyBones.Spine);
-                if (spine == null) spine = animator.GetBoneTransform(HumanBodyBones.Chest);
-            }
-            if (spine == null) spine = FindChildContaining(model, "spine");
-            if (spine == null) return;
-
-            float yaw = Vector3.SignedAngle(face, desiredFace, Vector3.up);
-            if (Mathf.Abs(yaw) > 0.5f)
-            {
-                spine.Rotate(0f, yaw, 0f, Space.World);
-            }
+            AlignFeetAlongBoard(animator, model, travelForward);
+            AlignChestAcrossBoard(animator, model, travelForward);
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
         {
-            Transform board = FindChildContaining(model, "jett_board");
-            if (board == null) board = FindChildContaining(model, "board");
+            Transform board = FindBoard(model);
             if (board == null) return;
 
             Vector3 lengthDir;
@@ -171,29 +144,153 @@ namespace TrickyLines
             }
         }
 
+        private static void AlignFeetAlongBoard(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (hips == null || leftFoot == null || rightFoot == null) return;
+
+            Vector3 span = rightFoot.position - leftFoot.position;
+            span.y = 0f;
+            if (span.sqrMagnitude < 0.0004f) return;
+            span.Normalize();
+
+            // The ride clips keep the feet side by side. Yaw the hips so that
+            // span lies along the board, one foot toward the nose and one toward the tail.
+            float hipYaw = Vector3.SignedAngle(span, travelForward, Vector3.up);
+            if (Mathf.Abs(hipYaw) > 90f)
+            {
+                hipYaw += hipYaw > 0f ? -180f : 180f;
+            }
+            if (Mathf.Abs(hipYaw) > 1f)
+            {
+                hips.Rotate(0f, hipYaw, 0f, Space.World);
+            }
+
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward).normalized;
+            AimFootAcrossBoard(animator, model, HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "leftfoot", across);
+            AimFootAcrossBoard(animator, model, HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "rightfoot", across);
+            BendKnee(animator, model, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, "leftupleg");
+            BendKnee(animator, model, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, "rightupleg");
+        }
+
+        private static void AimFootAcrossBoard(Animator animator, Transform model, HumanBodyBones footBone, HumanBodyBones toeBone, string footToken, Vector3 across)
+        {
+            Transform foot = Bone(animator, model, footBone, footToken);
+            if (foot == null) return;
+
+            Vector3 toeDir = foot.forward;
+            Transform toe = animator != null && animator.isHuman ? animator.GetBoneTransform(toeBone) : null;
+            if (toe != null)
+            {
+                toeDir = toe.position - foot.position;
+            }
+            toeDir.y = 0f;
+            if (toeDir.sqrMagnitude < 0.0004f) return;
+            toeDir.Normalize();
+
+            Vector3 desired = across;
+            if (Vector3.Dot(toeDir, desired) < 0f) desired = -desired;
+            float yaw = Vector3.SignedAngle(toeDir, desired, Vector3.up);
+            if (Mathf.Abs(yaw) > 1f)
+            {
+                foot.Rotate(0f, yaw, 0f, Space.World);
+            }
+        }
+
+        private static void BendKnee(Animator animator, Transform model, HumanBodyBones upperBone, HumanBodyBones lowerBone, string upperToken)
+        {
+            Transform upper = Bone(animator, model, upperBone, upperToken);
+            Transform lower = animator != null && animator.isHuman ? animator.GetBoneTransform(lowerBone) : null;
+            if (upper == null || lower == null) return;
+
+            Vector3 thigh = lower.position - upper.position;
+            if (thigh.sqrMagnitude < 0.0004f) return;
+            // Keep a riding crouch if the clip left the leg nearly straight.
+            if (Vector3.Dot(thigh.normalized, Vector3.down) > 0.92f)
+            {
+                upper.Rotate(18f, 0f, 0f, Space.Self);
+            }
+        }
+
+        private static void AlignChestAcrossBoard(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Vector3 face;
+            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) return;
+            across.Normalize();
+
+            Vector3 desiredA = (across + travelForward * 0.45f).normalized;
+            Vector3 desiredB = (-across + travelForward * 0.45f).normalized;
+            Vector3 desiredFace = Vector3.Dot(face, desiredB) > Vector3.Dot(face, desiredA) ? desiredB : desiredA;
+            // Never finish with the face pointing back at the chase camera.
+            if (Vector3.Dot(desiredFace, travelForward) < 0.15f)
+            {
+                desiredFace = (desiredFace + travelForward).normalized;
+            }
+
+            Transform spine = Bone(animator, model, HumanBodyBones.Spine, "spine");
+            if (spine == null) spine = Bone(animator, model, HumanBodyBones.Chest, "chest");
+            if (spine == null) return;
+
+            float yaw = Vector3.SignedAngle(face, desiredFace, Vector3.up);
+            if (Mathf.Abs(yaw) > 0.5f)
+            {
+                spine.Rotate(0f, yaw, 0f, Space.World);
+            }
+        }
+
+        private static Transform Bone(Animator animator, Transform model, HumanBodyBones bone, string token)
+        {
+            if (animator != null && animator.isHuman)
+            {
+                Transform found = animator.GetBoneTransform(bone);
+                if (found != null) return found;
+            }
+            return FindChildContaining(model, token);
+        }
+
+        private static Transform FindBoard(Transform model)
+        {
+            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+            Transform best = null;
+            float bestSize = -1f;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                string name = renderers[i].name;
+                if (name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0 &&
+                    name.IndexOf("topsheet", System.StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+                Vector3 size = renderers[i].bounds.size;
+                float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                if (longest > bestSize)
+                {
+                    bestSize = longest;
+                    best = renderers[i].transform;
+                }
+            }
+            if (best != null) return best;
+            Transform board = FindChildContaining(model, "jett_board");
+            return board != null ? board : FindChildContaining(model, "board");
+        }
+
         private static bool TryGetBoardLength(Transform board, out Vector3 lengthDir)
         {
             lengthDir = board.forward;
-            Mesh mesh = null;
-            MeshFilter filter = board.GetComponent<MeshFilter>();
-            if (filter == null) filter = board.GetComponentInChildren<MeshFilter>(true);
-            if (filter != null) mesh = filter.sharedMesh;
-            if (mesh == null)
-            {
-                SkinnedMeshRenderer skinned = board.GetComponent<SkinnedMeshRenderer>();
-                if (skinned == null) skinned = board.GetComponentInChildren<SkinnedMeshRenderer>(true);
-                if (skinned != null) mesh = skinned.sharedMesh;
-            }
-            if (mesh == null) return false;
+            Renderer renderer = board.GetComponent<Renderer>();
+            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
+            if (renderer == null) return false;
 
-            Vector3 size = mesh.bounds.size;
-            Vector3 local = Vector3.right;
-            if (size.y >= size.x && size.y >= size.z) local = Vector3.up;
-            else if (size.z >= size.x && size.z >= size.y) local = Vector3.forward;
-
-            Transform meshTransform = filter != null ? filter.transform : board;
-            lengthDir = meshTransform.TransformDirection(local);
-            return lengthDir.sqrMagnitude > 0.0004f;
+            // World bounds are reliable here because the ride clips keep the board axis-aligned
+            // until this LateUpdate yaw. The long horizontal side is the board length.
+            Vector3 size = renderer.bounds.size;
+            lengthDir = size.x >= size.z ? Vector3.right : Vector3.forward;
+            return true;
         }
 
         public static bool TryGetPosedFaceDirection(Animator animator, Transform model, out Vector3 face)
