@@ -93,6 +93,16 @@ namespace TrickyLines.Editor
                 importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
                 changed = true;
             }
+            if (importer.importCameras)
+            {
+                importer.importCameras = false;
+                changed = true;
+            }
+            if (importer.importLights)
+            {
+                importer.importLights = false;
+                changed = true;
+            }
 
             changed |= ApplyClipLoopSettings(importer);
             changed |= ApplyMaterialRemaps(importer);

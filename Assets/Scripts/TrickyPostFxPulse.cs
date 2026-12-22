@@ -13,7 +13,7 @@ namespace TrickyLines
         public Volume volume;
         public SnowboardController controller;
         public UberTrickSystem uberSystem;
-        public float idleIntensity = 0.04f;
+        public float idleIntensity = 0.012f;
         public float uberIntensity = 0.38f;
         public float airIntensity = 0.18f;
         public float pulseSpeed = 7.5f;
