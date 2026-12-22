@@ -2,18 +2,17 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
 {
     Properties
     {
-        _ZenithColor ("Zenith Color", Color) = (0.03, 0.04, 0.14, 1)
-        _MidColor ("Mid Sky Color", Color) = (0.08, 0.10, 0.28, 1)
-        _HorizonColor ("Horizon / Fog Color", Color) = (0.16, 0.22, 0.42, 1)
-        _HorizonGlow ("Frost Horizon Glow", Color) = (0.55, 0.82, 1.0, 1)
-        _AuroraCyan ("Aurora Cyan", Color) = (0.12, 0.95, 1.0, 1)
-        _AuroraMagenta ("Aurora Magenta", Color) = (0.95, 0.22, 0.78, 1)
-        _StarColor ("Star Color", Color) = (0.92, 0.96, 1.0, 1)
-        _AuroraIntensity ("Aurora Intensity", Range(0, 3)) = 1.35
-        _StarIntensity ("Star Intensity", Range(0, 3)) = 1.15
-        _HorizonGlowStrength ("Horizon Glow Strength", Range(0, 3)) = 1.25
-        _AuroraSpeed ("Aurora Speed", Range(0, 2)) = 0.18
-        _Exposure ("Exposure", Range(0.2, 3)) = 1.05
+        _ZenithColor ("Zenith Color", Color) = (0.07843, 0.39216, 0.82353, 1)
+        _MidColor ("Sky Cyan", Color) = (0.38824, 0.72157, 1, 1)
+        _HorizonColor ("Horizon Color", Color) = (0.86667, 0.94902, 1, 1)
+        _SunColor ("Sun Glow", Color) = (1, 0.90980, 0.70980, 1)
+        _CloudColor ("Cloud Color", Color) = (0.96, 0.98, 1, 1)
+        _SunDirection ("Sun Direction", Vector) = (-0.20, 0.64, 0.74, 0)
+        _CloudCoverage ("Cloud Coverage", Range(0, 1)) = 0.46
+        _CloudIntensity ("Cloud Intensity", Range(0, 2)) = 0.85
+        _SunDiscPower ("Sun Disc Power", Range(32, 4000)) = 900
+        _SunGlow ("Sun Glare", Range(0, 3)) = 1.15
+        _Exposure ("Exposure", Range(0.2, 3)) = 1.08
     }
 
     SubShader
@@ -44,14 +43,13 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
                 float4 _ZenithColor;
                 float4 _MidColor;
                 float4 _HorizonColor;
-                float4 _HorizonGlow;
-                float4 _AuroraCyan;
-                float4 _AuroraMagenta;
-                float4 _StarColor;
-                float _AuroraIntensity;
-                float _StarIntensity;
-                float _HorizonGlowStrength;
-                float _AuroraSpeed;
+                float4 _SunColor;
+                float4 _CloudColor;
+                float4 _SunDirection;
+                float _CloudCoverage;
+                float _CloudIntensity;
+                float _SunDiscPower;
+                float _SunGlow;
                 float _Exposure;
             CBUFFER_END
 
@@ -102,43 +100,31 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
             half4 Frag(Varyings input) : SV_Target
             {
                 float3 dir = normalize(input.viewDir);
-                float y = dir.y;
-                float horizon = saturate(1.0 - abs(y) * 1.55);
-                float zenithMask = saturate(y);
+                float3 sunDir = normalize(_SunDirection.xyz);
+                float sunDot = saturate(dot(dir, sunDir));
+                float height = saturate(dir.y);
 
-                float3 sky = lerp(_HorizonColor.rgb, _MidColor.rgb, saturate(y * 1.35 + 0.15));
-                sky = lerp(sky, _ZenithColor.rgb, pow(zenithMask, 1.15));
+                float3 sky = lerp(_HorizonColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.32, height));
+                sky = lerp(sky, _ZenithColor.rgb, smoothstep(0.16, 0.88, height));
+                // Keep the bowl below the horizon the same ice-bright color as the haze.
+                sky = lerp(_HorizonColor.rgb, sky, saturate(dir.y * 10.0 + 0.15));
 
-                float frost = pow(horizon, 2.4) * _HorizonGlowStrength;
-                sky += _HorizonGlow.rgb * frost * 0.55;
-                sky = lerp(sky, _HorizonColor.rgb, pow(horizon, 3.2) * 0.72);
+                float horizon = pow(saturate(1.0 - abs(dir.y) * 2.35), 2.2);
+                sky += _SunColor.rgb * horizon * (0.18 + pow(sunDot, 1.35) * 0.55);
+
+                float sunDisc = pow(sunDot, _SunDiscPower);
+                float sunGlare = pow(sunDot, 7.0) * _SunGlow;
+                sky += _SunColor.rgb * (sunDisc * 6.0 + sunGlare);
 
                 // _TimeParameters is the SRP clock. Built-in _Time is not always declared for Metal.
-                float t = _TimeParameters.x * _AuroraSpeed;
-                // atan2(0, 0) is NaN on Metal when the view looks straight up the zenith.
-                float azimuthDenom = abs(dir.z) + abs(dir.x) < 1e-4 ? 1.0 : dir.z;
-                float azimuth = atan2(dir.x, azimuthDenom);
-                float ribbonA = sin(azimuth * 2.4 + y * 6.5 + t * 1.7);
-                float ribbonB = sin(azimuth * 3.6 - y * 4.2 - t * 1.15 + 1.7);
-                float band = saturate(y * 1.8 - 0.08) * saturate(1.15 - y);
-                float auroraMask = saturate(ribbonA * 0.55 + ribbonB * 0.45);
-                auroraMask = pow(auroraMask, 2.6) * band;
-                float auroraWarp = Noise21(float2(azimuth * 1.8 + t, y * 5.0));
-                auroraMask *= 0.55 + auroraWarp * 0.7;
-
-                float3 auroraCol = lerp(_AuroraCyan.rgb, _AuroraMagenta.rgb, saturate(ribbonB * 0.5 + 0.5));
-                sky += auroraCol * auroraMask * _AuroraIntensity;
-
-                float2 starUv = float2(azimuth * 18.0, y * 28.0);
-                float2 starCell = floor(starUv);
-                float starHash = Hash21(starCell);
-                float2 starLocal = frac(starUv) - 0.5;
-                float starDist = length(starLocal);
-                float starCore = saturate(1.0 - starDist * 7.5);
-                float starGate = step(0.972, starHash);
-                float twinkle = 0.55 + 0.45 * sin(_TimeParameters.x * (2.0 + starHash * 6.0) + starHash * 20.0);
-                float starMask = starGate * starCore * saturate(y * 2.4) * twinkle;
-                sky += _StarColor.rgb * starMask * _StarIntensity;
+                float drift = _TimeParameters.x * 0.008;
+                float2 cloudUv = dir.xz / max(0.22, dir.y + 0.42);
+                float n1 = Noise21(cloudUv * 1.7 + drift);
+                float n2 = Noise21(cloudUv * 3.6 - drift * 1.4 + 4.2);
+                float cloud = saturate(n1 * 0.65 + n2 * 0.5 - (1.05 - _CloudCoverage));
+                cloud *= smoothstep(0.02, 0.22, dir.y);
+                float3 cloudCol = lerp(_CloudColor.rgb, _SunColor.rgb, pow(sunDot, 2.2) * 0.55);
+                sky = lerp(sky, cloudCol, cloud * _CloudIntensity);
 
                 sky *= _Exposure;
                 return half4(sky, 1);

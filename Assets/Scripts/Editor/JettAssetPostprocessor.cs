@@ -11,21 +11,72 @@ namespace TrickyLines.Editor
     public class JettAssetPostprocessor : AssetPostprocessor
     {
         private bool IsJettV2Model => assetPath.Replace("\\", "/").EndsWith("Characters/Jett/jett_rigged_v2.fbx");
+
+        private bool IsJettModel
+        {
+            get
+            {
+                string path = assetPath.Replace("\\", "/");
+                return path.EndsWith("Characters/Jett/jett_rigged_v2.fbx")
+                       || path.EndsWith("Characters/Jett/jett_rigged.fbx")
+                       || path.EndsWith("Characters/Jett/jett_board.fbx");
+            }
+        }
         private bool IsJettTexture =>
             assetPath.Replace("\\", "/").EndsWith("Characters/Jett/jett_diffuse_v2.png") ||
             assetPath.Replace("\\", "/").EndsWith("Characters/Jett/jett_board_base_v2.png");
 
         private void OnPreprocessModel()
         {
-            if (!IsJettV2Model) return;
+            if (!IsJettModel) return;
 
             ModelImporter importer = (ModelImporter)assetImporter;
+            importer.importCameras = false;
+            importer.importLights = false;
+            if (!IsJettV2Model && !assetPath.Replace("\\", "/").EndsWith("Characters/Jett/jett_rigged.fbx"))
+            {
+                return;
+            }
+
             importer.animationType = ModelImporterAnimationType.Human;
             importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             importer.importAnimation = true;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
             importer.animationCompression = ModelImporterAnimationCompression.Optimal;
+        }
+
+        private void OnPostprocessModel(GameObject root)
+        {
+            if (!IsJettModel || root == null) return;
+
+            Camera[] cameras = root.GetComponentsInChildren<Camera>(true);
+            for (int i = 0; i < cameras.Length; i++)
+            {
+                if (cameras[i] == null) continue;
+                if (cameras[i].gameObject == root) DestroyImmediate(cameras[i]);
+                else DestroyImmediate(cameras[i].gameObject);
+            }
+
+            Light[] lights = root.GetComponentsInChildren<Light>(true);
+            for (int i = 0; i < lights.Length; i++)
+            {
+                if (lights[i] == null) continue;
+                if (lights[i].gameObject == root) DestroyImmediate(lights[i]);
+                else DestroyImmediate(lights[i].gameObject);
+            }
+
+            int removed = 0;
+            Transform[] transforms = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                removed += GameObjectUtility.RemoveMonoBehavioursWithMissingScript(transforms[i].gameObject);
+            }
+
+            if (removed > 0)
+            {
+                Debug.Log("[Tricky Lines] Removed " + removed + " missing script(s) from " + assetPath + ".");
+            }
         }
 
         private void OnPreprocessAnimation()

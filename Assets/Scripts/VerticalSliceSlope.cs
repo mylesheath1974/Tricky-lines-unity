@@ -3,10 +3,10 @@ using UnityEngine;
 namespace TrickyLines
 {
     /// <summary>
-    /// Builds the Gate 1 vertical slice SSX-inspired alpine/stadium slope:
-    /// 1,200m wide carved snow run, Start Gate, 4 metal-truss Big Air Kickers,
-    /// 3 elevated Grind Rails, 5 glowing Checkpoint Arches, alpine pines,
-    /// banked stadium side walls, and Checkered Finish Archway.
+    /// Builds the Gate 1 vertical slice SSX-inspired alpine slope:
+    /// 1,200m groomed snow run, low sculpted snow berms with invisible guardrails,
+    /// a glowing Start Gate, 4 Big Air kickers, grind rails, checkpoint arches,
+    /// and a checkered finish. Pines, peaks, and race netting live on CourseArtDressing.
     /// </summary>
     public class VerticalSliceSlope : MonoBehaviour
     {
@@ -24,14 +24,14 @@ namespace TrickyLines
                 else DestroyImmediate(transform.GetChild(i).gameObject);
             }
 
-            Material snowMat = CreateSnowMat();
-            Material wallMat = CreateSnowMat("BankWallSnowMat", new Color(0.80f, 0.88f, 0.98f), 0.18f);
-            Material trussMat = CreateLitMat("MetalTrussMat", new Color(0.14f, 0.16f, 0.21f), 0.40f, 0.75f);
-            Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", new Color(0.05f, 0.90f, 1.0f), 2.4f);
-            Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", new Color(1.0f, 0.45f, 0.08f), 2.0f);
-            Material railMat = CreateLitMat("GrindRailMat", new Color(0.85f, 0.92f, 1.0f), 0.20f, 0.90f);
-            Material pineMat = CreateLitMat("AlpinePineMat", new Color(0.09f, 0.26f, 0.18f), 0.88f, 0.0f);
-            Material finishMat = CreateEmissiveMat("FinishBannerMat", new Color(0.98f, 0.98f, 1.0f), 1.4f);
+            Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.36f, true);
+            Material bermMat = CreateSnowMat("BermSnowMat", new Color(0.97f, 0.99f, 1f, 1f), 0.18f, false);
+            Material brightMetal = CreateLitMat("AlpineMetalMat", new Color(0.78f, 0.84f, 0.90f), 0.32f, 0.62f);
+            Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", AlpineDaylight.LineCyan, 3.6f);
+            Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", AlpineDaylight.LineOrange, 3.4f);
+            Material magentaGlowMat = CreateEmissiveMat("MagentaAccentMat", new Color(1f, 0.28f, 0.72f), 3.2f);
+            Material railMat = CreateLitMat("GrindRailMat", new Color(0.90f, 0.95f, 1.0f), 0.18f, 0.85f);
+            Material finishMat = CreateEmissiveMat("FinishBannerMat", new Color(0.85f, 0.98f, 1.0f), 2.4f);
 
             // 1. Main wide snow run (flat in physics space; downhill speed driven cleanly by arcade controller)
             GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -40,37 +40,28 @@ namespace TrickyLines
             ground.transform.SetParent(transform, false);
             ground.transform.position = new Vector3(0f, -0.5f, slopeLength * 0.5f - 20f);
             ground.transform.localScale = new Vector3(slopeWidth, 1f, slopeLength + 80f);
-            ground.GetComponent<Renderer>().sharedMaterial = snowMat;
+            Renderer groundRenderer = ground.GetComponent<Renderer>();
+            groundRenderer.sharedMaterial = snowMat;
+            groundRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            groundRenderer.receiveShadows = true;
 
-            // 2. Banked stadium side walls + glowing cyan edge strips
-            for (int side = -1; side <= 1; side += 2)
-            {
-                GameObject wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                wall.name = side < 0 ? "LeftBankWall" : "RightBankWall";
-                wall.transform.SetParent(transform, false);
-                wall.transform.position = new Vector3(side * (slopeWidth * 0.5f + 2f), 3.5f, slopeLength * 0.5f - 20f);
-                wall.transform.rotation = Quaternion.Euler(0f, 0f, side * 22f);
-                wall.transform.localScale = new Vector3(4f, 10f, slopeLength + 80f);
-                wall.GetComponent<Renderer>().sharedMaterial = wallMat;
-
-                GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                strip.name = side < 0 ? "LeftNeonEdge" : "RightNeonEdge";
-                strip.transform.SetParent(transform, false);
-                strip.transform.position = new Vector3(side * (slopeWidth * 0.5f - 0.8f), 0.15f, slopeLength * 0.5f - 20f);
-                strip.transform.localScale = new Vector3(0.45f, 0.3f, slopeLength + 40f);
-                DestroyCollider(strip);
-                strip.GetComponent<Renderer>().sharedMaterial = cyanGlowMat;
-            }
+            // 2. Low sculpted snow berms. Course lines live in the snow shader.
+            //    Invisible guardrails keep riders on the run without a concrete chute.
+            BuildSnowBerms(bermMat);
+            BuildInvisibleGuardrails();
 
             // 3. Illuminated START GATE at Z = 8m
-            BuildArchway("StartGate", 8f, slopeWidth * 0.65f, 10f, trussMat, orangeGlowMat, false, null);
+            BuildArchway("StartGate", 8f, slopeWidth * 0.65f, 10f, brightMetal, orangeGlowMat, magentaGlowMat, false, null);
 
-            // 4. Four Metal-Truss Big Air Kickers
-            float[] kickerZ = { 160f, 410f, 700f, 960f };
-            float[] kickerX = { 0f, -8f, 7f, 0f };
-            for (int i = 0; i < kickerZ.Length; i++)
+            // 4. Four Big Air kickers — snow decks, neon lips
+            for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
-                BuildKicker($"BigAirKicker_{i + 1}", new Vector3(kickerX[i], 0f, kickerZ[i]), trussMat, cyanGlowMat);
+                Material lip = (i % 2 == 0) ? orangeGlowMat : cyanGlowMat;
+                BuildKicker(
+                    $"BigAirKicker_{i + 1}",
+                    new Vector3(AlpineDaylight.KickerX[i], 0f, AlpineDaylight.KickerZ[i]),
+                    snowMat,
+                    lip);
             }
 
             // 5. Three Elevated Grind Rails
@@ -82,24 +73,124 @@ namespace TrickyLines
             for (int c = 1; c <= 5; c++)
             {
                 float cz = c * 200f;
-                BuildArchway($"CheckpointArch_{c}", cz, 26f, 9.5f, trussMat, cyanGlowMat, true, "Checkpoint");
+                Material glow = (c % 2 == 0) ? magentaGlowMat : cyanGlowMat;
+                BuildArchway($"CheckpointArch_{c}", cz, 26f, 9.5f, brightMetal, glow, orangeGlowMat, true, "Checkpoint");
             }
 
             // 7. Checkered FINISH ARCHWAY at Z = 1150m
-            BuildArchway("FinishArchway", 1150f, 34f, 12f, trussMat, finishMat, true, "FinishGate");
+            BuildArchway("FinishArchway", 1150f, 34f, 12f, brightMetal, finishMat, cyanGlowMat, true, "FinishGate");
 
-            // 8. Stylized Alpine Pines flanking both sides of the stadium run
-            for (float z = 25f; z < slopeLength; z += 36f)
+            // 8. Ambient Falling Snow Particle System
+            BuildAmbientSnow();
+        }
+
+        private void BuildSnowBerms(Material snowMat)
+        {
+            CreateBermObject("LeftSnowBerm", BuildBermMesh(-1), snowMat);
+            CreateBermObject("RightSnowBerm", BuildBermMesh(1), snowMat);
+        }
+
+        private void CreateBermObject(string name, Mesh mesh, Material snowMat)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            go.isStatic = true;
+            MeshFilter filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = snowMat;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            renderer.receiveShadows = true;
+        }
+
+        private Mesh BuildBermMesh(int side)
+        {
+            float half = slopeWidth * 0.5f;
+            float z0 = -30f;
+            float z1 = slopeLength + 50f;
+            const int zSteps = 90;
+            const int xSteps = 7;
+            float[] xOff = { -0.35f, 0.45f, 1.25f, 2.15f, 3.05f, 4.05f, 5.35f };
+            float[] yBase = { 0.02f, 0.35f, 0.95f, 1.65f, 2.15f, 1.05f, 0.04f };
+
+            int vertCount = (zSteps + 1) * xSteps;
+            Vector3[] verts = new Vector3[vertCount];
+            Vector2[] uvs = new Vector2[vertCount];
+            int[] tris = new int[zSteps * (xSteps - 1) * 6];
+
+            for (int z = 0; z <= zSteps; z++)
             {
-                for (int side = -1; side <= 1; side += 2)
+                float t = z / (float)zSteps;
+                float pz = Mathf.Lerp(z0, z1, t);
+                float wave = 0.5f + 0.5f * Mathf.Sin(pz * 0.031f + side * 1.4f);
+                float crest = Mathf.Lerp(1.5f, 2.5f, wave);
+                float crestScale = crest / 2.15f;
+
+                for (int x = 0; x < xSteps; x++)
                 {
-                    float px = side * (slopeWidth * 0.5f + 5.5f + ((z * 0.37f) % 5f));
-                    BuildStylizedPine(new Vector3(px, 1.5f, z), pineMat);
+                    float py = (x == 0 || x == xSteps - 1) ? yBase[x] : yBase[x] * crestScale;
+                    float px = side * (half + xOff[x]);
+                    int i = z * xSteps + x;
+                    verts[i] = new Vector3(px, py, pz);
+                    uvs[i] = new Vector2(x / (float)(xSteps - 1), t * 12f);
                 }
             }
 
-            // 9. Ambient Falling Snow Particle System
-            BuildAmbientSnow();
+            int ti = 0;
+            for (int z = 0; z < zSteps; z++)
+            {
+                for (int x = 0; x < xSteps - 1; x++)
+                {
+                    int i0 = z * xSteps + x;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + xSteps;
+                    int i3 = i2 + 1;
+                    tris[ti++] = i0;
+                    tris[ti++] = i2;
+                    tris[ti++] = i1;
+                    tris[ti++] = i1;
+                    tris[ti++] = i2;
+                    tris[ti++] = i3;
+                }
+            }
+
+            Mesh mesh = new Mesh { name = side < 0 ? "LeftSnowBerm" : "RightSnowBerm" };
+            mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            Vector3[] normals = mesh.normals;
+            float up = 0f;
+            for (int i = 0; i < normals.Length; i++) up += normals[i].y;
+            if (up < 0f)
+            {
+                for (int i = 0; i < tris.Length; i += 3)
+                {
+                    int swap = tris[i];
+                    tris[i] = tris[i + 1];
+                    tris[i + 1] = swap;
+                }
+
+                mesh.triangles = tris;
+                mesh.RecalculateNormals();
+            }
+
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void BuildInvisibleGuardrails()
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                GameObject rail = new GameObject(side < 0 ? "LeftGuardrail" : "RightGuardrail");
+                rail.transform.SetParent(transform, false);
+                float x = side * (slopeWidth * 0.5f + 4.15f);
+                rail.transform.position = new Vector3(x, 2.5f, slopeLength * 0.5f - 20f);
+                BoxCollider box = rail.AddComponent<BoxCollider>();
+                box.size = new Vector3(1.35f, 5.4f, slopeLength + 110f);
+            }
         }
 
         private void BuildKicker(string objName, Vector3 pos, Material frameMat, Material glowMat)
@@ -114,13 +205,16 @@ namespace TrickyLines
             ramp.transform.localPosition = new Vector3(0f, 1.35f, 0f);
             ramp.transform.localRotation = Quaternion.Euler(-20f, 0f, 0f);
             ramp.transform.localScale = new Vector3(11f, 0.7f, 14f);
-            ramp.GetComponent<Renderer>().sharedMaterial = frameMat;
+            Renderer deck = ramp.GetComponent<Renderer>();
+            deck.sharedMaterial = frameMat;
+            deck.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            deck.receiveShadows = true;
 
             GameObject lipGlow = GameObject.CreatePrimitive(PrimitiveType.Cube);
             lipGlow.name = "LaunchLipGlow";
             lipGlow.transform.SetParent(root.transform, false);
-            lipGlow.transform.localPosition = new Vector3(0f, 3.65f, 6.4f);
-            lipGlow.transform.localScale = new Vector3(11.2f, 0.45f, 0.8f);
+            lipGlow.transform.localPosition = new Vector3(0f, 3.72f, 6.45f);
+            lipGlow.transform.localScale = new Vector3(11.4f, 0.55f, 0.95f);
             DestroyCollider(lipGlow);
             lipGlow.GetComponent<Renderer>().sharedMaterial = glowMat;
 
@@ -157,7 +251,7 @@ namespace TrickyLines
             }
         }
 
-        private void BuildArchway(string objName, float zPos, float width, float height, Material trussMat, Material glowMat, bool addTrigger, string triggerTag)
+        private void BuildArchway(string objName, float zPos, float width, float height, Material metalMat, Material glowMat, Material accentMat, bool addTrigger, string triggerTag)
         {
             GameObject root = new GameObject(objName);
             root.transform.SetParent(transform, false);
@@ -166,19 +260,37 @@ namespace TrickyLines
             for (int s = -1; s <= 1; s += 2)
             {
                 GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                pillar.name = "NeonPillar";
                 pillar.transform.SetParent(root.transform, false);
                 pillar.transform.localPosition = new Vector3(s * width * 0.5f, height * 0.5f, 0f);
-                pillar.transform.localScale = new Vector3(1.4f, height, 1.4f);
+                pillar.transform.localScale = new Vector3(0.72f, height, 0.72f);
                 DestroyCollider(pillar);
-                pillar.GetComponent<Renderer>().sharedMaterial = trussMat;
+                pillar.GetComponent<Renderer>().sharedMaterial = glowMat;
+
+                GameObject sleeve = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                sleeve.name = "MetalSleeve";
+                sleeve.transform.SetParent(root.transform, false);
+                sleeve.transform.localPosition = new Vector3(s * (width * 0.5f + 0.62f), height * 0.5f, 0f);
+                sleeve.transform.localScale = new Vector3(0.28f, height, 0.28f);
+                DestroyCollider(sleeve);
+                sleeve.GetComponent<Renderer>().sharedMaterial = metalMat;
             }
 
             GameObject crossbar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            crossbar.name = "NeonHeader";
             crossbar.transform.SetParent(root.transform, false);
             crossbar.transform.localPosition = new Vector3(0f, height, 0f);
-            crossbar.transform.localScale = new Vector3(width + 2f, 1.6f, 1.6f);
+            crossbar.transform.localScale = new Vector3(width + 2.2f, 0.72f, 0.72f);
             DestroyCollider(crossbar);
             crossbar.GetComponent<Renderer>().sharedMaterial = glowMat;
+
+            GameObject accent = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            accent.name = "AccentHeader";
+            accent.transform.SetParent(root.transform, false);
+            accent.transform.localPosition = new Vector3(0f, height + 0.7f, 0f);
+            accent.transform.localScale = new Vector3(width + 0.8f, 0.22f, 0.22f);
+            DestroyCollider(accent);
+            accent.GetComponent<Renderer>().sharedMaterial = accentMat;
 
             if (addTrigger && !string.IsNullOrEmpty(triggerTag))
             {
@@ -189,25 +301,6 @@ namespace TrickyLines
                 BoxCollider bc = trig.AddComponent<BoxCollider>();
                 bc.isTrigger = true;
                 bc.size = new Vector3(width, height, 3f);
-            }
-        }
-
-        private void BuildStylizedPine(Vector3 pos, Material pineMat)
-        {
-            GameObject tree = new GameObject("AlpinePine");
-            tree.transform.SetParent(transform, false);
-            tree.transform.position = pos;
-
-            for (int tier = 0; tier < 3; tier++)
-            {
-                GameObject tierObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                tierObj.transform.SetParent(tree.transform, false);
-                tierObj.transform.localPosition = new Vector3(0f, 3.0f + tier * 2.4f, 0f);
-                tierObj.transform.localRotation = Quaternion.Euler(0f, 45f * tier, 0f);
-                float w = 4.6f - tier * 1.3f;
-                tierObj.transform.localScale = new Vector3(w, 2.5f, w);
-                DestroyCollider(tierObj);
-                tierObj.GetComponent<Renderer>().sharedMaterial = pineMat;
             }
         }
 
@@ -244,21 +337,35 @@ namespace TrickyLines
             else DestroyImmediate(c);
         }
 
-        private static Material CreateSnowMat(string name = "SnowRunMat", Color? color = null, float detail = 0.28f)
+        private Material CreateSnowMat(string name, Color color, float detail, bool courseMarkings)
         {
             Shader snowShader = Shader.Find("TrickyLines/TrickySnowURP");
             if (snowShader == null)
             {
-                return CreateLitMat(name, color ?? new Color(0.92f, 0.96f, 1.0f), 0.72f, 0.0f);
+                return CreateLitMat(name, color, 0.55f, 0.0f);
             }
 
             Material mat = new Material(snowShader) { name = name };
-            Color snowColor = color ?? new Color(0.93f, 0.97f, 1.0f, 1f);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", snowColor);
-            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.42f, 0.62f, 0.92f, 1f));
-            if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", new Color(0.55f, 0.88f, 1.0f, 1f));
-            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", 1.35f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.55f, 0.76f, 0.99f, 1f));
+            if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", new Color(0.72f, 0.90f, 1f, 1f));
+            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", courseMarkings ? 1.7f : 1.15f);
             if (mat.HasProperty("_DetailStrength")) mat.SetFloat("_DetailStrength", detail);
+            if (mat.HasProperty("_CorduroyStrength")) mat.SetFloat("_CorduroyStrength", courseMarkings ? 0.24f : 0.08f);
+            if (mat.HasProperty("_Markings")) mat.SetFloat("_Markings", courseMarkings ? 1f : 0f);
+            if (mat.HasProperty("_CourseHalfWidth")) mat.SetFloat("_CourseHalfWidth", slopeWidth * 0.5f);
+            if (mat.HasProperty("_LineColorA")) mat.SetColor("_LineColorA", AlpineDaylight.LineCyan);
+            if (mat.HasProperty("_LineColorB")) mat.SetColor("_LineColorB", AlpineDaylight.LineOrange);
+            if (mat.HasProperty("_KickerX"))
+            {
+                mat.SetVector("_KickerX", new Vector4(
+                    AlpineDaylight.KickerX[0], AlpineDaylight.KickerX[1], AlpineDaylight.KickerX[2], AlpineDaylight.KickerX[3]));
+            }
+            if (mat.HasProperty("_KickerZ"))
+            {
+                mat.SetVector("_KickerZ", new Vector4(
+                    AlpineDaylight.KickerZ[0], AlpineDaylight.KickerZ[1], AlpineDaylight.KickerZ[2], AlpineDaylight.KickerZ[3]));
+            }
             return mat;
         }
 

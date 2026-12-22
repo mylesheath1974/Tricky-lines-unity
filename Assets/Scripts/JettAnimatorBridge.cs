@@ -21,6 +21,7 @@ namespace TrickyLines
         public SnowboardController controller;
         public UberTrickSystem uberSystem;
         public RagdollShoveHandler shoveHandler;
+        public PackRivalAI rival;
 
         [Header("Blending")]
         public float crossFadeSeconds = 0.12f;
@@ -54,6 +55,7 @@ namespace TrickyLines
             if (controller == null) controller = GetComponentInParent<SnowboardController>();
             if (uberSystem == null) uberSystem = GetComponentInParent<UberTrickSystem>();
             if (shoveHandler == null) shoveHandler = GetComponentInParent<RagdollShoveHandler>();
+            if (rival == null) rival = GetComponentInParent<PackRivalAI>();
             if (animator == null) animator = GetComponent<Animator>() ?? GetComponentInChildren<Animator>();
 
             if (animator != null)
@@ -86,7 +88,8 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
-            if (!HasAnimator || controller == null) return;
+            if (!HasAnimator) return;
+            if (controller == null && rival == null) return;
 
             string desired = ResolveDesiredState();
             if (desired != _currentState)
@@ -97,6 +100,11 @@ namespace TrickyLines
 
         private string ResolveDesiredState()
         {
+            if (controller == null && rival != null)
+            {
+                return ResolveRivalState();
+            }
+
             if (Time.time < _shoveUntil || (shoveHandler != null && shoveHandler.IsKnockedDown))
             {
                 return FirstAvailable(ShoveCheck, CarveFlow, IdleLounge);
@@ -124,6 +132,23 @@ namespace TrickyLines
             }
 
             return FirstAvailable(IdleLounge, CarveFlow);
+        }
+
+        private string ResolveRivalState()
+        {
+            if (shoveHandler != null && shoveHandler.IsKnockedDown)
+            {
+                return FirstAvailable(ShoveCheck, CarveFlow, IdleLounge);
+            }
+
+            Rigidbody body = rival != null ? rival.GetComponent<Rigidbody>() : null;
+            float vertical = body != null ? body.velocity.y : 0f;
+            if (vertical > 3.2f)
+            {
+                return FirstAvailable(JumpIndyGrab, CarveFlow, IdleLounge);
+            }
+
+            return FirstAvailable(CarveFlow, IdleLounge);
         }
 
         private string FirstAvailable(params string[] names)

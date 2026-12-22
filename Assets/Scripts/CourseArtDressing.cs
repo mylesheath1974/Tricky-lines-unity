@@ -4,9 +4,9 @@ using UnityEngine;
 namespace TrickyLines
 {
     /// <summary>
-    /// Procedural SSX-inspired alpine neon stadium dressing:
-    /// snow-capped low-poly pines, faceted cliff walls, distant mountain silhouettes,
-    /// glowing start/finish gates, neon truss arches, sponsor banners, and kicker lip strips.
+    /// Procedural SSX Tricky alpine dressing:
+    /// dense snow-capped pines along both berms, cobalt-and-white peaks, orange/cyan
+    /// safety netting and slalom banners, neon gates, sponsor banners, and kicker lips.
     /// Meshes are combined per material so the 1,200m run stays mobile-cheap.
     /// </summary>
     public class CourseArtDressing : MonoBehaviour
@@ -22,29 +22,35 @@ namespace TrickyLines
             ClearChildren();
             HidePrototypePines();
 
-            Material pineMat = CreateLitMat("AlpinePineFoliageMat", new Color(0.07f, 0.28f, 0.18f), 0.86f, 0.0f);
+            Material pineShade = CreateLitMat("AlpinePineShadeMat", AlpineDaylight.PineShadow, 0.72f, 0.0f);
+            Material pineSun = CreateLitMat("AlpinePineSunMat", AlpineDaylight.PineSun, 0.68f, 0.0f);
             Material snowCapMat = CreateSnowCapMat();
-            Material trunkMat = CreateLitMat("AlpineTrunkMat", new Color(0.28f, 0.18f, 0.10f), 0.78f, 0.0f);
-            Material rockMat = CreateLitMat("AlpineCliffRockMat", new Color(0.22f, 0.26f, 0.34f), 0.72f, 0.08f);
-            Material mountainMat = CreateLitMat("DistantMountainMat", new Color(0.10f, 0.13f, 0.24f), 0.92f, 0.0f);
-            Material trussMat = CreateLitMat("NeonTrussMat", new Color(0.12f, 0.14f, 0.20f), 0.38f, 0.78f);
-            Material cyanGlow = CreateEmissiveMat("DressingCyanNeon", new Color(0.05f, 0.92f, 1.0f), 2.6f);
-            Material magentaGlow = CreateEmissiveMat("DressingMagentaNeon", new Color(0.95f, 0.22f, 0.78f), 2.4f);
-            Material orangeGlow = CreateEmissiveMat("DressingOrangeNeon", new Color(1.0f, 0.48f, 0.08f), 2.2f);
-            Material goldGlow = CreateEmissiveMat("DressingGoldNeon", new Color(1.0f, 0.86f, 0.18f), 2.0f);
-            Material bannerCyan = CreateEmissiveMat("BannerCyanMat", new Color(0.04f, 0.18f, 0.28f), 0.55f);
-            Material bannerMagenta = CreateEmissiveMat("BannerMagentaMat", new Color(0.22f, 0.05f, 0.20f), 0.55f);
-            Material bannerOrange = CreateEmissiveMat("BannerOrangeMat", new Color(0.26f, 0.10f, 0.04f), 0.55f);
+            Material trunkMat = CreateLitMat("AlpineTrunkMat", new Color(0.42f, 0.26f, 0.13f), 0.74f, 0.0f);
+            Material peakShade = CreateLitMat("AlpinePeakShadeMat", AlpineDaylight.CobaltShadow, 0.42f, 0.02f);
+            Material metalMat = CreateLitMat("AlpineGateMetalMat", new Color(0.80f, 0.86f, 0.92f), 0.30f, 0.58f);
+            Material woodMat = CreateLitMat("SlalomWoodMat", new Color(0.48f, 0.30f, 0.16f), 0.78f, 0.0f);
+            Material cyanGlow = CreateEmissiveMat("DressingCyanNeon", AlpineDaylight.LineCyan, 3.8f);
+            Material magentaGlow = CreateEmissiveMat("DressingMagentaNeon", new Color(1f, 0.28f, 0.72f), 3.5f);
+            Material orangeGlow = CreateEmissiveMat("DressingOrangeNeon", AlpineDaylight.LineOrange, 3.6f);
+            Material goldGlow = CreateEmissiveMat("DressingGoldNeon", AlpineDaylight.SunGlow, 2.8f);
+            Material bannerCyan = CreateEmissiveMat("BannerCyanMat", new Color(0.05f, 0.78f, 0.98f), 1.9f);
+            Material bannerMagenta = CreateEmissiveMat("BannerMagentaMat", new Color(0.96f, 0.20f, 0.62f), 1.8f);
+            Material bannerOrange = CreateEmissiveMat("BannerOrangeMat", new Color(1f, 0.50f, 0.10f), 1.8f);
+            Material netOrange = CreateNetMat("SafetyNetOrange", new Color(1f, 0.46f, 0.05f, 0.82f));
+            Material netCyan = CreateNetMat("SafetyNetCyan", new Color(0.10f, 0.82f, 1f, 0.78f));
+            Material flagOrange = CreateEmissiveMat("SlalomFlagOrange", new Color(1f, 0.42f, 0.04f), 0.65f);
+            Material flagCyan = CreateEmissiveMat("SlalomFlagCyan", new Color(0.05f, 0.85f, 1f), 0.6f);
 
-            pineMat.enableInstancing = true;
+            pineShade.enableInstancing = true;
+            pineSun.enableInstancing = true;
             snowCapMat.enableInstancing = true;
             trunkMat.enableInstancing = true;
 
-            BuildPineForest(pineMat, snowCapMat, trunkMat);
-            BuildCliffWalls(rockMat, snowCapMat);
-            BuildDistantMountains(mountainMat, snowCapMat);
-            EnhanceStartFinishGates(trussMat, cyanGlow, orangeGlow, goldGlow);
-            BuildNeonTrussArches(trussMat, cyanGlow, magentaGlow);
+            BuildPineForest(pineShade, pineSun, snowCapMat, trunkMat);
+            BuildDistantMountains(peakShade, snowCapMat);
+            BuildSafetyNettingAndSlalom(woodMat, netOrange, netCyan, flagOrange, flagCyan);
+            EnhanceStartFinishGates(metalMat, cyanGlow, orangeGlow, goldGlow);
+            BuildNeonTrussArches(metalMat, cyanGlow, magentaGlow);
             BuildSponsorBanners(bannerCyan, bannerMagenta, bannerOrange, cyanGlow, magentaGlow, orangeGlow);
             BuildKickerLipStrips(cyanGlow, orangeGlow);
             Fireworks = BuildFireworksRig();
@@ -66,41 +72,53 @@ namespace TrickyLines
             }
         }
 
-        private void BuildPineForest(Material pineMat, Material snowCapMat, Material trunkMat)
+        private void BuildPineForest(Material pineShade, Material pineSun, Material snowCapMat, Material trunkMat)
         {
             Mesh trunkMesh = BuildCylinder(6, 0.22f, 2.4f);
             Mesh foliageMesh = BuildCone(7, 1f, 1f);
             Mesh snowMesh = BuildCone(7, 1f, 1f);
 
             MeshAccum trunks = new MeshAccum();
-            MeshAccum foliage = new MeshAccum();
+            MeshAccum foliageShade = new MeshAccum();
+            MeshAccum foliageSun = new MeshAccum();
             MeshAccum snow = new MeshAccum();
 
+            float berm = slopeWidth * 0.5f + 3.15f;
             int treeIndex = 0;
-            for (float z = 18f; z < slopeLength + 40f; z += 22f)
+            for (float z = 6f; z < slopeLength + 24f; z += 8.5f)
             {
                 for (int side = -1; side <= 1; side += 2)
                 {
                     float wobble = Hash01(treeIndex * 17 + side * 9);
-                    float px = side * (slopeWidth * 0.5f + 7.2f + wobble * 6.5f);
-                    float pz = z + (Hash01(treeIndex * 31) - 0.5f) * 8f;
-                    float scale = 0.82f + Hash01(treeIndex * 13 + 4) * 0.55f;
-                    AppendPine(trunks, foliage, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px, 0f, pz), scale, treeIndex);
+                    float px = side * (berm + wobble * 1.6f);
+                    float pz = z + (Hash01(treeIndex * 31) - 0.5f) * 3.2f;
+                    float scale = 0.95f + Hash01(treeIndex * 13 + 4) * 0.5f;
+                    MeshAccum front = (treeIndex % 2 == 0) ? foliageSun : foliageShade;
+                    AppendPine(trunks, front, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px, 0f, pz), scale, treeIndex);
 
                     if ((treeIndex % 2) == 0)
                     {
-                        float px2 = side * (slopeWidth * 0.5f + 16f + Hash01(treeIndex * 7) * 8f);
-                        float scale2 = 1.05f + Hash01(treeIndex * 19) * 0.7f;
-                        AppendPine(trunks, foliage, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px2, 0f, pz + 9f), scale2, treeIndex + 90);
+                        float px2 = side * (berm + 7.2f + Hash01(treeIndex * 7) * 2.4f);
+                        float scale2 = 1.15f + Hash01(treeIndex * 19) * 0.65f;
+                        MeshAccum mid = (treeIndex % 4 == 0) ? foliageShade : foliageSun;
+                        AppendPine(trunks, mid, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px2, 0f, pz + 4.5f), scale2, treeIndex + 90);
+                    }
+
+                    if ((treeIndex % 3) == 0)
+                    {
+                        float px3 = side * (berm + 13.5f + Hash01(treeIndex * 5) * 3f);
+                        float scale3 = 1.35f + Hash01(treeIndex * 23) * 0.7f;
+                        AppendPine(trunks, foliageShade, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px3, 0f, pz + 2f), scale3, treeIndex + 140);
                     }
 
                     treeIndex++;
                 }
             }
 
-            CreateCombined("PineTrunks", trunks.ToMesh("PineTrunks"), trunkMat);
-            CreateCombined("PineFoliage", foliage.ToMesh("PineFoliage"), pineMat);
-            CreateCombined("PineSnowCaps", snow.ToMesh("PineSnowCaps"), snowCapMat);
+            CreateCombined("PineTrunks", trunks.ToMesh("PineTrunks"), trunkMat, true);
+            CreateCombined("PineFoliageShade", foliageShade.ToMesh("PineFoliageShade"), pineShade, true);
+            CreateCombined("PineFoliageSun", foliageSun.ToMesh("PineFoliageSun"), pineSun, true);
+            CreateCombined("PineSnowCaps", snow.ToMesh("PineSnowCaps"), snowCapMat, true);
         }
 
         private static void AppendPine(
@@ -109,13 +127,14 @@ namespace TrickyLines
             Vector3 pos, float scale, int seed)
         {
             float yaw = Hash01(seed * 11) * 360f;
-            Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+            float lean = (Hash01(seed * 3 + 2) - 0.5f) * 7f;
+            Quaternion rot = Quaternion.Euler(lean, yaw, (Hash01(seed * 5) - 0.5f) * 6f);
 
             trunks.AddMesh(trunkMesh, Matrix4x4.TRS(pos + Vector3.up * 1.2f * scale, rot, new Vector3(scale, scale, scale)));
 
             for (int tier = 0; tier < 3; tier++)
             {
-                float tierScale = scale * (1.55f - tier * 0.38f);
+                float tierScale = scale * (1.72f - tier * 0.40f);
                 float y = (2.15f + tier * 1.55f) * scale;
                 Vector3 foliagePos = pos + Vector3.up * y;
                 Quaternion tierRot = rot * Quaternion.Euler(0f, tier * 18f, 0f);
@@ -127,73 +146,160 @@ namespace TrickyLines
             }
         }
 
-        private void BuildCliffWalls(Material rockMat, Material snowCapMat)
+        private void BuildDistantMountains(Material shadeMat, Material snowCapMat)
         {
-            MeshAccum rock = new MeshAccum();
             MeshAccum snow = new MeshAccum();
-            Mesh rockChunk = BuildFacetedRock();
-            Mesh snowLedge = BuildBoxMesh();
+            MeshAccum shade = new MeshAccum();
+            Mesh cap = BuildCone(7, 1f, 1f);
+            Vector3 toSun = AlpineDaylight.ToSun;
 
+            // Near ridges sit just behind the tree line so frame 1 already has sunlit peaks.
             for (int side = -1; side <= 1; side += 2)
             {
-                for (float z = -10f; z < slopeLength + 60f; z += 16f)
+                for (int i = 0; i < 9; i++)
                 {
-                    int seed = Mathf.RoundToInt(z) * 3 + side * 50;
-                    float height = 11f + Hash01(seed) * 10f;
-                    float depth = 10f + Hash01(seed + 2) * 6f;
-                    float x = side * (slopeWidth * 0.5f + 22f + Hash01(seed + 5) * 5f);
-                    float y = height * 0.42f;
-                    Quaternion rot = Quaternion.Euler(
-                        (Hash01(seed + 8) - 0.5f) * 10f,
-                        side * (8f + Hash01(seed + 9) * 16f),
-                        side * (-8f + Hash01(seed + 11) * 6f));
-                    Vector3 scale = new Vector3(depth, height, 15f + Hash01(seed + 4) * 6f);
-                    rock.AddMesh(rockChunk, Matrix4x4.TRS(new Vector3(x, y, z), rot, scale));
-
-                    Vector3 ledgePos = new Vector3(x - side * 1.4f, height * 0.92f, z);
-                    snow.AddMesh(snowLedge, Matrix4x4.TRS(ledgePos, rot, new Vector3(depth * 0.72f, 0.55f, scale.z * 0.78f)));
+                    float z = 28f + i * 130f;
+                    float height = 42f + (i % 3) * 16f + Hash01(i * 9 + side) * 12f;
+                    float radius = height * (0.52f + (i % 2) * 0.08f);
+                    float x = side * (72f + (i % 2) * 28f + Hash01(i * 4 + 3) * 10f);
+                    AddSplitPeak(snow, shade, new Vector3(x, -6f, z), radius, height, side * (12f + i * 7f), toSun);
+                    snow.AddMesh(cap, Matrix4x4.TRS(
+                        new Vector3(x, -6f + height * 0.62f, z),
+                        Quaternion.Euler(0f, i * 18f, 0f),
+                        new Vector3(radius * 0.40f, height * 0.42f, radius * 0.40f)));
                 }
             }
 
-            CreateCombined("AlpineCliffWalls", rock.ToMesh("AlpineCliffWalls"), rockMat);
-            CreateCombined("CliffSnowLedges", snow.ToMesh("CliffSnowLedges"), snowCapMat);
-        }
-
-        private void BuildDistantMountains(Material mountainMat, Material snowCapMat)
-        {
-            MeshAccum peaks = new MeshAccum();
-            MeshAccum snow = new MeshAccum();
-            Mesh peakMesh = BuildCone(6, 1f, 1f);
-            Mesh snowMesh = BuildCone(6, 1f, 1f);
-
-            float[] xs = { -210f, -140f, -70f, 70f, 145f, 220f, -40f, 35f };
-            float[] zs = { 1280f, 1360f, 1420f, 1410f, 1340f, 1270f, 1480f, 1500f };
-            float[] hs = { 92f, 120f, 78f, 84f, 128f, 96f, 150f, 138f };
-
+            float[] xs = { -180f, -110f, -40f, 36f, 120f, 190f };
+            float[] zs = { 980f, 1120f, 1240f, 1200f, 1080f, 1320f };
+            float[] hs = { 120f, 156f, 138f, 170f, 148f, 128f };
             for (int i = 0; i < xs.Length; i++)
             {
-                float radius = hs[i] * 0.72f;
-                Vector3 pos = new Vector3(xs[i], 0f, zs[i]);
-                peaks.AddMesh(peakMesh, Matrix4x4.TRS(pos, Quaternion.Euler(0f, i * 17f, 0f), new Vector3(radius, hs[i], radius)));
-                snow.AddMesh(snowMesh, Matrix4x4.TRS(pos + Vector3.up * (hs[i] * 0.72f), Quaternion.identity, new Vector3(radius * 0.38f, hs[i] * 0.30f, radius * 0.38f)));
+                float radius = hs[i] * 0.62f;
+                Vector3 pos = new Vector3(xs[i], -10f, zs[i]);
+                AddSplitPeak(snow, shade, pos, radius, hs[i], i * 19f, toSun);
+                snow.AddMesh(cap, Matrix4x4.TRS(pos + Vector3.up * (hs[i] * 0.64f), Quaternion.identity, new Vector3(radius * 0.36f, hs[i] * 0.38f, radius * 0.36f)));
             }
 
-            // Side horizon silhouettes so the stadium reads as a mountain bowl.
-            for (int side = -1; side <= 1; side += 2)
+            CreateCombined("AlpinePeakSnow", snow.ToMesh("AlpinePeakSnow"), snowCapMat, true);
+            CreateCombined("AlpinePeakShade", shade.ToMesh("AlpinePeakShade"), shadeMat, true);
+        }
+
+        private static void AddSplitPeak(MeshAccum snow, MeshAccum shade, Vector3 pos, float radius, float height, float yaw, Vector3 toSun)
+        {
+            const int segments = 8;
+            Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 apex = pos + Vector3.up * height;
+            Vector3[] ring = new Vector3[segments];
+            for (int i = 0; i < segments; i++)
             {
-                for (int i = 0; i < 5; i++)
-                {
-                    float z = 180f + i * 240f;
-                    float h = 70f + (i % 3) * 18f;
-                    float radius = h * 0.8f;
-                    Vector3 pos = new Vector3(side * 260f, -6f, z);
-                    peaks.AddMesh(peakMesh, Matrix4x4.TRS(pos, Quaternion.Euler(0f, side * 12f, 0f), new Vector3(radius, h, radius)));
-                    snow.AddMesh(snowMesh, Matrix4x4.TRS(pos + Vector3.up * (h * 0.70f), Quaternion.identity, new Vector3(radius * 0.34f, h * 0.28f, radius * 0.34f)));
-                }
+                float a = (i / (float)segments) * Mathf.PI * 2f;
+                ring[i] = pos + rot * new Vector3(Mathf.Cos(a) * radius, 0f, Mathf.Sin(a) * radius);
             }
 
-            CreateCombined("DistantMountainSilhouettes", peaks.ToMesh("DistantMountainSilhouettes"), mountainMat);
-            CreateCombined("DistantMountainSnow", snow.ToMesh("DistantMountainSnow"), snowCapMat);
+            var snowV = new List<Vector3>();
+            var snowN = new List<Vector3>();
+            var snowT = new List<int>();
+            var shadeV = new List<Vector3>();
+            var shadeN = new List<Vector3>();
+            var shadeT = new List<int>();
+
+            for (int i = 0; i < segments; i++)
+            {
+                Vector3 b = ring[i];
+                Vector3 c = ring[(i + 1) % segments];
+                Vector3 n = Vector3.Cross(b - apex, c - apex);
+                if (n.sqrMagnitude < 0.0001f) continue;
+                n.Normalize();
+                bool sunlit = Vector3.Dot(n, toSun) > 0.05f || n.y > 0.48f;
+                List<Vector3> verts = sunlit ? snowV : shadeV;
+                List<Vector3> norms = sunlit ? snowN : shadeN;
+                List<int> tris = sunlit ? snowT : shadeT;
+                int i0 = verts.Count;
+                verts.Add(apex);
+                verts.Add(b);
+                verts.Add(c);
+                norms.Add(n);
+                norms.Add(n);
+                norms.Add(n);
+                tris.Add(i0);
+                tris.Add(i0 + 1);
+                tris.Add(i0 + 2);
+            }
+
+            if (snowV.Count > 0) snow.AddMesh(MakeFacetMesh("PeakSnowFace", snowV, snowN, snowT), Matrix4x4.identity);
+            if (shadeV.Count > 0) shade.AddMesh(MakeFacetMesh("PeakShadeFace", shadeV, shadeN, shadeT), Matrix4x4.identity);
+        }
+
+        private static Mesh MakeFacetMesh(string name, List<Vector3> verts, List<Vector3> norms, List<int> tris)
+        {
+            Mesh mesh = new Mesh { name = name };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void BuildSafetyNettingAndSlalom(Material woodMat, Material netOrange, Material netCyan, Material flagOrange, Material flagCyan)
+        {
+            Mesh post = BuildCylinder(6, 0.07f, 1.7f);
+            Mesh pole = BuildCylinder(6, 0.055f, 2.35f);
+            Mesh flag = BuildDoubleQuad(1.45f, 0.62f, false);
+            Mesh net = BuildDoubleQuad(1f, 1f, true);
+
+            MeshAccum posts = new MeshAccum();
+            MeshAccum orangeNets = new MeshAccum();
+            MeshAccum cyanNets = new MeshAccum();
+            MeshAccum orangeFlags = new MeshAccum();
+            MeshAccum cyanFlags = new MeshAccum();
+
+            float edge = slopeWidth * 0.5f + 2.35f;
+            int span = 0;
+            for (float z = 14f; z < slopeLength - 10f; z += 22f)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * (edge + Hash01(span + side * 3) * 0.4f);
+                    posts.AddMesh(post, Matrix4x4.TRS(new Vector3(x, 0f, z), Quaternion.identity, Vector3.one));
+
+                    // Intermittent net panels so the pines stay visible through the fence line.
+                    if ((span % 3) == 0)
+                    {
+                        MeshAccum nets = side < 0 ? orangeNets : cyanNets;
+                        Vector3 center = new Vector3(side * edge, 0.95f, z + 11f);
+                        Quaternion faceIn = Quaternion.Euler(0f, side < 0 ? 90f : -90f, 0f);
+                        nets.AddMesh(net, Matrix4x4.TRS(center, faceIn, new Vector3(20.5f, 1.15f, 1f)));
+                    }
+                }
+
+                span++;
+            }
+
+            int gate = 0;
+            for (float z = 36f; z < slopeLength - 20f; z += 52f)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float stagger = side > 0 ? 18f : 0f;
+                    float pz = z + stagger;
+                    float x = side * (slopeWidth * 0.5f + 0.55f);
+                    posts.AddMesh(pole, Matrix4x4.TRS(new Vector3(x, 0f, pz), Quaternion.identity, Vector3.one));
+
+                    bool orange = ((gate + (side < 0 ? 0 : 1)) % 2) == 0;
+                    MeshAccum flags = orange ? orangeFlags : cyanFlags;
+                    Quaternion hang = Quaternion.Euler(10f, side < 0 ? 78f : -78f, side * 8f);
+                    flags.AddMesh(flag, Matrix4x4.TRS(new Vector3(x, 1.95f, pz), hang, Vector3.one));
+                }
+
+                gate++;
+            }
+
+            CreateCombined("SlalomPosts", posts.ToMesh("SlalomPosts"), woodMat, true);
+            CreateCombined("SafetyNetOrange", orangeNets.ToMesh("SafetyNetOrange"), netOrange, false);
+            CreateCombined("SafetyNetCyan", cyanNets.ToMesh("SafetyNetCyan"), netCyan, false);
+            CreateCombined("SlalomFlagsOrange", orangeFlags.ToMesh("SlalomFlagsOrange"), flagOrange, false);
+            CreateCombined("SlalomFlagsCyan", cyanFlags.ToMesh("SlalomFlagsCyan"), flagCyan, false);
         }
 
         private void EnhanceStartFinishGates(Material trussMat, Material cyanGlow, Material orangeGlow, Material goldGlow)
@@ -210,22 +316,21 @@ namespace TrickyLines
 
             for (int s = -1; s <= 1; s += 2)
             {
-                CreateDecorCube(root.transform, "NeonPillar", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.55f, height, 0.55f), glowMat);
-                CreateDecorCube(root.transform, "TrussPillar", new Vector3(s * (width * 0.5f + 0.7f), height * 0.5f, 0f), new Vector3(0.85f, height, 0.85f), trussMat);
+                CreateDecorCube(root.transform, "NeonPillar", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.7f, height, 0.7f), glowMat);
+                CreateDecorCube(root.transform, "MetalSleeve", new Vector3(s * (width * 0.5f + 0.55f), height * 0.5f, 0f), new Vector3(0.22f, height, 0.22f), trussMat);
             }
 
-            CreateDecorCube(root.transform, "NeonHeader", new Vector3(0f, height + 0.4f, 0f), new Vector3(width + 3.2f, 0.55f, 0.55f), glowMat);
-            CreateDecorCube(root.transform, "AccentHeader", new Vector3(0f, height + 1.15f, 0f), new Vector3(width + 1.4f, 0.28f, 0.28f), accentMat);
+            CreateDecorCube(root.transform, "NeonHeader", new Vector3(0f, height + 0.35f, 0f), new Vector3(width + 2.4f, 0.48f, 0.48f), glowMat);
+            CreateDecorCube(root.transform, "AccentHeader", new Vector3(0f, height + 0.95f, 0f), new Vector3(width + 1.1f, 0.18f, 0.18f), accentMat);
             CreateBanner(root.transform, "GateBanner", new Vector3(0f, height - 1.4f, 0.2f), new Vector2(width * 0.72f, 2.1f), label, glowMat);
         }
 
         private void BuildNeonTrussArches(Material trussMat, Material cyanGlow, Material magentaGlow)
         {
-            float[] kickerZ = { 160f, 410f, 700f, 960f };
-            for (int i = 0; i < kickerZ.Length; i++)
+            for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
                 Material glow = (i % 2 == 0) ? cyanGlow : magentaGlow;
-                BuildOverheadTruss($"KickerNeonArch_{i + 1}", kickerZ[i] + 8f, 30f, 12.5f, trussMat, glow);
+                BuildOverheadTruss($"KickerNeonArch_{i + 1}", AlpineDaylight.KickerZ[i] + 8f, 30f, 12.5f, trussMat, glow);
             }
 
             BuildOverheadTruss("FinishChuteArch_A", 1088f, 36f, 13.5f, trussMat, cyanGlow);
@@ -240,12 +345,12 @@ namespace TrickyLines
 
             for (int s = -1; s <= 1; s += 2)
             {
-                CreateDecorCube(root.transform, "ArchPillar", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.7f, height, 0.7f), trussMat);
-                CreateDecorCube(root.transform, "ArchNeonPost", new Vector3(s * (width * 0.5f - 0.55f), height * 0.5f, 0f), new Vector3(0.18f, height, 0.18f), glowMat);
+                CreateDecorCube(root.transform, "ArchPillar", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.62f, height, 0.62f), glowMat);
+                CreateDecorCube(root.transform, "ArchMetalPost", new Vector3(s * (width * 0.5f + 0.48f), height * 0.5f, 0f), new Vector3(0.16f, height, 0.16f), trussMat);
             }
 
-            CreateDecorCube(root.transform, "ArchBeam", new Vector3(0f, height, 0f), new Vector3(width + 1.6f, 0.7f, 0.7f), trussMat);
-            CreateDecorCube(root.transform, "ArchNeonBeam", new Vector3(0f, height - 0.55f, 0f), new Vector3(width + 0.4f, 0.16f, 0.16f), glowMat);
+            CreateDecorCube(root.transform, "ArchBeam", new Vector3(0f, height, 0f), new Vector3(width + 1.4f, 0.55f, 0.55f), glowMat);
+            CreateDecorCube(root.transform, "ArchAccentBeam", new Vector3(0f, height + 0.48f, 0f), new Vector3(width + 0.2f, 0.14f, 0.14f), trussMat);
 
             for (int i = -2; i <= 2; i++)
             {
@@ -266,7 +371,7 @@ namespace TrickyLines
                 int side = (i % 2 == 0) ? -1 : 1;
                 GameObject root = new GameObject($"SponsorBanner_{labels[i]}_{i}");
                 root.transform.SetParent(transform, false);
-                root.transform.position = new Vector3(side * (slopeWidth * 0.5f - 1.6f), 0f, zs[i]);
+                root.transform.position = new Vector3(side * (slopeWidth * 0.5f + 2.4f), 0f, zs[i]);
                 root.transform.rotation = Quaternion.Euler(0f, side * -18f, 0f);
 
                 CreateDecorCube(root.transform, "BannerPost", new Vector3(0f, 4.4f, 0f), new Vector3(0.28f, 8.8f, 0.28f), glows[i]);
@@ -278,8 +383,8 @@ namespace TrickyLines
 
         private void BuildKickerLipStrips(Material cyanGlow, Material orangeGlow)
         {
-            float[] kickerZ = { 160f, 410f, 700f, 960f };
-            float[] kickerX = { 0f, -8f, 7f, 0f };
+            float[] kickerZ = AlpineDaylight.KickerZ;
+            float[] kickerX = AlpineDaylight.KickerX;
             for (int i = 0; i < kickerZ.Length; i++)
             {
                 Material glow = (i % 2 == 0) ? orangeGlow : cyanGlow;
@@ -336,8 +441,10 @@ namespace TrickyLines
             return go;
         }
 
-        private void CreateCombined(string name, Mesh mesh, Material mat)
+        private void CreateCombined(string name, Mesh mesh, Material mat, bool castShadows)
         {
+            if (mesh == null || mesh.vertexCount == 0) return;
+
             GameObject go = new GameObject(name);
             go.transform.SetParent(transform, false);
             go.isStatic = true;
@@ -345,7 +452,10 @@ namespace TrickyLines
             filter.sharedMesh = mesh;
             MeshRenderer renderer = go.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = mat;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.shadowCastingMode = castShadows
+                ? UnityEngine.Rendering.ShadowCastingMode.On
+                : UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = true;
         }
 
         private void ClearChildren()
@@ -386,8 +496,11 @@ namespace TrickyLines
             }
 
             Material mat = new Material(snowShader) { name = "PineSnowCapMat" };
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.94f, 0.98f, 1f, 1f));
-            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", 1.1f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.98f, 0.995f, 1f, 1f));
+            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.62f, 0.80f, 1f, 1f));
+            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", 1.45f);
+            if (mat.HasProperty("_Markings")) mat.SetFloat("_Markings", 0f);
+            if (mat.HasProperty("_CorduroyStrength")) mat.SetFloat("_CorduroyStrength", 0f);
             mat.enableInstancing = true;
             return mat;
         }
@@ -494,33 +607,89 @@ namespace TrickyLines
             return mesh;
         }
 
-        private static Mesh BuildBoxMesh()
+        private static Mesh BuildDoubleQuad(float width, float height, bool centerX)
         {
-            GameObject temp = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            Mesh mesh = Object.Instantiate(temp.GetComponent<MeshFilter>().sharedMesh);
-            mesh.name = "DressingBox";
-            DestroySafe(temp);
+            float x0 = centerX ? -width * 0.5f : 0f;
+            float x1 = centerX ? width * 0.5f : width;
+            Mesh mesh = new Mesh { name = "DoubleQuad" };
+            mesh.vertices = new[]
+            {
+                new Vector3(x0, 0f, 0f),
+                new Vector3(x1, 0f, 0f),
+                new Vector3(x0, height, 0f),
+                new Vector3(x1, height, 0f)
+            };
+            mesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f)
+            };
+            mesh.triangles = new[] { 0, 2, 1, 1, 2, 3, 0, 1, 2, 1, 3, 2 };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
             return mesh;
         }
 
-        private static Mesh BuildFacetedRock()
+        private static Material CreateNetMat(string name, Color color)
         {
-            Mesh mesh = BuildBoxMesh();
-            Vector3[] verts = mesh.vertices;
-            for (int i = 0; i < verts.Length; i++)
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material mat = new Material(shader) { name = name };
+            Texture2D tex = BuildNetTexture(name, color);
+            if (mat.HasProperty("_BaseMap"))
             {
-                Vector3 v = verts[i];
-                float n = Hash01(i * 19 + 7);
-                v.x += (n - 0.5f) * 0.28f;
-                v.y += (Hash01(i * 23 + 3) - 0.5f) * 0.18f;
-                v.z += (Hash01(i * 29 + 5) - 0.5f) * 0.28f;
-                verts[i] = v;
+                mat.SetTexture("_BaseMap", tex);
+                mat.SetTextureScale("_BaseMap", new Vector2(7f, 1.6f));
             }
-            mesh.vertices = verts;
-            mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            mesh.name = "FacetedCliffRock";
-            return mesh;
+            if (mat.HasProperty("_MainTex"))
+            {
+                mat.SetTexture("_MainTex", tex);
+                mat.SetTextureScale("_MainTex", new Vector2(7f, 1.6f));
+            }
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.15f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0f);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            mat.enableInstancing = true;
+            return mat;
+        }
+
+        private static Texture2D BuildNetTexture(string name, Color color)
+        {
+            const int size = 64;
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = name + "_Tex",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+            Color[] pixels = new Color[size * size];
+            Color line = new Color(color.r, color.g, color.b, 0.88f);
+            Color gap = new Color(color.r, color.g, color.b, 0.05f);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    bool cord = (x % 8) == 0 || (y % 8) == 0;
+                    pixels[y * size + x] = cord ? line : gap;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            return tex;
         }
 
         private sealed class MeshAccum
@@ -539,6 +708,7 @@ namespace TrickyLines
 
             public Mesh ToMesh(string name)
             {
+                if (_combines.Count == 0) return null;
                 Mesh mesh = new Mesh { name = name };
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
                 mesh.CombineMeshes(_combines.ToArray(), true, true);

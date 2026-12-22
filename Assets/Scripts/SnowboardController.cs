@@ -178,7 +178,7 @@ namespace TrickyLines
             vel.z = _currentSpeed;
             vel.x = Mathf.Lerp(vel.x, steer * carveTurnSpeed, (_isGrounded ? 10f : 3.5f) * Time.fixedDeltaTime);
 
-            // Keep inside banked stadium walls
+            // Keep riders on the groomed run. Invisible berm guardrails are the hard stop.
             if (transform.position.x < -slopeHalfWidth && vel.x < 0f) vel.x = 0f;
             if (transform.position.x > slopeHalfWidth && vel.x > 0f) vel.x = 0f;
 
