@@ -110,6 +110,8 @@ namespace TrickyLines
         /// Snowboard stance: board length follows travel, chest and face point
         /// across the board. Yawing the whole model cannot do this, because the
         /// board is part of the same rider and would turn with the body.
+        /// The board mesh is rigid and parented to the rider root, while jump
+        /// clips lift the hips, so the board is pinned to the feet after posing.
         /// </summary>
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
@@ -119,9 +121,10 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            AlignBoardDownhill(model, travelForward);
             AlignFeetAlongBoard(animator, model, travelForward);
             AlignChestAcrossBoard(animator, model, travelForward);
+            AlignHeadToChest(animator, model, travelForward);
+            AttachBoardToFeet(animator, model, travelForward);
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
@@ -216,31 +219,230 @@ namespace TrickyLines
 
         private static void AlignChestAcrossBoard(Animator animator, Transform model, Vector3 travelForward)
         {
-            Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+            Vector3 chest;
+            if (!TryGetChestForward(animator, model, out chest)) return;
 
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) return;
-            across.Normalize();
-
-            Vector3 desiredA = (across + travelForward * 0.45f).normalized;
-            Vector3 desiredB = (-across + travelForward * 0.45f).normalized;
-            Vector3 desiredFace = Vector3.Dot(face, desiredB) > Vector3.Dot(face, desiredA) ? desiredB : desiredA;
-            // Never finish with the face pointing back at the chase camera.
-            if (Vector3.Dot(desiredFace, travelForward) < 0.15f)
-            {
-                desiredFace = (desiredFace + travelForward).normalized;
-            }
-
+            Vector3 desiredChest = DesiredAcrossBoard(chest, travelForward);
             Transform spine = Bone(animator, model, HumanBodyBones.Spine, "spine");
             if (spine == null) spine = Bone(animator, model, HumanBodyBones.Chest, "chest");
             if (spine == null) return;
 
-            float yaw = Vector3.SignedAngle(face, desiredFace, Vector3.up);
+            YawBoneToward(spine, chest, desiredChest, Vector3.up);
+        }
+
+        /// <summary>
+        /// Ride clips can leave the head turned away from the chest. Measure the
+        /// face on its own and yaw Neck, then Head, so the gaze follows the chest.
+        /// </summary>
+        private static void AlignHeadToChest(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Vector3 chest;
+            if (!TryGetChestForward(animator, model, out chest))
+            {
+                chest = DesiredAcrossBoard(travelForward, travelForward);
+            }
+
+            Vector3 face;
+            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+
+            Transform neck = Bone(animator, model, HumanBodyBones.Neck, "neck");
+            Transform head = Bone(animator, model, HumanBodyBones.Head, "head");
+            if (neck != null)
+            {
+                YawBoneToward(neck, face, chest, Vector3.up);
+                TryGetPosedFaceDirection(animator, model, out face);
+            }
+            if (head != null)
+            {
+                YawBoneToward(head, face, chest, Vector3.up);
+            }
+        }
+
+        private static Vector3 DesiredAcrossBoard(Vector3 currentForward, Vector3 travelForward)
+        {
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) return travelForward;
+            across.Normalize();
+
+            Vector3 desiredA = (across + travelForward * 0.45f).normalized;
+            Vector3 desiredB = (-across + travelForward * 0.45f).normalized;
+            Vector3 desired = Vector3.Dot(currentForward, desiredB) > Vector3.Dot(currentForward, desiredA) ? desiredB : desiredA;
+            // Keep the chest and face from finishing toward the chase camera.
+            if (Vector3.Dot(desired, travelForward) < 0.15f)
+            {
+                desired = (desired + travelForward).normalized;
+            }
+            return desired;
+        }
+
+        private static bool TryGetChestForward(Animator animator, Transform model, out Vector3 chest)
+        {
+            chest = Vector3.forward;
+            Transform left = Bone(animator, model, HumanBodyBones.LeftShoulder, "leftshoulder");
+            Transform right = Bone(animator, model, HumanBodyBones.RightShoulder, "rightshoulder");
+            if (left == null) left = Bone(animator, model, HumanBodyBones.LeftUpperArm, "leftarm");
+            if (right == null) right = Bone(animator, model, HumanBodyBones.RightUpperArm, "rightarm");
+            if (left == null || right == null) return false;
+
+            Vector3 shoulder = right.position - left.position;
+            shoulder.y = 0f;
+            if (shoulder.sqrMagnitude < 0.0004f) return false;
+            shoulder.Normalize();
+
+            // Right minus left, crossed with up, points out of the chest.
+            chest = Vector3.Cross(shoulder, Vector3.up);
+            if (chest.sqrMagnitude < 0.0004f) return false;
+            chest.Normalize();
+            return true;
+        }
+
+        private static void YawBoneToward(Transform bone, Vector3 currentDir, Vector3 desiredDir, Vector3 up)
+        {
+            if (bone == null) return;
+            currentDir = Vector3.ProjectOnPlane(currentDir, up);
+            desiredDir = Vector3.ProjectOnPlane(desiredDir, up);
+            if (currentDir.sqrMagnitude < 0.0004f || desiredDir.sqrMagnitude < 0.0004f) return;
+
+            float yaw = Vector3.SignedAngle(currentDir.normalized, desiredDir.normalized, up);
             if (Mathf.Abs(yaw) > 0.5f)
             {
-                spine.Rotate(0f, yaw, 0f, Space.World);
+                bone.rotation = Quaternion.AngleAxis(yaw, up) * bone.rotation;
             }
+        }
+
+        /// <summary>
+        /// jett_board is an unskinned mesh on the rider root. Jump_Indy_Grab lifts
+        /// the hips and leaves that mesh behind, so pin it under the boots every frame.
+        /// </summary>
+        private static void AttachBoardToFeet(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform board = FindBoard(model);
+            if (board == null) return;
+
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (leftFoot == null || rightFoot == null)
+            {
+                AlignBoardDownhill(model, travelForward);
+                return;
+            }
+
+            Vector3 up = model.up.sqrMagnitude > 0.0004f ? model.up.normalized : Vector3.up;
+            Vector3 length = rightFoot.position - leftFoot.position;
+            length = Vector3.ProjectOnPlane(length, up);
+            if (length.sqrMagnitude < 0.0004f)
+            {
+                length = Vector3.ProjectOnPlane(travelForward, up);
+            }
+            if (length.sqrMagnitude < 0.0004f) return;
+            length.Normalize();
+            if (Vector3.Dot(length, travelForward) < 0f) length = -length;
+
+            if (!OrientBoard(board, length, up))
+            {
+                AlignBoardDownhill(model, travelForward);
+            }
+
+            Bounds localBounds;
+            if (!TryBoardLocalBounds(board, out localBounds)) return;
+
+            Vector3 mid = (leftFoot.position + rightFoot.position) * 0.5f;
+            float scale = Mathf.Max(0.01f, model.lossyScale.y);
+            // Foot bones sit at the ankle. Drop the deck to the sole.
+            float soleDrop = 0.08f * scale;
+            Vector3 targetCenter = mid - up * (soleDrop + BoardHalfThickness(board, localBounds, up));
+
+            Vector3 currentCenter = board.TransformPoint(localBounds.center);
+            board.position += targetCenter - currentCenter;
+        }
+
+        private static bool OrientBoard(Transform board, Vector3 length, Vector3 up)
+        {
+            Mesh mesh = BoardMesh(board);
+            if (mesh == null) return false;
+
+            Vector3 size = mesh.bounds.size;
+            int lengthAxis = 0;
+            int thinAxis = 0;
+            float longest = -1f;
+            float thinnest = float.MaxValue;
+            float[] components = { Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z) };
+            for (int i = 0; i < 3; i++)
+            {
+                if (components[i] > longest)
+                {
+                    longest = components[i];
+                    lengthAxis = i;
+                }
+                if (components[i] < thinnest)
+                {
+                    thinnest = components[i];
+                    thinAxis = i;
+                }
+            }
+            if (lengthAxis == thinAxis || longest < 0.0001f) return false;
+
+            Vector3 lengthLocal = AxisVector(lengthAxis);
+            Vector3 thinLocal = AxisVector(thinAxis);
+            Quaternion localBasis = Quaternion.LookRotation(lengthLocal, thinLocal);
+            board.rotation = Quaternion.LookRotation(length, up) * Quaternion.Inverse(localBasis);
+            if (Vector3.Dot(board.TransformDirection(thinLocal), up) < 0f)
+            {
+                board.Rotate(length, 180f, Space.World);
+            }
+            return true;
+        }
+
+        private static float BoardHalfThickness(Transform board, Bounds localBounds, Vector3 up)
+        {
+            Vector3 extents = localBounds.extents;
+            Vector3 center = localBounds.center;
+            float minD = float.MaxValue;
+            float maxD = float.MinValue;
+            for (int x = -1; x <= 1; x += 2)
+            {
+                for (int y = -1; y <= 1; y += 2)
+                {
+                    for (int z = -1; z <= 1; z += 2)
+                    {
+                        Vector3 corner = board.TransformPoint(center + new Vector3(extents.x * x, extents.y * y, extents.z * z));
+                        float d = Vector3.Dot(corner, up);
+                        minD = Mathf.Min(minD, d);
+                        maxD = Mathf.Max(maxD, d);
+                    }
+                }
+            }
+            return Mathf.Max(0.005f, (maxD - minD) * 0.5f);
+        }
+
+        private static bool TryBoardLocalBounds(Transform board, out Bounds bounds)
+        {
+            Mesh mesh = BoardMesh(board);
+            if (mesh == null)
+            {
+                bounds = new Bounds(Vector3.zero, Vector3.zero);
+                return false;
+            }
+            bounds = mesh.bounds;
+            return true;
+        }
+
+        private static Mesh BoardMesh(Transform board)
+        {
+            MeshFilter filter = board.GetComponent<MeshFilter>();
+            if (filter == null) filter = board.GetComponentInChildren<MeshFilter>(true);
+            if (filter != null && filter.sharedMesh != null) return filter.sharedMesh;
+
+            SkinnedMeshRenderer skinned = board.GetComponent<SkinnedMeshRenderer>();
+            if (skinned == null) skinned = board.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            return skinned != null ? skinned.sharedMesh : null;
+        }
+
+        private static Vector3 AxisVector(int axis)
+        {
+            if (axis == 0) return Vector3.right;
+            if (axis == 1) return Vector3.up;
+            return Vector3.forward;
         }
 
         private static Transform Bone(Animator animator, Transform model, HumanBodyBones bone, string token)
