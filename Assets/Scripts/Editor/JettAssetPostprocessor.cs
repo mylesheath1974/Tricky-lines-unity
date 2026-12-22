@@ -54,16 +54,16 @@ namespace TrickyLines.Editor
             for (int i = 0; i < cameras.Length; i++)
             {
                 if (cameras[i] == null) continue;
-                if (cameras[i].gameObject == root) DestroyImmediate(cameras[i]);
-                else DestroyImmediate(cameras[i].gameObject);
+                if (cameras[i].gameObject == root) Object.DestroyImmediate(cameras[i]);
+                else Object.DestroyImmediate(cameras[i].gameObject);
             }
 
             Light[] lights = root.GetComponentsInChildren<Light>(true);
             for (int i = 0; i < lights.Length; i++)
             {
                 if (lights[i] == null) continue;
-                if (lights[i].gameObject == root) DestroyImmediate(lights[i]);
-                else DestroyImmediate(lights[i].gameObject);
+                if (lights[i].gameObject == root) Object.DestroyImmediate(lights[i]);
+                else Object.DestroyImmediate(lights[i].gameObject);
             }
 
             int removed = 0;
