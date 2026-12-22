@@ -762,18 +762,18 @@ namespace TrickyLines.Editor
             FacePosedRiderDownhill(model);
         }
 
-        private static void FacePosedRiderDownhill(GameObject model)
+        private static void FacePosedRiderDownhill(Transform model)
         {
             if (model == null) return;
-            Transform board = FindNamedChild(model.transform, "board");
-            Vector3 face = EstimateFaceDirection(model.transform, board);
+            Transform board = FindNamedChild(model, "board");
+            Vector3 face = EstimateFaceDirection(model, board);
             face.y = 0f;
             if (face.sqrMagnitude < 0.0004f) return;
 
             // Chase camera sits behind the rider on -Z. Face and goggles must point downhill (+Z).
             if (Vector3.Dot(face.normalized, Vector3.forward) < 0.15f)
             {
-                model.transform.Rotate(0f, 180f, 0f, Space.World);
+                model.Rotate(0f, 180f, 0f, Space.World);
             }
         }
 
@@ -1107,7 +1107,7 @@ namespace TrickyLines.Editor
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             // Humanoid clips can flip the posed rider after the bind-pose fit.
             animator.Update(0f);
-            FacePosedRiderDownhill(model);
+            FacePosedRiderDownhill(model.transform);
 
             JettAnimatorBridge bridge = model.AddComponent<JettAnimatorBridge>();
             bridge.animator = animator;
