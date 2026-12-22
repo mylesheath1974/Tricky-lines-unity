@@ -149,10 +149,10 @@ Shader "TrickyLines/TrickySnowURP"
                 color += _RimColor.rgb * fresnel * 0.28 * shadow;
 
                 float edge = _CourseHalfWidth - abs(input.positionWS.x);
-                float line = saturate(1.0 - abs(edge - 1.15) / 0.22) * _Markings;
+                float edgeLine = saturate(1.0 - abs(edge - 1.15) / 0.22) * _Markings;
                 float side = step(0.0, input.positionWS.x);
                 float3 lineCol = lerp(_LineColorA.rgb, _LineColorB.rgb, side);
-                color = lerp(color, lineCol * 1.25, line * 0.94);
+                color = lerp(color, lineCol * 1.25, edgeLine * 0.94);
 
                 float c0 = ChevronMask(input.positionWS, _KickerX.x, _KickerZ.x);
                 float c1 = ChevronMask(input.positionWS, _KickerX.y, _KickerZ.y);
