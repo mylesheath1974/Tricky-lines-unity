@@ -8,7 +8,7 @@ namespace TrickyLines
     /// speed/Uber FOV, big-air pull-back, landing/shove punch, unscaled hit-stop,
     /// and pooled radial speed lines with zero per-frame GC.
     /// </summary>
-    [DefaultExecutionOrder(80)]
+    [DefaultExecutionOrder(-10)]
     public class ArcadeCameraJuice : MonoBehaviour
     {
         [Header("References")]
@@ -235,18 +235,25 @@ namespace TrickyLines
                 _shakeOffset = Vector3.zero;
             }
 
-            if (orbit) return;
-
-            // Juice offsets are applied on top of the chase pose. Without a rig reset,
-            // the same pull and pitch would accumulate every LateUpdate and look into the sky.
             if (cameraRig == null) return;
 
-            Vector3 pull = new Vector3(0f, bigAirLift * _airBlend, -bigAirPullBack * _airBlend);
-            transform.position += pull + _shakeOffset;
-            if (_airBlend > 0.001f)
+            if (orbit)
             {
-                transform.rotation *= Quaternion.Euler(bigAirTilt * _airBlend, 0f, 0f);
+                cameraRig.SetJuice(Vector3.zero, 0f);
+                return;
             }
+
+            // Keep Jett readable in the air. The old world-space pull was added
+            // after the chase lerp, so it accumulated and shoved the camera far back.
+            Vector3 back = -controller.transform.forward;
+            back.y = 0f;
+            if (back.sqrMagnitude < 0.0001f) back = Vector3.back;
+            back.Normalize();
+
+            float pull = Mathf.Min(bigAirPullBack, 0.45f) * _airBlend;
+            float lift = Mathf.Min(bigAirLift, 0.22f) * _airBlend;
+            float pitch = Mathf.Min(bigAirTilt, 1.6f) * _airBlend;
+            cameraRig.SetJuice(back * pull + Vector3.up * lift + _shakeOffset, pitch);
         }
 
         private void HandleLanded(float airTime)

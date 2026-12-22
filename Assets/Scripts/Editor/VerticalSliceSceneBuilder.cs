@@ -759,12 +759,22 @@ namespace TrickyLines.Editor
 
         private static void FaceModelDownhill(Transform model, Transform board)
         {
-            Vector3 face = EstimateFaceDirection(model, board);
+            FacePosedRiderDownhill(model);
+        }
+
+        private static void FacePosedRiderDownhill(GameObject model)
+        {
+            if (model == null) return;
+            Transform board = FindNamedChild(model.transform, "board");
+            Vector3 face = EstimateFaceDirection(model.transform, board);
             face.y = 0f;
             if (face.sqrMagnitude < 0.0004f) return;
 
-            Quaternion yaw = Quaternion.FromToRotation(face.normalized, Vector3.forward);
-            model.rotation = yaw * model.rotation;
+            // Chase camera sits behind the rider on -Z. Face and goggles must point downhill (+Z).
+            if (Vector3.Dot(face.normalized, Vector3.forward) < 0.15f)
+            {
+                model.transform.Rotate(0f, 180f, 0f, Space.World);
+            }
         }
 
         private static Vector3 EstimateFaceDirection(Transform model, Transform board)
@@ -772,7 +782,7 @@ namespace TrickyLines.Editor
             Transform goggles = FindNamedChild(model, "goggle");
             if (goggles == null) return Vector3.forward;
 
-            Bounds body = CalculateRendererBounds(model, board);
+            Bounds body = CalculateRendererBounds(model, board, goggles);
             Renderer[] goggleRenderers = goggles.GetComponentsInChildren<Renderer>(true);
             if (goggleRenderers.Length == 0) return Vector3.forward;
 
@@ -867,7 +877,7 @@ namespace TrickyLines.Editor
             board.position = pos;
         }
 
-        private static Bounds CalculateRendererBounds(Transform root, Transform excludeSubtree)
+        private static Bounds CalculateRendererBounds(Transform root, Transform excludeSubtree, Transform excludeAlso = null)
         {
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             Bounds bounds = new Bounds(root.position, Vector3.zero);
@@ -876,6 +886,10 @@ namespace TrickyLines.Editor
             {
                 Transform candidate = renderers[i].transform;
                 if (excludeSubtree != null && (candidate == excludeSubtree || candidate.IsChildOf(excludeSubtree)))
+                {
+                    continue;
+                }
+                if (excludeAlso != null && (candidate == excludeAlso || candidate.IsChildOf(excludeAlso)))
                 {
                     continue;
                 }
@@ -1091,6 +1105,9 @@ namespace TrickyLines.Editor
             animator.runtimeAnimatorController = animatorController;
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            // Humanoid clips can flip the posed rider after the bind-pose fit.
+            animator.Update(0f);
+            FacePosedRiderDownhill(model);
 
             JettAnimatorBridge bridge = model.AddComponent<JettAnimatorBridge>();
             bridge.animator = animator;

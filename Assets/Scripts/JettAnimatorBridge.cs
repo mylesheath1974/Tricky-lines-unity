@@ -34,6 +34,7 @@ namespace TrickyLines
         private string _currentState;
         private float _shoveUntil;
         private bool _bound;
+        private bool _facingAligned;
 
         private void Awake()
         {
@@ -91,11 +92,99 @@ namespace TrickyLines
             if (!HasAnimator) return;
             if (controller == null && rival == null) return;
 
+            AlignPosedFacingDownhill();
+
             string desired = ResolveDesiredState();
             if (desired != _currentState)
             {
                 CrossFadeSafe(desired);
             }
+        }
+
+        private void AlignPosedFacingDownhill()
+        {
+            if (_facingAligned) return;
+            if (animator != null) animator.Update(0f);
+
+            Transform goggles = FindGoggles();
+            if (goggles == null)
+            {
+                _facingAligned = true;
+                return;
+            }
+
+            Bounds goggleBounds;
+            if (!TryBounds(goggles, out goggleBounds)) 
+            {
+                _facingAligned = true;
+                return;
+            }
+
+            Bounds bodyBounds;
+            if (!TryBodyBounds(goggles, out bodyBounds))
+            {
+                _facingAligned = true;
+                return;
+            }
+
+            Vector3 face = goggleBounds.center - bodyBounds.center;
+            face.y = 0f;
+            Vector3 downhill = transform.parent != null ? transform.parent.forward : Vector3.forward;
+            downhill.y = 0f;
+            if (face.sqrMagnitude > 0.0004f && downhill.sqrMagnitude > 0.0004f &&
+                Vector3.Dot(face.normalized, downhill.normalized) < 0.15f)
+            {
+                transform.Rotate(0f, 180f, 0f, Space.World);
+            }
+
+            _facingAligned = true;
+        }
+
+        private Transform FindGoggles()
+        {
+            Transform[] children = GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                if (children[i] == transform) continue;
+                if (children[i].name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return children[i];
+                }
+            }
+            return null;
+        }
+
+        private static bool TryBounds(Transform root, out Bounds bounds)
+        {
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bounds = new Bounds(root.position, Vector3.zero);
+            if (renderers.Length == 0) return false;
+            bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+            return true;
+        }
+
+        private bool TryBodyBounds(Transform goggles, out Bounds bounds)
+        {
+            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+            bounds = new Bounds(transform.position, Vector3.zero);
+            bool any = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Transform candidate = renderers[i].transform;
+                if (candidate == goggles || candidate.IsChildOf(goggles)) continue;
+                if (candidate.name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (!any)
+                {
+                    bounds = renderers[i].bounds;
+                    any = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(renderers[i].bounds);
+                }
+            }
+            return any;
         }
 
         private string ResolveDesiredState()
