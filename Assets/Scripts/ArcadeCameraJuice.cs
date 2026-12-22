@@ -65,8 +65,8 @@ namespace TrickyLines
         private void Awake()
         {
             if (targetCamera == null) targetCamera = GetComponent<Camera>();
-            if (cameraRig == null) cameraRig = GetComponent<UberCameraRig>();
             AutoWireIfNeeded();
+            EnsureCameraRig();
             _fov = targetCamera != null ? targetCamera.fieldOfView : baseFov;
         }
 
@@ -169,9 +169,32 @@ namespace TrickyLines
         {
             if (targetCamera == null || controller == null) return;
 
+            EnsureCameraRig();
             UpdateFov();
             ApplyBigAirAndShake();
             UpdateSpeedLines();
+        }
+
+        private void EnsureCameraRig()
+        {
+            if (cameraRig == null) cameraRig = GetComponent<UberCameraRig>();
+            if (cameraRig == null)
+            {
+                // A missing serialized UberCameraRig leaves the chase camera frozen.
+                // Recreate it so Play Mode can follow Jett even before the scene is rebuilt.
+                cameraRig = gameObject.AddComponent<UberCameraRig>();
+            }
+
+            if (cameraRig.target == null && controller != null)
+            {
+                cameraRig.target = controller.transform;
+                cameraRig.SnapToChase();
+            }
+
+            if (uberSystem != null && uberSystem.cameraRig == null)
+            {
+                uberSystem.cameraRig = cameraRig;
+            }
         }
 
         private void UpdateFov()
@@ -213,6 +236,10 @@ namespace TrickyLines
             }
 
             if (orbit) return;
+
+            // Juice offsets are applied on top of the chase pose. Without a rig reset,
+            // the same pull and pitch would accumulate every LateUpdate and look into the sky.
+            if (cameraRig == null) return;
 
             Vector3 pull = new Vector3(0f, bigAirLift * _airBlend, -bigAirPullBack * _airBlend);
             transform.position += pull + _shakeOffset;
