@@ -741,7 +741,6 @@ namespace TrickyLines.Editor
                 model.localScale = new Vector3(uniform, uniform, uniform);
             }
 
-            FacePosedRiderDownhill(model);
             if (board != null)
             {
                 LayBoardAlongForward(board);
@@ -753,6 +752,8 @@ namespace TrickyLines.Editor
                 PlantBoardOnSnow(board, model);
             }
 
+            FacePosedRiderDownhill(model);
+
             Bounds fitted = CalculateRendererBounds(model, board);
             Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m and planted on the snow.");
         }
@@ -761,7 +762,7 @@ namespace TrickyLines.Editor
         {
             if (model == null) return;
             Animator animator = model.GetComponent<Animator>();
-            JettAnimatorBridge.AlignModelFace(animator, model, Vector3.forward);
+            JettAnimatorBridge.ApplySnowboardStance(animator, model, Vector3.forward);
         }
 
         private static void LayBoardAlongForward(Transform board)
@@ -1077,7 +1078,7 @@ namespace TrickyLines.Editor
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             // Humanoid clips can flip the posed rider after the bind-pose fit.
             animator.Update(0f);
-            FacePosedRiderDownhill(model.transform);
+            JettAnimatorBridge.ApplySnowboardStance(animator, model.transform, Vector3.forward);
 
             JettAnimatorBridge bridge = model.AddComponent<JettAnimatorBridge>();
             bridge.animator = animator;

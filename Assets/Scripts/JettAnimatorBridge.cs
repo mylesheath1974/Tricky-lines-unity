@@ -91,7 +91,7 @@ namespace TrickyLines
             if (!HasAnimator) return;
             if (controller == null && rival == null) return;
 
-            AlignFaceToParentForward();
+            ApplyRideStance();
 
             string desired = ResolveDesiredState();
             if (desired != _currentState)
@@ -100,33 +100,100 @@ namespace TrickyLines
             }
         }
 
-        private void AlignFaceToParentForward()
+        private void ApplyRideStance()
         {
-            Vector3 desired = transform.parent != null ? transform.parent.forward : Vector3.forward;
-            AlignModelFace(animator, transform, desired);
+            Vector3 travel = transform.parent != null ? transform.parent.forward : Vector3.forward;
+            ApplySnowboardStance(animator, transform, travel);
         }
 
         /// <summary>
-        /// Yaw the rider model so the posed face points along desiredForward.
-        /// Uses the goggles lens relative to the Humanoid head bone. The strap
-        /// wraps the head, so whole-goggle bounds are not a reliable face axis.
+        /// Snowboard stance: board length follows travel, chest and face point
+        /// across the board. Yawing the whole model cannot do this, because the
+        /// board is part of the same rider and would turn with the body.
         /// </summary>
-        public static void AlignModelFace(Animator animator, Transform model, Vector3 desiredForward)
+        public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
             if (model == null) return;
+
+            travelForward.y = 0f;
+            if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
+            travelForward.Normalize();
+
+            AlignBoardDownhill(model, travelForward);
 
             Vector3 face;
             if (!TryGetPosedFaceDirection(animator, model, out face)) return;
 
-            face.y = 0f;
-            desiredForward.y = 0f;
-            if (face.sqrMagnitude < 0.0004f || desiredForward.sqrMagnitude < 0.0004f) return;
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) return;
+            across.Normalize();
 
-            float yaw = Vector3.SignedAngle(face, desiredForward, Vector3.up);
+            // Face across the board and slightly downhill so the chase camera
+            // sees the back or back three-quarter, not the face.
+            Vector3 desiredA = (across + travelForward * 0.4f).normalized;
+            Vector3 desiredB = (-across + travelForward * 0.4f).normalized;
+            Vector3 desiredFace = Vector3.Dot(face, desiredB) > Vector3.Dot(face, desiredA) ? desiredB : desiredA;
+
+            Transform spine = null;
+            if (animator != null && animator.isHuman)
+            {
+                spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+                if (spine == null) spine = animator.GetBoneTransform(HumanBodyBones.Chest);
+            }
+            if (spine == null) spine = FindChildContaining(model, "spine");
+            if (spine == null) return;
+
+            float yaw = Vector3.SignedAngle(face, desiredFace, Vector3.up);
             if (Mathf.Abs(yaw) > 0.5f)
             {
-                model.Rotate(0f, yaw, 0f, Space.World);
+                spine.Rotate(0f, yaw, 0f, Space.World);
             }
+        }
+
+        private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
+        {
+            Transform board = FindChildContaining(model, "jett_board");
+            if (board == null) board = FindChildContaining(model, "board");
+            if (board == null) return;
+
+            Vector3 lengthDir;
+            if (!TryGetBoardLength(board, out lengthDir)) return;
+
+            lengthDir.y = 0f;
+            if (lengthDir.sqrMagnitude < 0.0004f) return;
+            lengthDir.Normalize();
+            if (Vector3.Dot(lengthDir, travelForward) < 0f) lengthDir = -lengthDir;
+
+            float yaw = Vector3.SignedAngle(lengthDir, travelForward, Vector3.up);
+            if (Mathf.Abs(yaw) > 0.5f)
+            {
+                board.Rotate(0f, yaw, 0f, Space.World);
+            }
+        }
+
+        private static bool TryGetBoardLength(Transform board, out Vector3 lengthDir)
+        {
+            lengthDir = board.forward;
+            Mesh mesh = null;
+            MeshFilter filter = board.GetComponent<MeshFilter>();
+            if (filter == null) filter = board.GetComponentInChildren<MeshFilter>(true);
+            if (filter != null) mesh = filter.sharedMesh;
+            if (mesh == null)
+            {
+                SkinnedMeshRenderer skinned = board.GetComponent<SkinnedMeshRenderer>();
+                if (skinned == null) skinned = board.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                if (skinned != null) mesh = skinned.sharedMesh;
+            }
+            if (mesh == null) return false;
+
+            Vector3 size = mesh.bounds.size;
+            Vector3 local = Vector3.right;
+            if (size.y >= size.x && size.y >= size.z) local = Vector3.up;
+            else if (size.z >= size.x && size.z >= size.y) local = Vector3.forward;
+
+            Transform meshTransform = filter != null ? filter.transform : board;
+            lengthDir = meshTransform.TransformDirection(local);
+            return lengthDir.sqrMagnitude > 0.0004f;
         }
 
         public static bool TryGetPosedFaceDirection(Animator animator, Transform model, out Vector3 face)
