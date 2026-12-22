@@ -34,7 +34,6 @@ namespace TrickyLines
         private string _currentState;
         private float _shoveUntil;
         private bool _bound;
-        private bool _facingAligned;
 
         private void Awake()
         {
@@ -92,7 +91,7 @@ namespace TrickyLines
             if (!HasAnimator) return;
             if (controller == null && rival == null) return;
 
-            AlignPosedFacingDownhill();
+            AlignFaceToParentForward();
 
             string desired = ResolveDesiredState();
             if (desired != _currentState)
@@ -101,52 +100,86 @@ namespace TrickyLines
             }
         }
 
-        private void AlignPosedFacingDownhill()
+        private void AlignFaceToParentForward()
         {
-            if (_facingAligned) return;
-            if (animator != null) animator.Update(0f);
-
-            Transform goggles = FindGoggles();
-            if (goggles == null)
-            {
-                _facingAligned = true;
-                return;
-            }
-
-            Bounds goggleBounds;
-            if (!TryBounds(goggles, out goggleBounds)) 
-            {
-                _facingAligned = true;
-                return;
-            }
-
-            Bounds bodyBounds;
-            if (!TryBodyBounds(goggles, out bodyBounds))
-            {
-                _facingAligned = true;
-                return;
-            }
-
-            Vector3 face = goggleBounds.center - bodyBounds.center;
-            face.y = 0f;
-            Vector3 downhill = transform.parent != null ? transform.parent.forward : Vector3.forward;
-            downhill.y = 0f;
-            if (face.sqrMagnitude > 0.0004f && downhill.sqrMagnitude > 0.0004f &&
-                Vector3.Dot(face.normalized, downhill.normalized) < 0.15f)
-            {
-                transform.Rotate(0f, 180f, 0f, Space.World);
-            }
-
-            _facingAligned = true;
+            Vector3 desired = transform.parent != null ? transform.parent.forward : Vector3.forward;
+            AlignModelFace(animator, transform, desired);
         }
 
-        private Transform FindGoggles()
+        /// <summary>
+        /// Yaw the rider model so the posed face points along desiredForward.
+        /// Uses the goggles lens relative to the Humanoid head bone. The strap
+        /// wraps the head, so whole-goggle bounds are not a reliable face axis.
+        /// </summary>
+        public static void AlignModelFace(Animator animator, Transform model, Vector3 desiredForward)
         {
-            Transform[] children = GetComponentsInChildren<Transform>(true);
+            if (model == null) return;
+
+            Vector3 face;
+            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+
+            face.y = 0f;
+            desiredForward.y = 0f;
+            if (face.sqrMagnitude < 0.0004f || desiredForward.sqrMagnitude < 0.0004f) return;
+
+            float yaw = Vector3.SignedAngle(face, desiredForward, Vector3.up);
+            if (Mathf.Abs(yaw) > 0.5f)
+            {
+                model.Rotate(0f, yaw, 0f, Space.World);
+            }
+        }
+
+        public static bool TryGetPosedFaceDirection(Animator animator, Transform model, out Vector3 face)
+        {
+            face = Vector3.forward;
+            if (model == null) return false;
+
+            Transform head = null;
+            if (animator != null && animator.isHuman)
+            {
+                head = animator.GetBoneTransform(HumanBodyBones.Head);
+            }
+            if (head == null) head = FindChildContaining(model, "head");
+
+            Transform lens = FindLens(model);
+            if (head == null || lens == null) return false;
+
+            Bounds lensBounds;
+            if (!TryRendererBounds(lens, out lensBounds)) return false;
+
+            face = lensBounds.center - head.position;
+            face.y = 0f;
+            return face.sqrMagnitude > 0.0004f;
+        }
+
+        private static Transform FindLens(Transform model)
+        {
+            Transform[] children = model.GetComponentsInChildren<Transform>(true);
+            Transform fallback = null;
             for (int i = 0; i < children.Length; i++)
             {
-                if (children[i] == transform) continue;
-                if (children[i].name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                string name = children[i].name;
+                if (string.IsNullOrEmpty(name)) continue;
+                if (name.IndexOf("strap", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (name.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("mirror", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return children[i];
+                }
+                if (fallback == null && name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    fallback = children[i];
+                }
+            }
+            return fallback;
+        }
+
+        private static Transform FindChildContaining(Transform model, string token)
+        {
+            Transform[] children = model.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                if (children[i].name.IndexOf(token, System.StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return children[i];
                 }
@@ -154,7 +187,7 @@ namespace TrickyLines
             return null;
         }
 
-        private static bool TryBounds(Transform root, out Bounds bounds)
+        private static bool TryRendererBounds(Transform root, out Bounds bounds)
         {
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             bounds = new Bounds(root.position, Vector3.zero);
@@ -162,29 +195,6 @@ namespace TrickyLines
             bounds = renderers[0].bounds;
             for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
             return true;
-        }
-
-        private bool TryBodyBounds(Transform goggles, out Bounds bounds)
-        {
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
-            bounds = new Bounds(transform.position, Vector3.zero);
-            bool any = false;
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Transform candidate = renderers[i].transform;
-                if (candidate == goggles || candidate.IsChildOf(goggles)) continue;
-                if (candidate.name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                if (!any)
-                {
-                    bounds = renderers[i].bounds;
-                    any = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(renderers[i].bounds);
-                }
-            }
-            return any;
         }
 
         private string ResolveDesiredState()

@@ -70,17 +70,11 @@ namespace TrickyLines
             }
             else
             {
+                // Snap to the chase offset. A smooth follow lags several meters at
+                // race speed and shrinks Jett even while he is grounded.
                 Vector3 desiredPos = target.position + normalOffset + _juiceOffset;
-                if (!_hasSnapped)
-                {
-                    transform.position = desiredPos;
-                    _hasSnapped = true;
-                }
-                else
-                {
-                    float blend = 1f - Mathf.Exp(-followSmooth * Time.unscaledDeltaTime);
-                    transform.position = Vector3.Lerp(transform.position, desiredPos, blend);
-                }
+                transform.position = desiredPos;
+                _hasSnapped = true;
                 transform.LookAt(target.position + lookAheadOffset);
                 if (Mathf.Abs(_juicePitch) > 0.01f)
                 {

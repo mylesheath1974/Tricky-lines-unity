@@ -741,7 +741,7 @@ namespace TrickyLines.Editor
                 model.localScale = new Vector3(uniform, uniform, uniform);
             }
 
-            FaceModelDownhill(model, board);
+            FacePosedRiderDownhill(model);
             if (board != null)
             {
                 LayBoardAlongForward(board);
@@ -754,44 +754,14 @@ namespace TrickyLines.Editor
             }
 
             Bounds fitted = CalculateRendererBounds(model, board);
-            Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m, planted on the snow, facing downhill.");
-        }
-
-        private static void FaceModelDownhill(Transform model, Transform board)
-        {
-            FacePosedRiderDownhill(model);
+            Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m and planted on the snow.");
         }
 
         private static void FacePosedRiderDownhill(Transform model)
         {
             if (model == null) return;
-            Transform board = FindNamedChild(model, "board");
-            Vector3 face = EstimateFaceDirection(model, board);
-            face.y = 0f;
-            if (face.sqrMagnitude < 0.0004f) return;
-
-            // Chase camera sits behind the rider on -Z. Face and goggles must point downhill (+Z).
-            if (Vector3.Dot(face.normalized, Vector3.forward) < 0.15f)
-            {
-                model.Rotate(0f, 180f, 0f, Space.World);
-            }
-        }
-
-        private static Vector3 EstimateFaceDirection(Transform model, Transform board)
-        {
-            Transform goggles = FindNamedChild(model, "goggle");
-            if (goggles == null) return Vector3.forward;
-
-            Bounds body = CalculateRendererBounds(model, board, goggles);
-            Renderer[] goggleRenderers = goggles.GetComponentsInChildren<Renderer>(true);
-            if (goggleRenderers.Length == 0) return Vector3.forward;
-
-            Bounds goggleBounds = goggleRenderers[0].bounds;
-            for (int i = 1; i < goggleRenderers.Length; i++) goggleBounds.Encapsulate(goggleRenderers[i].bounds);
-
-            Vector3 face = goggleBounds.center - body.center;
-            face.y = 0f;
-            return face.sqrMagnitude > 0.0004f ? face.normalized : Vector3.forward;
+            Animator animator = model.GetComponent<Animator>();
+            JettAnimatorBridge.AlignModelFace(animator, model, Vector3.forward);
         }
 
         private static void LayBoardAlongForward(Transform board)
