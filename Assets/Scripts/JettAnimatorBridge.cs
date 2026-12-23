@@ -248,7 +248,7 @@ namespace TrickyLines
             if (animator == null) return;
 
             // The Game view outside Play Mode draws the animator default state.
-            // Sample Carve_Flow, then apply the same sideways stance used while riding.
+            // Sample Carve_Flow, then apply the same ride pose used while riding.
             if (HasAnimator && !AnimatorIsInState(CarveFlow))
             {
                 animator.Play(CarveFlow, 0, 0f);
@@ -735,10 +735,10 @@ namespace TrickyLines
         }
 
         /// <summary>
-        /// Snowboard stance: board length follows travel, and the whole body turns
-        /// together so the head, chest, hips, and feet face the same way across
-        /// the board. Yawing the spine, neck, or head on their own twists the
-        /// clip pose into an S. The board is pinned to the feet after that turn.
+        /// Ride pose from the chase camera: the board points down the hill and
+        /// the rider shows his back. Head, chest, arms, hips, knees, and boot
+        /// toes all face that same downhill direction. The board is pinned to
+        /// the feet after the body is aligned.
         /// </summary>
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
@@ -773,8 +773,8 @@ namespace TrickyLines
                 bodyForward = Vector3.Cross(Vector3.up, span.normalized);
             }
 
-            Vector3 desired = DesiredAcrossBoard(bodyForward, travelForward);
-            float yaw = Vector3.SignedAngle(bodyForward, desired, Vector3.up);
+            // Face down the hill with the board, so the chase camera sees the back.
+            float yaw = Vector3.SignedAngle(bodyForward, travelForward, Vector3.up);
             if (Mathf.Abs(yaw) > 1f)
             {
                 hips.Rotate(0f, yaw, 0f, Space.World);
@@ -860,23 +860,6 @@ namespace TrickyLines
             {
                 board.Rotate(0f, yaw, 0f, Space.World);
             }
-        }
-
-        private static Vector3 DesiredAcrossBoard(Vector3 currentForward, Vector3 travelForward)
-        {
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) return travelForward;
-            across.Normalize();
-
-            Vector3 desiredA = (across + travelForward * 0.45f).normalized;
-            Vector3 desiredB = (-across + travelForward * 0.45f).normalized;
-            Vector3 desired = Vector3.Dot(currentForward, desiredB) > Vector3.Dot(currentForward, desiredA) ? desiredB : desiredA;
-            // Keep the chest and face from finishing toward the chase camera.
-            if (Vector3.Dot(desired, travelForward) < 0.15f)
-            {
-                desired = (desired + travelForward).normalized;
-            }
-            return desired;
         }
 
         private static bool TryGetChestForward(Animator animator, Transform model, out Vector3 chest)
