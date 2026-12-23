@@ -1085,6 +1085,7 @@ namespace TrickyLines.Editor
             bridge.controller = ctrl;
             bridge.uberSystem = uber;
             bridge.shoveHandler = shove;
+            bridge.rival = visualRoot.GetComponentInParent<PackRivalAI>();
             return model;
         }
 

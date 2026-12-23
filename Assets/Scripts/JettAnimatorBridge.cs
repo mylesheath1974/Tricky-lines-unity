@@ -88,10 +88,14 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
-            if (!HasAnimator) return;
+            BindIfNeeded();
+            if (animator == null) return;
             if (controller == null && rival == null) return;
 
+            // Pose even if the controller asset is missing. Rivals still need the stance.
             ApplyRideStance();
+
+            if (!HasAnimator) return;
 
             string desired = ResolveDesiredState();
             if (desired != _currentState)
@@ -102,7 +106,8 @@ namespace TrickyLines
 
         private void ApplyRideStance()
         {
-            Vector3 travel = transform.parent != null ? transform.parent.forward : Vector3.forward;
+            Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
+            Vector3 travel = rider != null ? rider.forward : Vector3.forward;
             ApplySnowboardStance(animator, transform, travel);
         }
 
@@ -242,19 +247,39 @@ namespace TrickyLines
                 chest = DesiredAcrossBoard(travelForward, travelForward);
             }
 
-            Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+            // The chest must not finish looking back at the chase camera, and the
+            // face has to follow that same across-board direction.
+            Vector3 aim = chest;
+            if (Vector3.Dot(aim, travelForward) < 0.15f)
+            {
+                aim = DesiredAcrossBoard(aim, travelForward);
+            }
 
             Transform neck = Bone(animator, model, HumanBodyBones.Neck, "neck");
             Transform head = Bone(animator, model, HumanBodyBones.Head, "head");
+            YawHeadToward(animator, model, neck, head, aim);
+
+            Vector3 face;
+            if (TryGetPosedFaceDirection(animator, model, out face) && Vector3.Dot(face, travelForward) < 0.2f)
+            {
+                // Idle_Lounge can still leave the lens looking uphill at the camera.
+                YawHeadToward(animator, model, neck, head, DesiredAcrossBoard(face, travelForward));
+            }
+        }
+
+        private static void YawHeadToward(Animator animator, Transform model, Transform neck, Transform head, Vector3 aim)
+        {
+            Vector3 face;
+            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
+
             if (neck != null)
             {
-                YawBoneToward(neck, face, chest, Vector3.up);
+                YawBoneToward(neck, face, aim, Vector3.up);
                 TryGetPosedFaceDirection(animator, model, out face);
             }
             if (head != null)
             {
-                YawBoneToward(head, face, chest, Vector3.up);
+                YawBoneToward(head, face, aim, Vector3.up);
             }
         }
 
@@ -506,9 +531,22 @@ namespace TrickyLines
                 head = animator.GetBoneTransform(HumanBodyBones.Head);
             }
             if (head == null) head = FindChildContaining(model, "head");
+            if (head == null) return false;
+
+            // Whole-goggle bounds include the strap behind the skull. In Idle_Lounge
+            // that center can sit on the wrong side of the head bone, so the face
+            // read fails or points backward while the rider is standing still.
+            // The mirror-lens submesh stays on the front of the goggles.
+            Vector3 lensPoint;
+            if (TryGetLensPoint(model, out lensPoint))
+            {
+                face = lensPoint - head.position;
+                face.y = 0f;
+                if (face.sqrMagnitude > 0.0004f) return true;
+            }
 
             Transform lens = FindLens(model);
-            if (head == null || lens == null) return false;
+            if (lens == null) return false;
 
             Bounds lensBounds;
             if (!TryRendererBounds(lens, out lensBounds)) return false;
@@ -516,6 +554,71 @@ namespace TrickyLines
             face = lensBounds.center - head.position;
             face.y = 0f;
             return face.sqrMagnitude > 0.0004f;
+        }
+
+        private static Mesh _lensBake;
+
+        private static bool TryGetLensPoint(Transform model, out Vector3 lensPoint)
+        {
+            lensPoint = Vector3.zero;
+            SkinnedMeshRenderer skin = FindGoggleSkin(model);
+            if (skin == null || skin.sharedMesh == null) return false;
+
+            int lensSubmesh = FindLensSubmesh(skin);
+            if (lensSubmesh < 0) return false;
+
+            if (_lensBake == null) _lensBake = new Mesh();
+            skin.BakeMesh(_lensBake);
+            if (lensSubmesh >= _lensBake.subMeshCount) return false;
+
+            int[] indices = _lensBake.GetIndices(lensSubmesh);
+            Vector3[] vertices = _lensBake.vertices;
+            if (indices == null || indices.Length == 0 || vertices == null || vertices.Length == 0) return false;
+
+            Vector3 sum = Vector3.zero;
+            int used = 0;
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int index = indices[i];
+                if (index < 0 || index >= vertices.Length) continue;
+                sum += vertices[index];
+                used++;
+            }
+            if (used == 0) return false;
+
+            lensPoint = skin.transform.TransformPoint(sum / used);
+            return true;
+        }
+
+        private static SkinnedMeshRenderer FindGoggleSkin(Transform model)
+        {
+            SkinnedMeshRenderer[] skins = model.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < skins.Length; i++)
+            {
+                if (skins[i] != null && skins[i].name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return skins[i];
+                }
+            }
+            return null;
+        }
+
+        private static int FindLensSubmesh(SkinnedMeshRenderer skin)
+        {
+            Material[] materials = skin.sharedMaterials;
+            int count = skin.sharedMesh.subMeshCount;
+            for (int i = 0; i < count; i++)
+            {
+                string key = skin.name;
+                if (materials != null && i < materials.Length && materials[i] != null)
+                {
+                    key += " " + materials[i].name;
+                }
+                key = key.ToLowerInvariant();
+                if (key.Contains("strap")) continue;
+                if (key.Contains("lens") || key.Contains("mirror")) return i;
+            }
+            return -1;
         }
 
         private static Transform FindLens(Transform model)

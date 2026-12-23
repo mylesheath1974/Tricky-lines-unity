@@ -90,6 +90,17 @@ namespace TrickyLines
             }
         }
 
+        private void LateUpdate()
+        {
+            // Same sideways stance as Jett, even if the rival bridge did not bind.
+            if (visualRoot == null) return;
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            Animator animator = visualRoot.GetComponentInChildren<Animator>();
+            Transform model = animator != null ? animator.transform : visualRoot;
+            JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
+        }
+
         private void OnTriggerEnter(Collider other)
         {
             if (other.CompareTag("Kicker") && _rb != null)
