@@ -735,11 +735,10 @@ namespace TrickyLines
         }
 
         /// <summary>
-        /// Snowboard stance: board length follows travel, chest and face point
-        /// across the board. Yawing the whole model cannot do this, because the
-        /// board is part of the same rider and would turn with the body.
-        /// The board mesh is rigid and parented to the rider root, while jump
-        /// clips lift the hips, so the board is pinned to the feet after posing.
+        /// Snowboard stance: board length follows travel, and the whole body turns
+        /// together so the head, chest, hips, and feet face the same way across
+        /// the board. Yawing the spine, neck, or head on their own twists the
+        /// clip pose into an S. The board is pinned to the feet after that turn.
         /// </summary>
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
@@ -749,24 +748,30 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            AlignFeetAlongBoard(animator, model, travelForward);
-            // Idle_Lounge can leave the chest facing the chase camera even after the
-            // foot-span yaw. Turn the hips until the chest is across the board.
-            YawHipsIfFacingAlongRun(animator, model, travelForward);
-            AlignChestAcrossBoard(animator, model, travelForward);
-            AlignHeadToChest(animator, model, travelForward);
+            YawWholeBodyAcrossBoard(animator, model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
         }
 
-        private static void YawHipsIfFacingAlongRun(Animator animator, Transform model, Vector3 travelForward)
+        private static void YawWholeBodyAcrossBoard(Animator animator, Transform model, Vector3 travelForward)
         {
             Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
-            Vector3 chest;
-            if (hips == null || !TryGetChestForward(animator, model, out chest)) return;
-            if (Mathf.Abs(Vector3.Dot(chest, travelForward)) < 0.55f) return;
+            if (hips == null) return;
 
-            Vector3 desired = DesiredAcrossBoard(chest, travelForward);
-            float yaw = Vector3.SignedAngle(chest, desired, Vector3.up);
+            Vector3 bodyForward;
+            if (!TryGetChestForward(animator, model, out bodyForward))
+            {
+                Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+                Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+                if (leftFoot == null || rightFoot == null) return;
+                Vector3 span = rightFoot.position - leftFoot.position;
+                span.y = 0f;
+                if (span.sqrMagnitude < 0.0004f) return;
+                // Feet side by side: chest is perpendicular to the foot span.
+                bodyForward = Vector3.Cross(Vector3.up, span.normalized);
+            }
+
+            Vector3 desired = DesiredAcrossBoard(bodyForward, travelForward);
+            float yaw = Vector3.SignedAngle(bodyForward, desired, Vector3.up);
             if (Mathf.Abs(yaw) > 1f)
             {
                 hips.Rotate(0f, yaw, 0f, Space.World);
@@ -790,161 +795,6 @@ namespace TrickyLines
             if (Mathf.Abs(yaw) > 0.5f)
             {
                 board.Rotate(0f, yaw, 0f, Space.World);
-            }
-        }
-
-        private static void AlignFeetAlongBoard(Animator animator, Transform model, Vector3 travelForward)
-        {
-            Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
-            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
-            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
-            if (hips == null) return;
-
-            Vector3 span = Vector3.zero;
-            if (leftFoot != null && rightFoot != null)
-            {
-                span = rightFoot.position - leftFoot.position;
-                span.y = 0f;
-            }
-
-            // Idle_Lounge can stack the sampled foot span. If that read fails, yaw the
-            // hips from the chest so the start-line rider still turns sideways.
-            if (span.sqrMagnitude < 0.0004f)
-            {
-                YawHipsFromChest(animator, model, hips, travelForward);
-                return;
-            }
-            span.Normalize();
-
-            // The ride clips keep the feet side by side. Yaw the hips so that
-            // span lies along the board, one foot toward the nose and one toward the tail.
-            float hipYaw = Vector3.SignedAngle(span, travelForward, Vector3.up);
-            if (Mathf.Abs(hipYaw) > 90f)
-            {
-                hipYaw += hipYaw > 0f ? -180f : 180f;
-            }
-            if (Mathf.Abs(hipYaw) > 1f)
-            {
-                hips.Rotate(0f, hipYaw, 0f, Space.World);
-            }
-
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward).normalized;
-            AimFootAcrossBoard(animator, model, HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "leftfoot", across);
-            AimFootAcrossBoard(animator, model, HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "rightfoot", across);
-            BendKnee(animator, model, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, "leftupleg");
-            BendKnee(animator, model, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, "rightupleg");
-        }
-
-        private static void YawHipsFromChest(Animator animator, Transform model, Transform hips, Vector3 travelForward)
-        {
-            Vector3 chest;
-            if (!TryGetChestForward(animator, model, out chest)) return;
-
-            Vector3 desired = DesiredAcrossBoard(chest, travelForward);
-            float yaw = Vector3.SignedAngle(chest, desired, Vector3.up);
-            if (Mathf.Abs(yaw) > 1f)
-            {
-                hips.Rotate(0f, yaw, 0f, Space.World);
-            }
-        }
-
-        private static void AimFootAcrossBoard(Animator animator, Transform model, HumanBodyBones footBone, HumanBodyBones toeBone, string footToken, Vector3 across)
-        {
-            Transform foot = Bone(animator, model, footBone, footToken);
-            if (foot == null) return;
-
-            Vector3 toeDir = foot.forward;
-            Transform toe = animator != null && animator.isHuman ? animator.GetBoneTransform(toeBone) : null;
-            if (toe != null)
-            {
-                toeDir = toe.position - foot.position;
-            }
-            toeDir.y = 0f;
-            if (toeDir.sqrMagnitude < 0.0004f) return;
-            toeDir.Normalize();
-
-            Vector3 desired = across;
-            if (Vector3.Dot(toeDir, desired) < 0f) desired = -desired;
-            float yaw = Vector3.SignedAngle(toeDir, desired, Vector3.up);
-            if (Mathf.Abs(yaw) > 1f)
-            {
-                foot.Rotate(0f, yaw, 0f, Space.World);
-            }
-        }
-
-        private static void BendKnee(Animator animator, Transform model, HumanBodyBones upperBone, HumanBodyBones lowerBone, string upperToken)
-        {
-            Transform upper = Bone(animator, model, upperBone, upperToken);
-            Transform lower = animator != null && animator.isHuman ? animator.GetBoneTransform(lowerBone) : null;
-            if (upper == null || lower == null) return;
-
-            Vector3 thigh = lower.position - upper.position;
-            if (thigh.sqrMagnitude < 0.0004f) return;
-            // Keep a riding crouch if the clip left the leg nearly straight.
-            if (Vector3.Dot(thigh.normalized, Vector3.down) > 0.92f)
-            {
-                upper.Rotate(18f, 0f, 0f, Space.Self);
-            }
-        }
-
-        private static void AlignChestAcrossBoard(Animator animator, Transform model, Vector3 travelForward)
-        {
-            Vector3 chest;
-            if (!TryGetChestForward(animator, model, out chest)) return;
-
-            Vector3 desiredChest = DesiredAcrossBoard(chest, travelForward);
-            Transform spine = Bone(animator, model, HumanBodyBones.Spine, "spine");
-            if (spine == null) spine = Bone(animator, model, HumanBodyBones.Chest, "chest");
-            if (spine == null) return;
-
-            YawBoneToward(spine, chest, desiredChest, Vector3.up);
-        }
-
-        /// <summary>
-        /// Ride clips can leave the head turned away from the chest. Measure the
-        /// face on its own and yaw Neck, then Head, so the gaze follows the chest.
-        /// </summary>
-        private static void AlignHeadToChest(Animator animator, Transform model, Vector3 travelForward)
-        {
-            Vector3 chest;
-            if (!TryGetChestForward(animator, model, out chest))
-            {
-                chest = DesiredAcrossBoard(travelForward, travelForward);
-            }
-
-            // The chest must not finish looking back at the chase camera, and the
-            // face has to follow that same across-board direction.
-            Vector3 aim = chest;
-            if (Vector3.Dot(aim, travelForward) < 0.15f)
-            {
-                aim = DesiredAcrossBoard(aim, travelForward);
-            }
-
-            Transform neck = Bone(animator, model, HumanBodyBones.Neck, "neck");
-            Transform head = Bone(animator, model, HumanBodyBones.Head, "head");
-            YawHeadToward(animator, model, neck, head, aim);
-
-            Vector3 face;
-            if (TryGetPosedFaceDirection(animator, model, out face) && Vector3.Dot(face, travelForward) < 0.2f)
-            {
-                // Idle_Lounge can still leave the lens looking uphill at the camera.
-                YawHeadToward(animator, model, neck, head, DesiredAcrossBoard(face, travelForward));
-            }
-        }
-
-        private static void YawHeadToward(Animator animator, Transform model, Transform neck, Transform head, Vector3 aim)
-        {
-            Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face)) return;
-
-            if (neck != null)
-            {
-                YawBoneToward(neck, face, aim, Vector3.up);
-                TryGetPosedFaceDirection(animator, model, out face);
-            }
-            if (head != null)
-            {
-                YawBoneToward(head, face, aim, Vector3.up);
             }
         }
 
@@ -984,20 +834,6 @@ namespace TrickyLines
             if (chest.sqrMagnitude < 0.0004f) return false;
             chest.Normalize();
             return true;
-        }
-
-        private static void YawBoneToward(Transform bone, Vector3 currentDir, Vector3 desiredDir, Vector3 up)
-        {
-            if (bone == null) return;
-            currentDir = Vector3.ProjectOnPlane(currentDir, up);
-            desiredDir = Vector3.ProjectOnPlane(desiredDir, up);
-            if (currentDir.sqrMagnitude < 0.0004f || desiredDir.sqrMagnitude < 0.0004f) return;
-
-            float yaw = Vector3.SignedAngle(currentDir.normalized, desiredDir.normalized, up);
-            if (Mathf.Abs(yaw) > 0.5f)
-            {
-                bone.rotation = Quaternion.AngleAxis(yaw, up) * bone.rotation;
-            }
         }
 
         /// <summary>
