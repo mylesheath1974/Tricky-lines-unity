@@ -757,6 +757,10 @@ namespace TrickyLines
                 return FirstAvailable(RailGrindBalance, CarveFlow, IdleLounge);
             }
 
+            // IsGrounded stays false until the first ground check. That check now
+            // runs in Start, before the first LateUpdate. Do not treat the start
+            // line as a jump: Jump_Indy_Grab opens on the same camera-facing
+            // straddle as Idle_Lounge, and the rivals never take this branch.
             if (!controller.IsGrounded)
             {
                 return FirstAvailable(JumpIndyGrab, CarveFlow, IdleLounge);
