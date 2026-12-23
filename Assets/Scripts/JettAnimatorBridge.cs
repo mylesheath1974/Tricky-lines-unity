@@ -1166,31 +1166,18 @@ namespace TrickyLines
             string who = rival != null ? rival.rivalName : "Jett";
             SkinnedMeshRenderer body = FindBodySkin(riderRoot);
             Transform board = FindBoard(riderRoot);
-            Transform hips = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
-            Transform leftHand = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftHand) : null;
-            Transform rightHand = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
-            Transform leftFoot = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftFoot) : null;
-            Transform rightFoot = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightFoot) : null;
-            Transform head = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
 
-            int bakeHash = 0;
-            if (body != null && body.sharedMesh != null)
-            {
-                Mesh bake = new Mesh();
-                body.BakeMesh(bake);
-                Vector3[] verts = bake.vertices;
-                bakeHash = 17;
-                if (verts != null)
-                {
-                    for (int i = 0; i < verts.Length; i++)
-                    {
-                        bakeHash = bakeHash * 31 + verts[i].GetHashCode();
-                    }
-                }
-                Object.Destroy(bake);
-            }
+            // The drawn mesh follows the bones on the skin. Animator bones can
+            // match while those skin bones, and the baked vertices, do not.
+            Transform hips = DrawnBone(body, animator, HumanBodyBones.Hips, "Hips");
+            Transform leftHand = DrawnBone(body, animator, HumanBodyBones.LeftHand, "LeftHand");
+            Transform rightHand = DrawnBone(body, animator, HumanBodyBones.RightHand, "RightHand");
+            Transform leftFoot = DrawnBone(body, animator, HumanBodyBones.LeftFoot, "LeftFoot");
+            Transform rightFoot = DrawnBone(body, animator, HumanBodyBones.RightFoot, "RightFoot");
+            Transform head = DrawnBone(body, animator, HumanBodyBones.Head, "Head");
 
-            string extras = NearbyExtraRenderers(riderRoot, hips != null ? hips.position : riderRoot.position);
+            int bakeHash = BakeVertexHash(body);
+            string extras = NearbyExtraRenderers(riderRoot, body, hips != null ? hips.position : riderRoot.position);
             Debug.Log("[TrickyFrame] frame=" + Time.frameCount
                 + " " + who
                 + " boardWorld=" + (board != null ? board.rotation.eulerAngles.ToString("F1") : "none")
@@ -1201,8 +1188,22 @@ namespace TrickyLines
                 + " leftFoot=" + BoneWorld(leftFoot)
                 + " rightFoot=" + BoneWorld(rightFoot)
                 + " head=" + BoneWorld(head)
+                + " leftHandFromHips=" + BoneFromHips(leftHand, hips)
+                + " rightHandFromHips=" + BoneFromHips(rightHand, hips)
+                + " leftFootFromHips=" + BoneFromHips(leftFoot, hips)
+                + " rightFootFromHips=" + BoneFromHips(rightFoot, hips)
+                + " headFromHips=" + BoneFromHips(head, hips)
+                + " skinVsAnim=" + SkinAnimatorGap(body, animator).ToString("0.000")
                 + " bakeHash=" + bakeHash
                 + " extras=" + extras);
+        }
+
+        private static Transform DrawnBone(SkinnedMeshRenderer body, Animator animator, HumanBodyBones bone, string boneName)
+        {
+            Transform skinBone = FindSkinBone(body, boneName);
+            if (skinBone != null) return skinBone;
+            if (animator != null && animator.isHuman) return animator.GetBoneTransform(bone);
+            return null;
         }
 
         private static string BoneWorld(Transform bone)
@@ -1210,7 +1211,53 @@ namespace TrickyLines
             return bone != null ? bone.position.ToString("F2") : "none";
         }
 
-        private static string NearbyExtraRenderers(Transform riderRoot, Vector3 origin)
+        private static string BoneFromHips(Transform bone, Transform hips)
+        {
+            if (bone == null || hips == null) return "none";
+            return (bone.position - hips.position).ToString("F2");
+        }
+
+        private static float SkinAnimatorGap(SkinnedMeshRenderer body, Animator animator)
+        {
+            if (body == null || animator == null || !animator.isHuman) return -1f;
+            float gap = 0f;
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.LeftHand, "LeftHand"));
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.RightHand, "RightHand"));
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.LeftFoot, "LeftFoot"));
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.RightFoot, "RightFoot"));
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.Head, "Head"));
+            gap = Mathf.Max(gap, BoneGap(body, animator, HumanBodyBones.Hips, "Hips"));
+            return gap;
+        }
+
+        private static float BoneGap(SkinnedMeshRenderer body, Animator animator, HumanBodyBones bone, string boneName)
+        {
+            Transform skinBone = FindSkinBone(body, boneName);
+            Transform animBone = animator.GetBoneTransform(bone);
+            if (skinBone == null || animBone == null) return 0f;
+            return Vector3.Distance(skinBone.position, animBone.position);
+        }
+
+        private static int BakeVertexHash(SkinnedMeshRenderer body)
+        {
+            if (body == null || body.sharedMesh == null) return 0;
+            Mesh bake = new Mesh();
+            body.BakeMesh(bake);
+            Vector3[] verts = bake.vertices;
+            int bakeHash = 17;
+            if (verts != null)
+            {
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    bakeHash = bakeHash * 31 + verts[i].GetHashCode();
+                }
+            }
+            if (Application.isPlaying) Object.Destroy(bake);
+            else Object.DestroyImmediate(bake);
+            return bakeHash;
+        }
+
+        private static string NearbyExtraRenderers(Transform riderRoot, SkinnedMeshRenderer body, Vector3 origin)
         {
             Renderer[] renderers = FindObjectsOfType<Renderer>();
             string extras = "";
@@ -1220,20 +1267,20 @@ namespace TrickyLines
                 Renderer renderer = renderers[i];
                 if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
                 if (renderer is ParticleSystemRenderer) continue;
-                if (!IsRiderRenderer(renderer)) continue;
+                if (body != null && renderer == body) continue;
+
                 bool underRider = renderer.transform == riderRoot || renderer.transform.IsChildOf(riderRoot);
                 if (underRider)
                 {
                     string n = renderer.name ?? "";
-                    bool body = n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) < 0
-                        && n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0;
-                    if (!body) continue;
-                    SkinnedMeshRenderer primary = FindBodySkin(riderRoot);
-                    if (primary != null && renderer == primary) continue;
+                    if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 }
-                else if ((renderer.bounds.center - origin).sqrMagnitude > 1.6f * 1.6f)
+                else
                 {
-                    continue;
+                    if (!(renderer is SkinnedMeshRenderer) && !IsRiderRenderer(renderer)) continue;
+                    if ((renderer.transform.position - origin).sqrMagnitude > 1.6f * 1.6f) continue;
+                    if (renderer.transform.IsChildOf(riderRoot)) continue;
                 }
 
                 count++;
@@ -1241,6 +1288,8 @@ namespace TrickyLines
                 {
                     if (extras.Length > 0) extras += ";";
                     extras += HierarchyPath(renderer.transform);
+                    SkinnedMeshRenderer extraSkin = renderer as SkinnedMeshRenderer;
+                    if (extraSkin != null) extras += "#" + BakeVertexHash(extraSkin);
                 }
             }
             return count == 0 ? "none" : extras;
