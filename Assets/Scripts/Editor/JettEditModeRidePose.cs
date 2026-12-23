@@ -30,25 +30,37 @@ namespace TrickyLines.Editor
 
             if (!AnimationMode.InAnimationMode()) AnimationMode.StartAnimationMode();
 
-            JettAnimatorBridge[] bridges = Object.FindObjectsOfType<JettAnimatorBridge>();
-            for (int i = 0; i < bridges.Length; i++)
+            SnowboardController player = Object.FindObjectOfType<SnowboardController>();
+            PoseRoot(player != null ? player.transform : null, ride);
+
+            PackRivalAI[] rivals = Object.FindObjectsOfType<PackRivalAI>();
+            for (int i = 0; i < rivals.Length; i++)
             {
-                JettAnimatorBridge bridge = bridges[i];
-                if (bridge == null) continue;
-                bridge.BindIfNeeded();
-                Animator animator = bridge.animator;
+                if (rivals[i] == null) continue;
+                PoseRoot(rivals[i].transform, ride);
+            }
+        }
+
+        private static void PoseRoot(Transform riderRoot, AnimationClip ride)
+        {
+            if (riderRoot == null || ride == null) return;
+
+            Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
+            Animator posed = null;
+            for (int i = 0; i < animators.Length; i++)
+            {
+                Animator animator = animators[i];
                 if (animator == null) continue;
+                if (posed == null || animator.isHuman) posed = animator;
 
                 AnimationMode.BeginSampling();
                 AnimationMode.SampleAnimationClip(animator.gameObject, ride, 0f);
                 AnimationMode.EndSampling();
-
-                Transform rider = bridge.controller != null
-                    ? bridge.controller.transform
-                    : (bridge.rival != null ? bridge.rival.transform : bridge.transform.parent);
-                Vector3 travel = rider != null ? rider.forward : Vector3.forward;
-                JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, travel);
             }
+
+            if (posed == null) return;
+            JettAnimatorBridge.RebindSkinsToPosedHips(riderRoot, posed);
+            JettAnimatorBridge.ApplySnowboardStance(posed, posed.transform, riderRoot.forward);
         }
 
         private static AnimationClip FindRideClip()

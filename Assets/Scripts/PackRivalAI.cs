@@ -100,6 +100,16 @@ namespace TrickyLines
 
             Animator animator = visualRoot.GetComponentInChildren<Animator>();
             Transform model = animator != null ? animator.transform : visualRoot;
+            if (animator != null && animator.runtimeAnimatorController != null
+                && animator.HasState(0, Animator.StringToHash(JettAnimatorBridge.CarveFlow))
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.CarveFlow)
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.JumpIndyGrab)
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.ShoveCheck))
+            {
+                animator.Play(JettAnimatorBridge.CarveFlow, 0, 0f);
+                animator.Update(0f);
+            }
+            JettAnimatorBridge.RebindSkinsToPosedHips(transform, animator);
             JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
         }
 

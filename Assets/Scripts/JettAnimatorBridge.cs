@@ -133,6 +133,7 @@ namespace TrickyLines
             if (!Application.isPlaying)
             {
                 ApplyEditModeRidePose();
+                PoseEveryRider();
                 return;
             }
 
@@ -149,6 +150,7 @@ namespace TrickyLines
                 : ResolveDesiredState();
             HoldState(desired);
             ApplyRideStance();
+            PoseEveryRider();
 
             if (!HasAnimator)
             {
@@ -204,15 +206,21 @@ namespace TrickyLines
             travel.y = 0f;
             if (travel.sqrMagnitude > 0.0004f) travel.Normalize();
 
+            // Measure after the ride pose and the rigid turn, from the mesh that
+            // is actually drawn. faceDot is face along downhill travel: +1 means
+            // the camera behind the rider sees the back, -1 means the face is
+            // toward the camera.
+            Transform model = animator != null ? animator.transform : transform;
             float chestDot = 0f;
             float faceDot = 0f;
             Vector3 chest;
-            if (TryGetChestForward(animator, transform, out chest)) chestDot = Vector3.Dot(chest, travel);
+            if (TryGetChestForward(animator, model, out chest)) chestDot = Vector3.Dot(chest, travel);
             Vector3 face;
-            if (TryGetPosedFaceDirection(animator, transform, out face) && face.sqrMagnitude > 0.0004f)
+            if (TryGetDrawnFaceDirection(animator, model, out face) && face.sqrMagnitude > 0.0004f)
             {
                 faceDot = Vector3.Dot(face.normalized, travel);
             }
+            bool cameraSeesFace = faceDot < -0.15f;
 
             bool grounded = controller != null && controller.IsGrounded;
             bool finished = controller != null && controller.RaceFinished;
@@ -225,7 +233,8 @@ namespace TrickyLines
                 + " finished=" + finished
                 + " early=" + (early ?? "no")
                 + " chestDot=" + chestDot.ToString("0.00")
-                + " faceDot=" + faceDot.ToString("0.00");
+                + " faceDot=" + faceDot.ToString("0.00")
+                + " cameraSeesFace=" + cameraSeesFace;
 
             if (player) _diagLine = line;
             else _rivalDiagLine = line;
@@ -755,7 +764,149 @@ namespace TrickyLines
             Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
             Vector3 travel = rider != null ? rider.forward : Vector3.forward;
             Transform model = animator != null ? animator.transform : transform;
+            RebindSkinsToPosedHips(rider != null ? rider : model, animator);
             ApplySnowboardStance(animator, model, travel);
+        }
+
+        private static int _posedFrame = -1;
+
+        /// <summary>
+        /// Some rivals can keep drawing Idle_Lounge even while their bridge logs
+        /// Carve_Flow. Pose every rider root, including a rival whose bridge did
+        /// not bind, and rebind any skin that is not following the animated hips.
+        /// </summary>
+        public static void PoseEveryRider()
+        {
+            int frame = Time.frameCount;
+            if (_posedFrame == frame) return;
+            _posedFrame = frame;
+
+            SnowboardController player = FindObjectOfType<SnowboardController>();
+            if (player != null)
+            {
+                PoseRiderRoot(player.transform, player.transform.forward, Application.isPlaying ? player : null);
+            }
+
+            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                PackRivalAI rival = rivals[i];
+                if (rival == null) continue;
+                PoseRiderRoot(rival.transform, rival.transform.forward, null);
+            }
+        }
+
+        private static void PoseRiderRoot(Transform riderRoot, Vector3 travel, SnowboardController player)
+        {
+            if (riderRoot == null) return;
+
+            Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
+            Animator posed = null;
+            for (int i = 0; i < animators.Length; i++)
+            {
+                Animator animator = animators[i];
+                if (animator == null) continue;
+                PrepareAnimator(animator);
+                if (posed == null || animator.isHuman) posed = animator;
+
+                if (ShouldHoldRideClip(animator, player, riderRoot))
+                {
+                    HoldCarveFlow(animator);
+                }
+            }
+
+            if (posed == null) return;
+            RebindSkinsToPosedHips(riderRoot, posed);
+            ApplySnowboardStance(posed, posed.transform, travel);
+        }
+
+        private static bool ShouldHoldRideClip(Animator animator, SnowboardController player, Transform riderRoot)
+        {
+            if (animator == null || animator.runtimeAnimatorController == null) return false;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(JumpIndyGrab)) return false;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(ShoveCheck)) return false;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(UberSuperman)) return false;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(RailGrindBalance)) return false;
+
+            if (player != null && riderRoot == player.transform)
+            {
+                if (player.RaceFinished) return false;
+                if (!player.IsGrounded) return false;
+            }
+
+            // Idle_Lounge is the hands-on-hips pose. The start line and the run
+            // both use the Carve_Flow crouch.
+            return animator.GetCurrentAnimatorStateInfo(0).IsName(IdleLounge)
+                || !animator.GetCurrentAnimatorStateInfo(0).IsName(CarveFlow);
+        }
+
+        private static void PrepareAnimator(Animator animator)
+        {
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            if (animator.runtimeAnimatorController == null)
+            {
+                animator.runtimeAnimatorController = FindSharedController();
+            }
+            if (animator.avatar == null)
+            {
+                animator.avatar = FindSharedAvatar();
+            }
+        }
+
+        private static void HoldCarveFlow(Animator animator)
+        {
+            if (animator == null || animator.runtimeAnimatorController == null) return;
+            if (Application.isPlaying && !animator.HasState(0, Animator.StringToHash(CarveFlow))) return;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(CarveFlow)) return;
+            animator.Play(CarveFlow, 0, 0f);
+            animator.Update(0f);
+        }
+
+        private static Avatar FindSharedAvatar()
+        {
+            Animator[] animators = FindObjectsOfType<Animator>();
+            for (int i = 0; i < animators.Length; i++)
+            {
+                if (animators[i] != null && animators[i].avatar != null) return animators[i].avatar;
+            }
+            return null;
+        }
+
+        public static void RebindSkinsToPosedHips(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            Transform[] driven = riderRoot.GetComponentsInChildren<Transform>(true);
+            SkinnedMeshRenderer[] skins = riderRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int s = 0; s < skins.Length; s++)
+            {
+                SkinnedMeshRenderer skin = skins[s];
+                if (skin == null || skin.bones == null) continue;
+                if (SkinUsesBone(skin, hips)) continue;
+
+                Transform[] next = skin.bones;
+                for (int i = 0; i < next.Length; i++)
+                {
+                    if (next[i] == null) continue;
+                    Transform match = FindDrivenBone(driven, next[i].name, hips);
+                    if (match != null) next[i] = match;
+                }
+                if (skin.rootBone != null)
+                {
+                    Transform rootMatch = FindDrivenBone(driven, skin.rootBone.name, hips);
+                    if (rootMatch != null) skin.rootBone = rootMatch;
+                }
+                skin.bones = next;
+            }
+        }
+
+        private static bool TryGetDrawnFaceDirection(Animator animator, Transform model, out Vector3 face)
+        {
+            if (TryGetPosedFaceDirection(animator, model, out face)) return true;
+            return TryGetChestForward(animator, model, out face);
         }
 
         /// <summary>
