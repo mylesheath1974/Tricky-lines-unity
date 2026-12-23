@@ -46,12 +46,12 @@ namespace TrickyLines.Editor
             _nextSkinLog = EditorApplication.timeSinceStartup + 1.0;
             if (player != null)
             {
-                JettAnimatorBridge.LogDrawnSkin(player.transform, player.GetComponentInChildren<Animator>());
+                JettAnimatorBridge.LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
             }
             for (int i = 0; i < rivals.Length; i++)
             {
                 if (rivals[i] == null) continue;
-                JettAnimatorBridge.LogDrawnSkin(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+                JettAnimatorBridge.LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
             }
         }
 

@@ -800,11 +800,11 @@ namespace TrickyLines
             if (Time.realtimeSinceStartup >= _nextSkinLog)
             {
                 _nextSkinLog = Time.realtimeSinceStartup + 1f;
-                if (player != null) LogDrawnSkin(player.transform, player.GetComponentInChildren<Animator>());
+                if (player != null) LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
                 for (int i = 0; i < rivals.Length; i++)
                 {
                     if (rivals[i] == null) continue;
-                    LogDrawnSkin(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+                    LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
                 }
             }
         }
@@ -1157,6 +1157,94 @@ namespace TrickyLines
         }
 
         private static float _nextSkinLog;
+
+        public static void LogRiderFrame(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null) return;
+
+            PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
+            string who = rival != null ? rival.rivalName : "Jett";
+            SkinnedMeshRenderer body = FindBodySkin(riderRoot);
+            Transform board = FindBoard(riderRoot);
+            Transform hips = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+            Transform leftHand = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftHand) : null;
+            Transform rightHand = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
+            Transform leftFoot = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftFoot) : null;
+            Transform rightFoot = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightFoot) : null;
+            Transform head = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head) : null;
+
+            int bakeHash = 0;
+            if (body != null && body.sharedMesh != null)
+            {
+                Mesh bake = new Mesh();
+                body.BakeMesh(bake);
+                Vector3[] verts = bake.vertices;
+                bakeHash = 17;
+                if (verts != null)
+                {
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        bakeHash = bakeHash * 31 + verts[i].GetHashCode();
+                    }
+                }
+                Object.Destroy(bake);
+            }
+
+            string extras = NearbyExtraRenderers(riderRoot, hips != null ? hips.position : riderRoot.position);
+            Debug.Log("[TrickyFrame] frame=" + Time.frameCount
+                + " " + who
+                + " boardWorld=" + (board != null ? board.rotation.eulerAngles.ToString("F1") : "none")
+                + " bodyWorld=" + (body != null ? body.transform.rotation.eulerAngles.ToString("F1") : "none")
+                + " hips=" + BoneWorld(hips)
+                + " leftHand=" + BoneWorld(leftHand)
+                + " rightHand=" + BoneWorld(rightHand)
+                + " leftFoot=" + BoneWorld(leftFoot)
+                + " rightFoot=" + BoneWorld(rightFoot)
+                + " head=" + BoneWorld(head)
+                + " bakeHash=" + bakeHash
+                + " extras=" + extras);
+        }
+
+        private static string BoneWorld(Transform bone)
+        {
+            return bone != null ? bone.position.ToString("F2") : "none";
+        }
+
+        private static string NearbyExtraRenderers(Transform riderRoot, Vector3 origin)
+        {
+            Renderer[] renderers = FindObjectsOfType<Renderer>();
+            string extras = "";
+            int count = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (renderer is ParticleSystemRenderer) continue;
+                if (!IsRiderRenderer(renderer)) continue;
+                bool underRider = renderer.transform == riderRoot || renderer.transform.IsChildOf(riderRoot);
+                if (underRider)
+                {
+                    string n = renderer.name ?? "";
+                    bool body = n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0;
+                    if (!body) continue;
+                    SkinnedMeshRenderer primary = FindBodySkin(riderRoot);
+                    if (primary != null && renderer == primary) continue;
+                }
+                else if ((renderer.bounds.center - origin).sqrMagnitude > 1.6f * 1.6f)
+                {
+                    continue;
+                }
+
+                count++;
+                if (count <= 4)
+                {
+                    if (extras.Length > 0) extras += ";";
+                    extras += HierarchyPath(renderer.transform);
+                }
+            }
+            return count == 0 ? "none" : extras;
+        }
 
         public static void LogDrawnSkin(Transform riderRoot, Animator animator)
         {
