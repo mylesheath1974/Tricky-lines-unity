@@ -100,6 +100,10 @@ namespace TrickyLines
             {
                 animator.applyRootMotion = false;
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                if (animator.runtimeAnimatorController == null)
+                {
+                    animator.runtimeAnimatorController = FindSharedController();
+                }
             }
 
             if (!_bound && controller != null)
@@ -138,27 +142,18 @@ namespace TrickyLines
                 ReportDiag("early-return animator=null");
                 return;
             }
-            if (controller == null && rival == null)
-            {
-                ReportDiag("early-return controller=null rival=null");
-                return;
-            }
-
-            // Pose even if the controller asset is missing. Rivals still need the stance.
+            // Keep the ride clip on screen. CrossFade can leave Idle_Lounge, the
+            // hands-on-hips pose, visible for the whole start and into the run.
+            string desired = (controller == null && rival == null)
+                ? CarveFlow
+                : ResolveDesiredState();
+            HoldState(desired);
             ApplyRideStance();
 
             if (!HasAnimator)
             {
                 ReportDiag("stance-only hasAnimator=false");
                 return;
-            }
-
-            string desired = ResolveDesiredState();
-            // Start() records Carve_Flow even when Play did not leave Idle_Lounge.
-            // Trust the animator, not _currentState, or the idle clip never changes.
-            if (desired != _currentState || !AnimatorIsInState(desired))
-            {
-                CrossFadeSafe(desired);
             }
 
             ReportDiag(null);
@@ -249,7 +244,7 @@ namespace TrickyLines
 
             // The Game view outside Play Mode draws the animator default state.
             // Sample Carve_Flow, then apply the same ride pose used while riding.
-            if (HasAnimator && !AnimatorIsInState(CarveFlow))
+            if (animator != null && animator.runtimeAnimatorController != null && !AnimatorIsInState(CarveFlow))
             {
                 animator.Play(CarveFlow, 0, 0f);
                 animator.Update(0f);
@@ -257,6 +252,34 @@ namespace TrickyLines
             }
 
             ApplyRideStance();
+        }
+
+        private void HoldState(string stateName)
+        {
+            if (animator == null || string.IsNullOrEmpty(stateName)) return;
+            if (animator.runtimeAnimatorController == null) return;
+            if (AnimatorIsInState(stateName))
+            {
+                _currentState = stateName;
+                return;
+            }
+
+            animator.Play(stateName, 0, 0f);
+            _currentState = stateName;
+        }
+
+        private static RuntimeAnimatorController FindSharedController()
+        {
+            JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                Animator other = bridges[i] != null ? bridges[i].animator : null;
+                if (other != null && other.runtimeAnimatorController != null)
+                {
+                    return other.runtimeAnimatorController;
+                }
+            }
+            return null;
         }
 
         private void OnGUI()
@@ -735,10 +758,10 @@ namespace TrickyLines
         }
 
         /// <summary>
-        /// Ride pose from the chase camera: the board points down the hill and
-        /// the rider shows his back. Head, chest, arms, hips, knees, and boot
-        /// toes all face that same downhill direction. The board is pinned to
-        /// the feet after the body is aligned.
+        /// Sideways ride pose: the board points down the hill, and the head,
+        /// chest, arms, hips, knees, and boot toes all face the same way across
+        /// the board, slightly downhill. The board is pinned to the feet after
+        /// the body is aligned.
         /// </summary>
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
@@ -773,8 +796,9 @@ namespace TrickyLines
                 bodyForward = Vector3.Cross(Vector3.up, span.normalized);
             }
 
-            // Face down the hill with the board, so the chase camera sees the back.
-            float yaw = Vector3.SignedAngle(bodyForward, travelForward, Vector3.up);
+            // Sideways on the board: chest across the deck, slightly downhill, never at the camera.
+            Vector3 desired = SidewaysFacing(bodyForward, travelForward);
+            float yaw = Vector3.SignedAngle(bodyForward, desired, Vector3.up);
             if (Mathf.Abs(yaw) > 1f)
             {
                 hips.Rotate(0f, yaw, 0f, Space.World);
@@ -840,6 +864,23 @@ namespace TrickyLines
             if (toeDir.sqrMagnitude < 0.0004f) return false;
             toeDir.Normalize();
             return true;
+        }
+
+        private static Vector3 SidewaysFacing(Vector3 currentForward, Vector3 travelForward)
+        {
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
+            across.Normalize();
+
+            Vector3 desiredA = (across + travelForward * 0.35f).normalized;
+            Vector3 desiredB = (-across + travelForward * 0.35f).normalized;
+            Vector3 desired = Vector3.Dot(currentForward, desiredB) > Vector3.Dot(currentForward, desiredA) ? desiredB : desiredA;
+            // The chase camera sits behind the rider. Do not finish facing it.
+            if (Vector3.Dot(desired, travelForward) < 0.2f)
+            {
+                desired = (desired + travelForward).normalized;
+            }
+            return desired;
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
