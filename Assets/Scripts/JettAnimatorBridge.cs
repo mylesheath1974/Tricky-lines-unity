@@ -1178,10 +1178,26 @@ namespace TrickyLines
 
             int bakeHash = BakeVertexHash(body);
             string extras = NearbyExtraRenderers(riderRoot, body, hips != null ? hips.position : riderRoot.position);
+            string state = "none";
+            float clipTime = 0f;
+            if (animator.runtimeAnimatorController != null)
+            {
+                AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
+                clipTime = info.normalizedTime;
+                if (info.IsName(CarveFlow)) state = CarveFlow;
+                else if (info.IsName(IdleLounge)) state = IdleLounge;
+                else if (info.IsName(JumpIndyGrab)) state = JumpIndyGrab;
+                else state = "other";
+            }
+            Camera cam = Camera.main;
+            float camDist = cam != null ? Vector3.Distance(cam.transform.position, riderRoot.position) : -1f;
             Debug.Log("[TrickyFrame] frame=" + Time.frameCount
                 + " " + who
+                + " state=" + state
+                + " clip=" + clipTime.ToString("0.00")
                 + " boardWorld=" + (board != null ? board.rotation.eulerAngles.ToString("F1") : "none")
                 + " bodyWorld=" + (body != null ? body.transform.rotation.eulerAngles.ToString("F1") : "none")
+                + " bodyScale=" + (body != null ? body.transform.lossyScale.ToString("F3") : "none")
                 + " hips=" + BoneWorld(hips)
                 + " leftHand=" + BoneWorld(leftHand)
                 + " rightHand=" + BoneWorld(rightHand)
@@ -1195,7 +1211,69 @@ namespace TrickyLines
                 + " headFromHips=" + BoneFromHips(head, hips)
                 + " skinVsAnim=" + SkinAnimatorGap(body, animator).ToString("0.000")
                 + " bakeHash=" + bakeHash
+                + " camDist=" + camDist.ToString("0.00")
+                + " fov=" + (cam != null ? cam.fieldOfView.ToString("0.0") : "none")
                 + " extras=" + extras);
+
+            if (who == "Jett" || who == "Nova") LogSkinDetail(who, body, hips);
+        }
+
+        /// <summary>
+        /// Named bone positions can match while the renderer skins to a different
+        /// transform, a mirrored scale, or a different baked vertex set.
+        /// </summary>
+        private static void LogSkinDetail(string who, SkinnedMeshRenderer body, Transform hips)
+        {
+            if (body == null)
+            {
+                Debug.Log("[TrickySkinDetail] frame=" + Time.frameCount + " " + who + " body=none");
+                return;
+            }
+
+            string bones = "";
+            Transform[] drawn = body.bones;
+            int boneCount = drawn != null ? drawn.Length : 0;
+            for (int i = 0; i < boneCount; i++)
+            {
+                if (i > 0) bones += "|";
+                bones += i + ":" + HierarchyPath(drawn[i]);
+            }
+
+            Mesh bake = new Mesh();
+            body.BakeMesh(bake);
+            Vector3[] verts = bake.vertices;
+            int[] samples = { 0, 256, 1024, 4096, 8192, 12000 };
+            string localVerts = "";
+            string hipVerts = "";
+            int vertCount = verts != null ? verts.Length : 0;
+            for (int s = 0; s < samples.Length; s++)
+            {
+                int index = samples[s];
+                if (index >= vertCount) index = vertCount - 1;
+                if (index < 0) continue;
+                Vector3 local = verts[index];
+                Vector3 world = body.transform.TransformPoint(local);
+                Vector3 fromHips = hips != null ? world - hips.position : world;
+                if (localVerts.Length > 0) localVerts += ";";
+                if (hipVerts.Length > 0) hipVerts += ";";
+                localVerts += index + "=" + local.ToString("F3");
+                hipVerts += index + "=" + fromHips.ToString("F3");
+            }
+            if (Application.isPlaying) Object.Destroy(bake);
+            else Object.DestroyImmediate(bake);
+
+            Vector3 scale = body.transform.lossyScale;
+            Debug.Log("[TrickySkinDetail] frame=" + Time.frameCount
+                + " " + who
+                + " renderer=" + HierarchyPath(body.transform)
+                + " rootBone=" + HierarchyPath(body.rootBone)
+                + " localScale=" + body.transform.localScale.ToString("F3")
+                + " lossyScale=" + scale.ToString("F3")
+                + " mirrored=" + (scale.x < 0f || scale.y < 0f || scale.z < 0f)
+                + " boneCount=" + boneCount
+                + " localVerts=" + localVerts
+                + " hipVerts=" + hipVerts);
+            Debug.Log("[TrickySkinDetail] frame=" + Time.frameCount + " " + who + " bones=" + bones);
         }
 
         private static Transform DrawnBone(SkinnedMeshRenderer body, Animator animator, HumanBodyBones bone, string boneName)
