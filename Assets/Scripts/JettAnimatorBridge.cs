@@ -42,6 +42,10 @@ namespace TrickyLines
         private static string _drawDiagLine = "";
         private bool _drawDiagStarted;
         private static Mesh _drawBake;
+        private Quaternion _lateHipsRot;
+        private Quaternion _lateHeadRot;
+        private bool _latePoseSaved;
+        private static bool _skinRebound;
 
         private void Awake()
         {
@@ -148,6 +152,17 @@ namespace TrickyLines
             }
 
             ReportDiag(null);
+            SaveLateBonePose();
+        }
+
+        private void SaveLateBonePose()
+        {
+            if (animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            if (hips != null) _lateHipsRot = hips.rotation;
+            if (head != null) _lateHeadRot = head.rotation;
+            _latePoseSaved = hips != null && head != null;
         }
 
         private bool AnimatorIsInState(string stateName)
@@ -239,10 +254,12 @@ namespace TrickyLines
                 if (Time.time < next) continue;
                 next = Time.time + 0.25f;
                 LogDrawnRiderMeshes(controller != null ? controller.transform : transform);
+                LogStartBonePoses();
                 if (!hidStrays)
                 {
                     hidStrays = true;
                     HideUnposedRiderMeshes();
+                    RebindSkinsToAnimatorBones();
                 }
             }
         }
@@ -317,6 +334,176 @@ namespace TrickyLines
 
             _drawDiagLine = "draw riders=" + riderMeshes + " stray=" + strayMeshes + " closest=" + closestPath;
             Debug.Log("[TrickyDraw] " + _drawDiagLine);
+        }
+
+        private static void LogStartBonePoses()
+        {
+            JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                JettAnimatorBridge bridge = bridges[i];
+                if (bridge == null || !bridge.ShouldLogBones()) continue;
+                bridge.LogBonePose();
+            }
+        }
+
+        private bool ShouldLogBones()
+        {
+            if (controller != null) return true;
+            if (rival == null || string.IsNullOrEmpty(rival.rivalName)) return false;
+            return rival.rivalName == "Torque" || rival.rivalName == "Blaze";
+        }
+
+        private void LogBonePose()
+        {
+            string who = controller != null ? "Jett" : rival.rivalName;
+            Animator anim = animator;
+            Debug.Log("[TrickyBones] " + who
+                + " updateMode=" + (anim != null ? anim.updateMode.ToString() : "none")
+                + " culling=" + (anim != null ? anim.cullingMode.ToString() : "none")
+                + " human=" + (anim != null && anim.isHuman)
+                + " avatar=" + (anim != null && anim.avatar != null ? anim.avatar.name : "null")
+                + " animators=" + GetComponentsInChildren<Animator>(true).Length
+                + " order=" + 40);
+
+            LogOneBone(who, "Hips", HumanBodyBones.Hips, "hips");
+            LogOneBone(who, "Spine", HumanBodyBones.Spine, "spine");
+            LogOneBone(who, "Chest", HumanBodyBones.Chest, "chest");
+            LogOneBone(who, "Neck", HumanBodyBones.Neck, "neck");
+            LogOneBone(who, "Head", HumanBodyBones.Head, "head");
+            LogOneBone(who, "LeftFoot", HumanBodyBones.LeftFoot, "leftfoot");
+            LogOneBone(who, "RightFoot", HumanBodyBones.RightFoot, "rightfoot");
+
+            Transform left = Bone(anim, transform, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform right = Bone(anim, transform, HumanBodyBones.RightFoot, "rightfoot");
+            if (left != null && right != null)
+            {
+                Vector3 span = right.position - left.position;
+                span.y = 0f;
+                Debug.Log("[TrickyBones] " + who + " footSpan=" + span.ToString("F3")
+                    + " len=" + span.magnitude.ToString("0.00"));
+            }
+
+            if (_latePoseSaved && anim != null && anim.isHuman)
+            {
+                Transform hips = anim.GetBoneTransform(HumanBodyBones.Hips);
+                Transform head = anim.GetBoneTransform(HumanBodyBones.Head);
+                float hipsDelta = hips != null ? Quaternion.Angle(_lateHipsRot, hips.rotation) : -1f;
+                float headDelta = head != null ? Quaternion.Angle(_lateHeadRot, head.rotation) : -1f;
+                Debug.Log("[TrickyBones] " + who + " afterLate hipsDelta=" + hipsDelta.ToString("0.00")
+                    + " headDelta=" + headDelta.ToString("0.00"));
+            }
+
+            SkinnedMeshRenderer[] skins = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            Transform animHips = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+            Transform animHead = anim != null && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+            for (int i = 0; i < skins.Length; i++)
+            {
+                SkinnedMeshRenderer skin = skins[i];
+                if (skin == null || skin.sharedMesh == null) continue;
+                Mesh mesh = skin.sharedMesh;
+                int bindCount = mesh.bindposes != null ? mesh.bindposes.Length : 0;
+                string bind0 = bindCount > 0 ? mesh.bindposes[0].ToString("F3") : "none";
+                bool usesHips = SkinUsesBone(skin, animHips);
+                bool usesHead = SkinUsesBone(skin, animHead);
+                float blend = 0f;
+                if (mesh.blendShapeCount > 0) blend = skin.GetBlendShapeWeight(0);
+                Debug.Log("[TrickyBones] " + who
+                    + " skin=" + skin.name
+                    + " mesh=" + mesh.name
+                    + " verts=" + mesh.vertexCount
+                    + " bindposes=" + bindCount
+                    + " bind0=" + bind0
+                    + " blendShapes=" + mesh.blendShapeCount
+                    + " blend0=" + blend.ToString("0.00")
+                    + " rootBone=" + HierarchyPath(skin.rootBone)
+                    + " usesAnimHips=" + usesHips
+                    + " usesAnimHead=" + usesHead
+                    + " bones=" + (skin.bones != null ? skin.bones.Length : 0));
+            }
+        }
+
+        private void LogOneBone(string who, string label, HumanBodyBones bone, string token)
+        {
+            Transform t = Bone(animator, transform, bone, token);
+            if (t == null)
+            {
+                Debug.Log("[TrickyBones] " + who + " " + label + "=missing");
+                return;
+            }
+            Debug.Log("[TrickyBones] " + who + " " + label
+                + " path=" + HierarchyPath(t)
+                + " euler=" + t.eulerAngles.ToString("F1")
+                + " fwd=" + t.forward.ToString("F2"));
+        }
+
+        private static bool SkinUsesBone(SkinnedMeshRenderer skin, Transform bone)
+        {
+            if (skin == null || bone == null || skin.bones == null) return false;
+            for (int i = 0; i < skin.bones.Length; i++)
+            {
+                if (skin.bones[i] == bone) return true;
+            }
+            return skin.rootBone == bone;
+        }
+
+        private static void RebindSkinsToAnimatorBones()
+        {
+            if (_skinRebound) return;
+            _skinRebound = true;
+            JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
+            for (int b = 0; b < bridges.Length; b++)
+            {
+                JettAnimatorBridge bridge = bridges[b];
+                if (bridge == null || bridge.animator == null || !bridge.animator.isHuman) continue;
+                Transform hips = bridge.animator.GetBoneTransform(HumanBodyBones.Hips);
+                if (hips == null) continue;
+
+                Transform[] driven = bridge.transform.GetComponentsInChildren<Transform>(true);
+
+                SkinnedMeshRenderer[] skins = bridge.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                for (int s = 0; s < skins.Length; s++)
+                {
+                    SkinnedMeshRenderer skin = skins[s];
+                    if (skin == null || skin.bones == null) continue;
+                    if (SkinUsesBone(skin, hips)) continue;
+
+                    Transform[] next = skin.bones;
+                    int rebound = 0;
+                    for (int i = 0; i < next.Length; i++)
+                    {
+                        if (next[i] == null) continue;
+                        Transform match = FindDrivenBone(driven, next[i].name, hips);
+                        if (match == null || match == next[i]) continue;
+                        next[i] = match;
+                        rebound++;
+                    }
+                    if (skin.rootBone != null)
+                    {
+                        Transform rootMatch = FindDrivenBone(driven, skin.rootBone.name, hips);
+                        if (rootMatch != null) skin.rootBone = rootMatch;
+                    }
+                    skin.bones = next;
+                    Debug.Log("[TrickyBones] rebound " + HierarchyPath(skin.transform)
+                        + " to animator bones count=" + rebound
+                        + " hips=" + HierarchyPath(hips));
+                }
+            }
+        }
+
+        private static Transform FindDrivenBone(Transform[] driven, string name, Transform hips)
+        {
+            Transform fallback = null;
+            for (int i = 0; i < driven.Length; i++)
+            {
+                if (driven[i] == null || driven[i].name != name) continue;
+                if (driven[i] == hips || driven[i].IsChildOf(hips) || hips.IsChildOf(driven[i]))
+                {
+                    return driven[i];
+                }
+                if (fallback == null) fallback = driven[i];
+            }
+            return fallback;
         }
 
         private static void HideUnposedRiderMeshes()
