@@ -39,7 +39,21 @@ namespace TrickyLines.Editor
                 if (rivals[i] == null) continue;
                 PoseRoot(rivals[i].transform, ride);
             }
+
+            if (EditorApplication.timeSinceStartup < _nextSkinLog) return;
+            _nextSkinLog = EditorApplication.timeSinceStartup + 1.0;
+            if (player != null)
+            {
+                JettAnimatorBridge.LogDrawnSkin(player.transform, player.GetComponentInChildren<Animator>());
+            }
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                if (rivals[i] == null) continue;
+                JettAnimatorBridge.LogDrawnSkin(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+            }
         }
+
+        private static double _nextSkinLog;
 
         private static void PoseRoot(Transform riderRoot, AnimationClip ride)
         {
@@ -61,6 +75,7 @@ namespace TrickyLines.Editor
             if (posed == null) return;
             JettAnimatorBridge.RebindSkinsToPosedHips(riderRoot, posed);
             JettAnimatorBridge.ApplySnowboardStance(posed, posed.transform, riderRoot.forward);
+            JettAnimatorBridge.DriveDrawnSkinsFromAnimator(riderRoot, posed);
         }
 
         private static AnimationClip FindRideClip()

@@ -794,6 +794,17 @@ namespace TrickyLines
                 if (rival == null) continue;
                 PoseRiderRoot(rival.transform, rival.transform.forward, null);
             }
+
+            if (Time.realtimeSinceStartup >= _nextSkinLog)
+            {
+                _nextSkinLog = Time.realtimeSinceStartup + 1f;
+                if (player != null) LogDrawnSkin(player.transform, player.GetComponentInChildren<Animator>());
+                for (int i = 0; i < rivals.Length; i++)
+                {
+                    if (rivals[i] == null) continue;
+                    LogDrawnSkin(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+                }
+            }
         }
 
         private static void PoseRiderRoot(Transform riderRoot, Vector3 travel, SnowboardController player)
@@ -818,6 +829,7 @@ namespace TrickyLines
             if (posed == null) return;
             RebindSkinsToPosedHips(riderRoot, posed);
             ApplySnowboardStance(posed, posed.transform, travel);
+            DriveDrawnSkinsFromAnimator(riderRoot, posed);
         }
 
         private static bool ShouldHoldRideClip(Animator animator, SnowboardController player, Transform riderRoot)
@@ -885,7 +897,7 @@ namespace TrickyLines
             {
                 SkinnedMeshRenderer skin = skins[s];
                 if (skin == null || skin.bones == null) continue;
-                if (SkinUsesBone(skin, hips)) continue;
+                if (SkinFollowsHips(skin, hips)) continue;
 
                 Transform[] next = skin.bones;
                 for (int i = 0; i < next.Length; i++)
@@ -900,7 +912,168 @@ namespace TrickyLines
                     if (rootMatch != null) skin.rootBone = rootMatch;
                 }
                 skin.bones = next;
+                skin.updateWhenOffscreen = true;
             }
+        }
+
+        private static bool SkinFollowsHips(SkinnedMeshRenderer skin, Transform hips)
+        {
+            if (skin == null || hips == null || skin.bones == null) return false;
+            if (skin.rootBone != null && skin.rootBone != hips && !skin.rootBone.IsChildOf(hips) && !hips.IsChildOf(skin.rootBone))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < skin.bones.Length; i++)
+            {
+                Transform bone = skin.bones[i];
+                if (bone == null) continue;
+                if (bone == hips || bone.IsChildOf(hips) || hips.IsChildOf(bone)) continue;
+                return false;
+            }
+            return SkinUsesBone(skin, hips);
+        }
+
+        /// <summary>
+        /// The animator can be in Carve_Flow while the drawn skin still shows
+        /// Idle_Lounge. Copy the posed bone transforms onto the bones each
+        /// visible skin actually uses.
+        /// </summary>
+        public static void DriveDrawnSkinsFromAnimator(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            Transform[] posedBones = hips.GetComponentsInChildren<Transform>(true);
+            SkinnedMeshRenderer[] skins = riderRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            bool hasSkinnedBody = false;
+            for (int s = 0; s < skins.Length; s++)
+            {
+                if (skins[s] != null && skins[s].enabled && skins[s].name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) < 0
+                    && skins[s].name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    hasSkinnedBody = true;
+                }
+            }
+
+            if (hasSkinnedBody)
+            {
+                MeshRenderer[] meshes = riderRoot.GetComponentsInChildren<MeshRenderer>(true);
+                for (int i = 0; i < meshes.Length; i++)
+                {
+                    MeshRenderer mesh = meshes[i];
+                    if (mesh == null || !mesh.enabled) continue;
+                    string n = mesh.name ?? "";
+                    if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    if (n.IndexOf("body", System.StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("jett", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        mesh.enabled = false;
+                    }
+                }
+            }
+
+            for (int s = 0; s < skins.Length; s++)
+            {
+                SkinnedMeshRenderer skin = skins[s];
+                if (skin == null || skin.bones == null) continue;
+                skin.updateWhenOffscreen = true;
+
+                Transform[] drawn = skin.bones;
+                int[] order = BoneOrder(drawn);
+                for (int n = 0; n < order.Length; n++)
+                {
+                    Transform bone = drawn[order[n]];
+                    if (bone == null) continue;
+                    Transform posed = FindPosedBone(posedBones, hips, bone.name);
+                    if (posed == null || posed == bone) continue;
+                    bone.SetPositionAndRotation(posed.position, posed.rotation);
+                }
+            }
+        }
+
+        private static int[] BoneOrder(Transform[] bones)
+        {
+            int[] order = new int[bones.Length];
+            int[] depth = new int[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+            {
+                order[i] = i;
+                depth[i] = BoneDepth(bones[i]);
+            }
+            System.Array.Sort(depth, order);
+            return order;
+        }
+
+        private static int BoneDepth(Transform bone)
+        {
+            int depth = 0;
+            while (bone != null)
+            {
+                depth++;
+                bone = bone.parent;
+            }
+            return depth;
+        }
+
+        private static Transform FindPosedBone(Transform[] posedBones, Transform hips, string name)
+        {
+            if (hips != null && hips.name == name) return hips;
+            if (posedBones == null || string.IsNullOrEmpty(name)) return null;
+            for (int i = 0; i < posedBones.Length; i++)
+            {
+                if (posedBones[i] != null && posedBones[i].name == name) return posedBones[i];
+            }
+            return null;
+        }
+
+        private static float _nextSkinLog;
+
+        public static void LogDrawnSkin(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null) return;
+
+            PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
+            string who = rival != null ? rival.rivalName : "Jett";
+            Transform animHips = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+            Transform animHand = animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftHand) : null;
+
+            Renderer[] renderers = riderRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled) continue;
+                if (renderer is ParticleSystemRenderer) continue;
+
+                SkinnedMeshRenderer skin = renderer as SkinnedMeshRenderer;
+                Transform skinHips = skin != null ? FindSkinBone(skin, "Hips") : null;
+                Transform skinHand = skin != null ? FindSkinBone(skin, "LeftHand") : null;
+                Debug.Log("[TrickySkin] " + who
+                    + " renderer=" + HierarchyPath(renderer.transform)
+                    + " type=" + renderer.GetType().Name
+                    + " rootBone=" + HierarchyPath(skin != null ? skin.rootBone : null)
+                    + " animator=" + HierarchyPath(animator.transform)
+                    + " rootUnderAnimator=" + (skin != null && skin.rootBone != null && skin.rootBone.IsChildOf(animator.transform))
+                    + " animHips=" + (animHips != null ? animHips.position.ToString("F2") : "none")
+                    + " skinHips=" + (skinHips != null ? skinHips.position.ToString("F2") : "none")
+                    + " animHand=" + (animHand != null ? animHand.position.ToString("F2") : "none")
+                    + " skinHand=" + (skinHand != null ? skinHand.position.ToString("F2") : "none")
+                    + " timeScale=" + Time.timeScale.ToString("0.00"));
+            }
+
+            _nextSkinLog = Time.realtimeSinceStartup + 1f;
+        }
+
+        private static Transform FindSkinBone(SkinnedMeshRenderer skin, string name)
+        {
+            if (skin == null || skin.bones == null) return null;
+            for (int i = 0; i < skin.bones.Length; i++)
+            {
+                if (skin.bones[i] != null && skin.bones[i].name == name) return skin.bones[i];
+            }
+            if (skin.rootBone != null && skin.rootBone.name == name) return skin.rootBone;
+            return null;
         }
 
         private static bool TryGetDrawnFaceDirection(Animator animator, Transform model, out Vector3 face)
