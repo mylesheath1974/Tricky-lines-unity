@@ -244,9 +244,9 @@ namespace TrickyLines
 
             // The Game view outside Play Mode draws the animator default state.
             // Sample Carve_Flow, then apply the same ride pose used while riding.
-            if (animator != null && animator.runtimeAnimatorController != null && !AnimatorIsInState(CarveFlow))
+            if (animator != null && animator.runtimeAnimatorController != null)
             {
-                animator.Play(CarveFlow, 0, 0f);
+                if (!AnimatorIsInState(CarveFlow)) animator.Play(CarveFlow, 0, 0f);
                 animator.Update(0f);
                 _currentState = CarveFlow;
             }
@@ -775,6 +775,9 @@ namespace TrickyLines
             // The ride clip can leave the boots and knees pointing opposite the
             // chest. Turn each leg so the toes face the same way as the arms.
             AlignLegsWithChest(animator, model);
+            // Carve_Flow can leave the head looking across the shoulders. Turn
+            // only the neck and head so the face follows the chest.
+            AlignHeadWithChest(animator, model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
         }
 
@@ -803,6 +806,60 @@ namespace TrickyLines
             {
                 hips.Rotate(0f, yaw, 0f, Space.World);
             }
+
+            // A rider whose chest already reads sideways can still show his face
+            // to the chase camera. Turn the hips until the face is off the camera.
+            Vector3 face;
+            if (TryGetPosedFaceDirection(animator, model, out face))
+            {
+                face.y = 0f;
+                if (face.sqrMagnitude > 0.0004f)
+                {
+                    face.Normalize();
+                    if (Vector3.Dot(face, travelForward) < -0.15f)
+                    {
+                        Vector3 faceDesired = SidewaysFacing(face, travelForward);
+                        float faceYaw = Vector3.SignedAngle(face, faceDesired, Vector3.up);
+                        if (Mathf.Abs(faceYaw) > 1f) hips.Rotate(0f, faceYaw, 0f, Space.World);
+                    }
+                }
+            }
+        }
+
+        private static void AlignHeadWithChest(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Vector3 chest;
+            if (!TryGetChestForward(animator, model, out chest)) return;
+
+            Vector3 face;
+            if (!TryGetPosedFaceDirection(animator, model, out face))
+            {
+                Transform headBone = Bone(animator, model, HumanBodyBones.Head, "head");
+                if (headBone == null) return;
+                face = headBone.forward;
+            }
+            face.y = 0f;
+            if (face.sqrMagnitude < 0.0004f) return;
+            face.Normalize();
+
+            Vector3 aim = chest;
+            if (Vector3.Dot(face, chest) < 0f) aim = chest;
+            float yaw = Vector3.SignedAngle(face, aim, Vector3.up);
+            if (Mathf.Abs(yaw) < 2f) return;
+
+            Transform neck = Bone(animator, model, HumanBodyBones.Neck, "neck");
+            Transform head = Bone(animator, model, HumanBodyBones.Head, "head");
+            if (neck != null) neck.Rotate(0f, yaw * 0.45f, 0f, Space.World);
+            if (TryGetPosedFaceDirection(animator, model, out face))
+            {
+                face.y = 0f;
+                if (face.sqrMagnitude > 0.0004f)
+                {
+                    face.Normalize();
+                    yaw = Vector3.SignedAngle(face, aim, Vector3.up);
+                }
+            }
+            if (head != null && Mathf.Abs(yaw) > 1f) head.Rotate(0f, yaw, 0f, Space.World);
         }
 
         private static void AlignLegsWithChest(Animator animator, Transform model)
