@@ -55,7 +55,7 @@ namespace TrickyLines.Editor
                     Debug.LogWarning($"[Tricky Lines] Missing Jett clip '{stateName}' on {fbxPath}. State kept as a safe empty fallback.");
                 }
 
-                if (stateName == JettAnimatorBridge.IdleLounge || defaultState == null)
+                if (stateName == JettAnimatorBridge.CarveFlow || defaultState == null)
                 {
                     defaultState = state;
                 }

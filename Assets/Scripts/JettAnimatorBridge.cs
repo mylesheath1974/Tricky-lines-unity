@@ -6,7 +6,7 @@ namespace TrickyLines
     /// Drives Jett v2's Humanoid Animator from live snowboarder state.
     /// Uses CrossFadeInFixedTime and falls back safely if a clip/state is missing.
     /// </summary>
-    [DefaultExecutionOrder(1000)]
+    [DefaultExecutionOrder(40)]
     public class JettAnimatorBridge : MonoBehaviour
     {
         public const string IdleLounge = "Idle_Lounge";
@@ -43,6 +43,22 @@ namespace TrickyLines
         private void OnEnable()
         {
             BindIfNeeded();
+        }
+
+        private void Start()
+        {
+            BindIfNeeded();
+            if (animator == null || !HasAnimator) return;
+
+            // The controller opens on Idle_Lounge. That clip is what the Game view
+            // draws at the start line: chest and goggles toward the chase camera,
+            // feet spread, board nose back up the hill. Carve_Flow is the pose the
+            // stance already corrects once the run is underway.
+            string start = FirstAvailable(CarveFlow, IdleLounge);
+            animator.Play(start, 0, 0f);
+            animator.Update(0f);
+            _currentState = start;
+            ApplyRideStance();
         }
 
         private void OnDisable()
@@ -746,8 +762,9 @@ namespace TrickyLines
                 return FirstAvailable(JumpIndyGrab, CarveFlow, IdleLounge);
             }
 
-            bool moving = controller.CurrentSpeedMph > idleSpeedThreshold && !controller.RaceFinished;
-            if (moving)
+            // Stay in the ride clip at the start line, including 0 MPH. Idle_Lounge
+            // is the finish pose, after the race is over.
+            if (!controller.RaceFinished)
             {
                 return FirstAvailable(CarveFlow, IdleLounge);
             }
@@ -800,49 +817,6 @@ namespace TrickyLines
 
             animator.CrossFadeInFixedTime(stateName, Mathf.Max(0.02f, crossFadeSeconds), 0);
             _currentState = stateName;
-        }
-    }
-
-    /// <summary>
-    /// Last pose pass of the frame. Play Mode starts in Idle_Lounge, and the
-    /// Game camera sits behind the riders, so an uncorrected idle faces the lens.
-    /// The stopped Scene view still shows the builder pose, backs to the camera.
-    /// </summary>
-    [DefaultExecutionOrder(3000)]
-    public class RiderStanceLatePass : MonoBehaviour
-    {
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Install()
-        {
-            if (FindObjectOfType<RiderStanceLatePass>() != null) return;
-            GameObject go = new GameObject("RiderStanceLatePass");
-            go.hideFlags = HideFlags.HideAndDontSave;
-            DontDestroyOnLoad(go);
-            go.AddComponent<RiderStanceLatePass>();
-        }
-
-        private void LateUpdate()
-        {
-            SnowboardController player = FindObjectOfType<SnowboardController>();
-            if (player != null)
-            {
-                Pose(player.transform, player.transform.forward);
-            }
-
-            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
-            for (int i = 0; i < rivals.Length; i++)
-            {
-                if (rivals[i] == null) continue;
-                Pose(rivals[i].transform, rivals[i].transform.forward);
-            }
-        }
-
-        private static void Pose(Transform rider, Vector3 travel)
-        {
-            if (rider == null) return;
-            Animator animator = rider.GetComponentInChildren<Animator>();
-            if (animator == null) return;
-            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, travel);
         }
     }
 }
