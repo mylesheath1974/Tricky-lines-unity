@@ -8,7 +8,7 @@ namespace TrickyLines
     /// speed/Uber FOV, big-air pull-back, landing/shove punch, unscaled hit-stop,
     /// and pooled radial speed lines with zero per-frame GC.
     /// </summary>
-    [DefaultExecutionOrder(80)]
+    [DefaultExecutionOrder(-10)]
     public class ArcadeCameraJuice : MonoBehaviour
     {
         [Header("References")]
@@ -20,7 +20,7 @@ namespace TrickyLines
 
         [Header("FOV")]
         public float baseFov = 66f;
-        public float highSpeedFov = 80f;
+        public float highSpeedFov = 70f;
         public float uberFovKick = 8.5f;
         public float fovSmooth = 4.6f;
 
@@ -42,8 +42,8 @@ namespace TrickyLines
 
         [Header("Speed Lines")]
         public int speedLineCount = 22;
-        public float speedLineStartMph = 58f;
-        public float speedLineFullMph = 92f;
+        public float speedLineStartMph = 72f;
+        public float speedLineFullMph = 100f;
 
         private float _fov;
         private float _airBlend;
@@ -235,18 +235,25 @@ namespace TrickyLines
                 _shakeOffset = Vector3.zero;
             }
 
-            if (orbit) return;
-
-            // Juice offsets are applied on top of the chase pose. Without a rig reset,
-            // the same pull and pitch would accumulate every LateUpdate and look into the sky.
             if (cameraRig == null) return;
 
-            Vector3 pull = new Vector3(0f, bigAirLift * _airBlend, -bigAirPullBack * _airBlend);
-            transform.position += pull + _shakeOffset;
-            if (_airBlend > 0.001f)
+            if (orbit)
             {
-                transform.rotation *= Quaternion.Euler(bigAirTilt * _airBlend, 0f, 0f);
+                cameraRig.SetJuice(Vector3.zero, 0f);
+                return;
             }
+
+            // Keep Jett readable in the air. The old world-space pull was added
+            // after the chase lerp, so it accumulated and shoved the camera far back.
+            Vector3 back = -controller.transform.forward;
+            back.y = 0f;
+            if (back.sqrMagnitude < 0.0001f) back = Vector3.back;
+            back.Normalize();
+
+            float pull = Mathf.Min(bigAirPullBack, 0.2f) * _airBlend;
+            float lift = Mathf.Min(bigAirLift, 0.12f) * _airBlend;
+            float pitch = Mathf.Min(bigAirTilt, 1.0f) * _airBlend;
+            cameraRig.SetJuice(back * pull + Vector3.up * lift + _shakeOffset, pitch);
         }
 
         private void HandleLanded(float airTime)
@@ -350,8 +357,8 @@ namespace TrickyLines
                 rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
                 float angle = (i / (float)count) * 360f;
                 rt.localRotation = Quaternion.Euler(0f, 0f, angle);
-                rt.sizeDelta = new Vector2(18f + (i % 3) * 8f, 420f + (i % 5) * 36f);
-                rt.anchoredPosition = Vector2.zero;
+                rt.sizeDelta = new Vector2(10f + (i % 3) * 4f, 280f + (i % 5) * 20f);
+                rt.anchoredPosition = (Vector2)(rt.localRotation * new Vector3(0f, 360f, 0f));
 
                 Image img = line.AddComponent<Image>();
                 img.raycastTarget = false;
@@ -380,7 +387,7 @@ namespace TrickyLines
                 Image img = _speedLineImages[i];
                 Color c = img.color;
                 float edge = 0.55f + 0.45f * ((i % 2 == 0) ? 1f : 0.7f);
-                c.a = _speedLineAlpha * 0.42f * edge;
+                c.a = _speedLineAlpha * 0.16f * edge;
                 if (uberBoost) c = Color.Lerp(c, new Color(1f, 0.45f, 0.9f, c.a), 0.45f);
                 img.color = c;
 

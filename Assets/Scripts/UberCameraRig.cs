@@ -20,6 +20,8 @@ namespace TrickyLines
         private bool _uberOrbit;
         private float _orbitAngle;
         private bool _hasSnapped;
+        private Vector3 _juiceOffset;
+        private float _juicePitch;
 
         public bool UberOrbitActive => _uberOrbit;
 
@@ -43,6 +45,16 @@ namespace TrickyLines
             _orbitAngle = 180f;
         }
 
+        /// <summary>
+        /// Air/shake framing applied on top of the chase pose. The rig owns the
+        /// follow lerp, so these offsets cannot accumulate across frames.
+        /// </summary>
+        public void SetJuice(Vector3 worldOffset, float pitchDegrees)
+        {
+            _juiceOffset = worldOffset;
+            _juicePitch = pitchDegrees;
+        }
+
         private void LateUpdate()
         {
             EnsureTarget();
@@ -58,17 +70,16 @@ namespace TrickyLines
             }
             else
             {
-                Vector3 desiredPos = target.position + normalOffset;
-                if (!_hasSnapped)
-                {
-                    transform.position = desiredPos;
-                    _hasSnapped = true;
-                }
-                else
-                {
-                    transform.position = Vector3.Lerp(transform.position, desiredPos, followSmooth * Time.deltaTime);
-                }
+                // Snap to the chase offset. A smooth follow lags several meters at
+                // race speed and shrinks Jett even while he is grounded.
+                Vector3 desiredPos = target.position + normalOffset + _juiceOffset;
+                transform.position = desiredPos;
+                _hasSnapped = true;
                 transform.LookAt(target.position + lookAheadOffset);
+                if (Mathf.Abs(_juicePitch) > 0.01f)
+                {
+                    transform.rotation *= Quaternion.Euler(_juicePitch, 0f, 0f);
+                }
             }
         }
 

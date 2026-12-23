@@ -81,7 +81,8 @@ namespace TrickyLines
         private RagdollShoveHandler _shoveHandler;
 
         private float _currentSpeed;
-        private bool _isGrounded;
+        private bool _isGrounded = true;
+        private bool _groundChecked;
         private float _coyoteTimer;
         private float _jumpCharge;
         private bool _wasJumpHeld;
@@ -118,6 +119,22 @@ namespace TrickyLines
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.mass = 75f;
             _currentSpeed = baseDownhillSpeed * 0.5f;
+            BindVisualRoot();
+        }
+
+        private void BindVisualRoot()
+        {
+            if (riderVisualRoot != null) return;
+            Transform found = transform.Find("RiderVisualRoot");
+            if (found != null) riderVisualRoot = found;
+        }
+
+        private void Start()
+        {
+            // The first Update runs before the first FixedUpdate. Until that ground
+            // check, Jett must not be treated as airborne or the bridge leaves
+            // Carve_Flow for Jump_Indy_Grab while the rivals stay in the ride clip.
+            CheckGround();
         }
 
         private void Update()
@@ -146,6 +163,18 @@ namespace TrickyLines
             UpdateJumpAndAirInput();
             UpdateRiderVisualTilt();
             UpdateSnowFX();
+        }
+
+        private void LateUpdate()
+        {
+            // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
+            BindVisualRoot();
+            if (riderVisualRoot == null) return;
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            Animator animator = riderVisualRoot.GetComponentInChildren<Animator>();
+            if (animator == null) return;
+            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, transform.forward);
         }
 
         private void FixedUpdate()
@@ -209,6 +238,7 @@ namespace TrickyLines
 
         private void CheckGround()
         {
+            _groundChecked = true;
             bool prevGrounded = _isGrounded;
             Vector3 origin = transform.position + Vector3.up * 0.6f;
             _isGrounded = Physics.Raycast(origin, Vector3.down, 1.15f, ~0, QueryTriggerInteraction.Ignore);
@@ -234,7 +264,7 @@ namespace TrickyLines
         {
             bool jumpHeld = IsJumpInputHeld();
 
-            if (_isGrounded || _coyoteTimer > 0f || _isGrinding)
+            if (!_groundChecked || _isGrounded || _coyoteTimer > 0f || _isGrinding)
             {
                 if (jumpHeld)
                 {

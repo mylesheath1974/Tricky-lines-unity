@@ -43,6 +43,7 @@ namespace TrickyLines
         {
             _rb = GetComponent<Rigidbody>();
             _shoveHandler = GetComponent<RagdollShoveHandler>();
+            BindVisualRoot();
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
             _personalBias = Random.Range(-1.8f, 2.2f);
@@ -88,6 +89,35 @@ namespace TrickyLines
                     Quaternion.Euler(0f, steerX * 1.2f, roll),
                     8f * Time.fixedDeltaTime);
             }
+        }
+
+        private void LateUpdate()
+        {
+            // Same ride-clip crouch as Jett, even if the rival bridge did not bind.
+            BindVisualRoot();
+            if (visualRoot == null) return;
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            Animator animator = visualRoot.GetComponentInChildren<Animator>();
+            Transform model = animator != null ? animator.transform : visualRoot;
+            if (animator != null && animator.runtimeAnimatorController != null
+                && animator.HasState(0, Animator.StringToHash(JettAnimatorBridge.CarveFlow))
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.CarveFlow)
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.JumpIndyGrab)
+                && !animator.GetCurrentAnimatorStateInfo(0).IsName(JettAnimatorBridge.ShoveCheck))
+            {
+                animator.Play(JettAnimatorBridge.CarveFlow, 0, 0f);
+                animator.Update(0f);
+            }
+            JettAnimatorBridge.RebindSkinsToPosedHips(transform, animator);
+            JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
+        }
+
+        private void BindVisualRoot()
+        {
+            if (visualRoot != null) return;
+            Transform found = transform.Find("VisualRoot");
+            if (found != null) visualRoot = found;
         }
 
         private void OnTriggerEnter(Collider other)
