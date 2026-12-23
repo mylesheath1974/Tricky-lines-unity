@@ -749,6 +749,9 @@ namespace TrickyLines
             travelForward.Normalize();
 
             YawWholeBodyAcrossBoard(animator, model, travelForward);
+            // The ride clip can leave the boots and knees pointing opposite the
+            // chest. Turn each leg so the toes face the same way as the arms.
+            AlignLegsWithChest(animator, model);
             AttachBoardToFeet(animator, model, travelForward);
         }
 
@@ -776,6 +779,67 @@ namespace TrickyLines
             {
                 hips.Rotate(0f, yaw, 0f, Space.World);
             }
+        }
+
+        private static void AlignLegsWithChest(Animator animator, Transform model)
+        {
+            Vector3 chest;
+            if (!TryGetChestForward(animator, model, out chest)) return;
+
+            AlignOneLeg(animator, model, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "leftupleg", "leftfoot", chest);
+            AlignOneLeg(animator, model, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "rightupleg", "rightfoot", chest);
+        }
+
+        private static void AlignOneLeg(
+            Animator animator,
+            Transform model,
+            HumanBodyBones upperBone,
+            HumanBodyBones footBone,
+            HumanBodyBones toeBone,
+            string upperToken,
+            string footToken,
+            Vector3 chest)
+        {
+            Vector3 toeDir;
+            if (!TryGetToeDirection(animator, model, footBone, toeBone, footToken, out toeDir)) return;
+            if (Vector3.Dot(toeDir, chest) > 0.85f) return;
+
+            float yaw = Vector3.SignedAngle(toeDir, chest, Vector3.up);
+            Transform upper = Bone(animator, model, upperBone, upperToken);
+            if (upper != null && Mathf.Abs(yaw) > 1f)
+            {
+                upper.Rotate(0f, yaw, 0f, Space.World);
+            }
+
+            if (!TryGetToeDirection(animator, model, footBone, toeBone, footToken, out toeDir)) return;
+            Transform foot = Bone(animator, model, footBone, footToken);
+            if (foot == null) return;
+            float footYaw = Vector3.SignedAngle(toeDir, chest, Vector3.up);
+            if (Mathf.Abs(footYaw) > 1f)
+            {
+                foot.Rotate(0f, footYaw, 0f, Space.World);
+            }
+        }
+
+        private static bool TryGetToeDirection(
+            Animator animator,
+            Transform model,
+            HumanBodyBones footBone,
+            HumanBodyBones toeBone,
+            string footToken,
+            out Vector3 toeDir)
+        {
+            toeDir = Vector3.forward;
+            Transform foot = Bone(animator, model, footBone, footToken);
+            if (foot == null) return false;
+
+            toeDir = foot.forward;
+            Transform toe = animator != null && animator.isHuman ? animator.GetBoneTransform(toeBone) : null;
+            if (toe != null) toeDir = toe.position - foot.position;
+            toeDir.y = 0f;
+            if (toeDir.sqrMagnitude < 0.0004f) return false;
+            toeDir.Normalize();
+            return true;
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
