@@ -243,7 +243,7 @@ namespace TrickyLines
             if (animator == null) return;
 
             // The Game view outside Play Mode draws the animator default state.
-            // Sample Carve_Flow, then apply the same ride pose used while riding.
+            // Sample Carve_Flow, then turn the rider visual as one piece.
             if (animator != null && animator.runtimeAnimatorController != null)
             {
                 if (!AnimatorIsInState(CarveFlow)) animator.Play(CarveFlow, 0, 0f);
@@ -754,14 +754,13 @@ namespace TrickyLines
         {
             Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
             Vector3 travel = rider != null ? rider.forward : Vector3.forward;
-            ApplySnowboardStance(animator, transform, travel);
+            Transform model = animator != null ? animator.transform : transform;
+            ApplySnowboardStance(animator, model, travel);
         }
 
         /// <summary>
-        /// Sideways ride pose: the board points down the hill, and the head,
-        /// chest, arms, hips, knees, and boot toes all face the same way across
-        /// the board, slightly downhill. The board is pinned to the feet after
-        /// the body is aligned.
+        /// Keep the ride clip's own crouch. Rotate the rider model as one piece
+        /// so the chase camera sees the back, then point the board down the hill.
         /// </summary>
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
@@ -771,173 +770,45 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            YawWholeBodyAcrossBoard(animator, model, travelForward);
-            // The ride clip can leave the boots and knees pointing opposite the
-            // chest. Turn each leg so the toes face the same way as the arms.
-            AlignLegsWithChest(animator, model);
-            // Carve_Flow can leave the head looking across the shoulders. Turn
-            // only the neck and head so the face follows the chest.
-            AlignHeadWithChest(animator, model, travelForward);
+            TurnRiderVisualDownhill(animator, model, travelForward);
+            AlignBoardDownhill(model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
         }
 
-        private static void YawWholeBodyAcrossBoard(Animator animator, Transform model, Vector3 travelForward)
+        private static readonly System.Collections.Generic.Dictionary<int, Quaternion> RiderBaseLocalRotation =
+            new System.Collections.Generic.Dictionary<int, Quaternion>();
+
+        private static void TurnRiderVisualDownhill(Animator animator, Transform model, Vector3 travelForward)
         {
-            Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
-            if (hips == null) return;
-
-            Vector3 bodyForward;
-            if (!TryGetChestForward(animator, model, out bodyForward))
+            int id = model.GetInstanceID();
+            Quaternion baseLocal;
+            if (!RiderBaseLocalRotation.TryGetValue(id, out baseLocal))
             {
-                Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
-                Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
-                if (leftFoot == null || rightFoot == null) return;
-                Vector3 span = rightFoot.position - leftFoot.position;
-                span.y = 0f;
-                if (span.sqrMagnitude < 0.0004f) return;
-                // Feet side by side: chest is perpendicular to the foot span.
-                bodyForward = Vector3.Cross(Vector3.up, span.normalized);
+                baseLocal = model.localRotation;
+                RiderBaseLocalRotation[id] = baseLocal;
             }
 
-            // Sideways on the board: chest across the deck, slightly downhill, never at the camera.
-            Vector3 desired = SidewaysFacing(bodyForward, travelForward);
-            float yaw = Vector3.SignedAngle(bodyForward, desired, Vector3.up);
-            if (Mathf.Abs(yaw) > 1f)
-            {
-                hips.Rotate(0f, yaw, 0f, Space.World);
-            }
-
-            // A rider whose chest already reads sideways can still show his face
-            // to the chase camera. Turn the hips until the face is off the camera.
-            Vector3 face;
-            if (TryGetPosedFaceDirection(animator, model, out face))
-            {
-                face.y = 0f;
-                if (face.sqrMagnitude > 0.0004f)
-                {
-                    face.Normalize();
-                    if (Vector3.Dot(face, travelForward) < -0.15f)
-                    {
-                        Vector3 faceDesired = SidewaysFacing(face, travelForward);
-                        float faceYaw = Vector3.SignedAngle(face, faceDesired, Vector3.up);
-                        if (Mathf.Abs(faceYaw) > 1f) hips.Rotate(0f, faceYaw, 0f, Space.World);
-                    }
-                }
-            }
-        }
-
-        private static void AlignHeadWithChest(Animator animator, Transform model, Vector3 travelForward)
-        {
-            Vector3 chest;
-            if (!TryGetChestForward(animator, model, out chest)) return;
+            // Start from the authored model rotation so repeated stance calls
+            // cannot accumulate yaw. The clip pose stays on the bones.
+            model.localRotation = baseLocal;
 
             Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face))
+            if (!TryGetPosedFaceDirection(animator, model, out face) &&
+                !TryGetChestForward(animator, model, out face))
             {
-                Transform headBone = Bone(animator, model, HumanBodyBones.Head, "head");
-                if (headBone == null) return;
-                face = headBone.forward;
+                return;
             }
+
             face.y = 0f;
             if (face.sqrMagnitude < 0.0004f) return;
             face.Normalize();
 
-            Vector3 aim = chest;
-            if (Vector3.Dot(face, chest) < 0f) aim = chest;
-            float yaw = Vector3.SignedAngle(face, aim, Vector3.up);
-            if (Mathf.Abs(yaw) < 2f) return;
-
-            Transform neck = Bone(animator, model, HumanBodyBones.Neck, "neck");
-            Transform head = Bone(animator, model, HumanBodyBones.Head, "head");
-            if (neck != null) neck.Rotate(0f, yaw * 0.45f, 0f, Space.World);
-            if (TryGetPosedFaceDirection(animator, model, out face))
+            // Face down the hill. The chase camera sits behind the rider and sees the back.
+            float yaw = Vector3.SignedAngle(face, travelForward, Vector3.up);
+            if (Mathf.Abs(yaw) > 1f)
             {
-                face.y = 0f;
-                if (face.sqrMagnitude > 0.0004f)
-                {
-                    face.Normalize();
-                    yaw = Vector3.SignedAngle(face, aim, Vector3.up);
-                }
+                model.Rotate(0f, yaw, 0f, Space.World);
             }
-            if (head != null && Mathf.Abs(yaw) > 1f) head.Rotate(0f, yaw, 0f, Space.World);
-        }
-
-        private static void AlignLegsWithChest(Animator animator, Transform model)
-        {
-            Vector3 chest;
-            if (!TryGetChestForward(animator, model, out chest)) return;
-
-            AlignOneLeg(animator, model, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "leftupleg", "leftfoot", chest);
-            AlignOneLeg(animator, model, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "rightupleg", "rightfoot", chest);
-        }
-
-        private static void AlignOneLeg(
-            Animator animator,
-            Transform model,
-            HumanBodyBones upperBone,
-            HumanBodyBones footBone,
-            HumanBodyBones toeBone,
-            string upperToken,
-            string footToken,
-            Vector3 chest)
-        {
-            Vector3 toeDir;
-            if (!TryGetToeDirection(animator, model, footBone, toeBone, footToken, out toeDir)) return;
-            if (Vector3.Dot(toeDir, chest) > 0.85f) return;
-
-            float yaw = Vector3.SignedAngle(toeDir, chest, Vector3.up);
-            Transform upper = Bone(animator, model, upperBone, upperToken);
-            if (upper != null && Mathf.Abs(yaw) > 1f)
-            {
-                upper.Rotate(0f, yaw, 0f, Space.World);
-            }
-
-            if (!TryGetToeDirection(animator, model, footBone, toeBone, footToken, out toeDir)) return;
-            Transform foot = Bone(animator, model, footBone, footToken);
-            if (foot == null) return;
-            float footYaw = Vector3.SignedAngle(toeDir, chest, Vector3.up);
-            if (Mathf.Abs(footYaw) > 1f)
-            {
-                foot.Rotate(0f, footYaw, 0f, Space.World);
-            }
-        }
-
-        private static bool TryGetToeDirection(
-            Animator animator,
-            Transform model,
-            HumanBodyBones footBone,
-            HumanBodyBones toeBone,
-            string footToken,
-            out Vector3 toeDir)
-        {
-            toeDir = Vector3.forward;
-            Transform foot = Bone(animator, model, footBone, footToken);
-            if (foot == null) return false;
-
-            toeDir = foot.forward;
-            Transform toe = animator != null && animator.isHuman ? animator.GetBoneTransform(toeBone) : null;
-            if (toe != null) toeDir = toe.position - foot.position;
-            toeDir.y = 0f;
-            if (toeDir.sqrMagnitude < 0.0004f) return false;
-            toeDir.Normalize();
-            return true;
-        }
-
-        private static Vector3 SidewaysFacing(Vector3 currentForward, Vector3 travelForward)
-        {
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
-            across.Normalize();
-
-            Vector3 desiredA = (across + travelForward * 0.35f).normalized;
-            Vector3 desiredB = (-across + travelForward * 0.35f).normalized;
-            Vector3 desired = Vector3.Dot(currentForward, desiredB) > Vector3.Dot(currentForward, desiredA) ? desiredB : desiredA;
-            // The chase camera sits behind the rider. Do not finish facing it.
-            if (Vector3.Dot(desired, travelForward) < 0.2f)
-            {
-                desired = (desired + travelForward).normalized;
-            }
-            return desired;
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
@@ -999,26 +870,13 @@ namespace TrickyLines
             }
 
             Vector3 up = model.up.sqrMagnitude > 0.0004f ? model.up.normalized : Vector3.up;
-            Vector3 length = rightFoot.position - leftFoot.position;
-            length = Vector3.ProjectOnPlane(length, up);
             Vector3 travel = Vector3.ProjectOnPlane(travelForward, up);
-            Vector3 chest;
-            Vector3 face;
-            bool facingAlongRun = travel.sqrMagnitude > 0.0004f && (
-                (TryGetChestForward(animator, model, out chest) && Mathf.Abs(Vector3.Dot(chest, travel.normalized)) > 0.55f) ||
-                (TryGetPosedFaceDirection(animator, model, out face) && Mathf.Abs(Vector3.Dot(face.normalized, travel.normalized)) > 0.55f));
-            // Idle at the start line still faces the chase camera, with the feet
-            // across the deck. Aim that board down the hill. Once the rider is
-            // sideways, keep the board on the feet, including during a grab.
-            if (length.sqrMagnitude < 0.0004f || travel.sqrMagnitude < 0.0004f ||
-                (facingAlongRun && length.sqrMagnitude > 0.0004f &&
-                 Mathf.Abs(Vector3.Dot(length.normalized, travel.normalized)) < 0.55f))
-            {
-                length = travel;
-            }
+            // The ride clip keeps the feet with the board. Point the deck down the
+            // hill, the same way the rider visual faces, and pin it under the boots.
+            Vector3 length = travel.sqrMagnitude > 0.0004f ? travel : (rightFoot.position - leftFoot.position);
+            length = Vector3.ProjectOnPlane(length, up);
             if (length.sqrMagnitude < 0.0004f) return;
             length.Normalize();
-            if (travel.sqrMagnitude > 0.0004f && Vector3.Dot(length, travel) < 0f) length = -length;
 
             if (!OrientBoard(board, length, up))
             {

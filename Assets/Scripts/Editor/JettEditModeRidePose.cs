@@ -7,7 +7,7 @@ namespace TrickyLines.Editor
     /// <summary>
     /// The edit-mode Game view does not keep a runtime Animator.Play pose.
     /// Sample Carve_Flow onto every rider while the editor is stopped, then
-    /// apply the same sideways stance used in Play Mode.
+    /// turn each rider visual as one piece, the same pose used in Play Mode.
     /// </summary>
     [InitializeOnLoad]
     public static class JettEditModeRidePose

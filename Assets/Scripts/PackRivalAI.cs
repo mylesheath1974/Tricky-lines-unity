@@ -93,7 +93,7 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
-            // Same sideways stance as Jett, even if the rival bridge did not bind.
+            // Same ride-clip crouch as Jett, even if the rival bridge did not bind.
             BindVisualRoot();
             if (visualRoot == null) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
