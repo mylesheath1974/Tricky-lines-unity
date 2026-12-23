@@ -43,6 +43,7 @@ namespace TrickyLines
         {
             _rb = GetComponent<Rigidbody>();
             _shoveHandler = GetComponent<RagdollShoveHandler>();
+            BindVisualRoot();
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
             _personalBias = Random.Range(-1.8f, 2.2f);
@@ -93,12 +94,20 @@ namespace TrickyLines
         private void LateUpdate()
         {
             // Same sideways stance as Jett, even if the rival bridge did not bind.
+            BindVisualRoot();
             if (visualRoot == null) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
             Animator animator = visualRoot.GetComponentInChildren<Animator>();
             Transform model = animator != null ? animator.transform : visualRoot;
             JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
+        }
+
+        private void BindVisualRoot()
+        {
+            if (visualRoot != null) return;
+            Transform found = transform.Find("VisualRoot");
+            if (found != null) visualRoot = found;
         }
 
         private void OnTriggerEnter(Collider other)

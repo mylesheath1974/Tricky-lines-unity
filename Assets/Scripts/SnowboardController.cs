@@ -148,6 +148,17 @@ namespace TrickyLines
             UpdateSnowFX();
         }
 
+        private void LateUpdate()
+        {
+            // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
+            if (riderVisualRoot == null) return;
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            Animator animator = riderVisualRoot.GetComponentInChildren<Animator>();
+            if (animator == null) return;
+            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, transform.forward);
+        }
+
         private void FixedUpdate()
         {
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown)

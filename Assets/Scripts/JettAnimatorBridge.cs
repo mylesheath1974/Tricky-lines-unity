@@ -6,7 +6,7 @@ namespace TrickyLines
     /// Drives Jett v2's Humanoid Animator from live snowboarder state.
     /// Uses CrossFadeInFixedTime and falls back safely if a clip/state is missing.
     /// </summary>
-    [DefaultExecutionOrder(40)]
+    [DefaultExecutionOrder(1000)]
     public class JettAnimatorBridge : MonoBehaviour
     {
         public const string IdleLounge = "Idle_Lounge";
@@ -157,11 +157,22 @@ namespace TrickyLines
             Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
             Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
-            if (hips == null || leftFoot == null || rightFoot == null) return;
+            if (hips == null) return;
 
-            Vector3 span = rightFoot.position - leftFoot.position;
-            span.y = 0f;
-            if (span.sqrMagnitude < 0.0004f) return;
+            Vector3 span = Vector3.zero;
+            if (leftFoot != null && rightFoot != null)
+            {
+                span = rightFoot.position - leftFoot.position;
+                span.y = 0f;
+            }
+
+            // Idle_Lounge can stack the sampled foot span. If that read fails, yaw the
+            // hips from the chest so the start-line rider still turns sideways.
+            if (span.sqrMagnitude < 0.0004f)
+            {
+                YawHipsFromChest(animator, model, hips, travelForward);
+                return;
+            }
             span.Normalize();
 
             // The ride clips keep the feet side by side. Yaw the hips so that
@@ -181,6 +192,19 @@ namespace TrickyLines
             AimFootAcrossBoard(animator, model, HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "rightfoot", across);
             BendKnee(animator, model, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, "leftupleg");
             BendKnee(animator, model, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, "rightupleg");
+        }
+
+        private static void YawHipsFromChest(Animator animator, Transform model, Transform hips, Vector3 travelForward)
+        {
+            Vector3 chest;
+            if (!TryGetChestForward(animator, model, out chest)) return;
+
+            Vector3 desired = DesiredAcrossBoard(chest, travelForward);
+            float yaw = Vector3.SignedAngle(chest, desired, Vector3.up);
+            if (Mathf.Abs(yaw) > 1f)
+            {
+                hips.Rotate(0f, yaw, 0f, Space.World);
+            }
         }
 
         private static void AimFootAcrossBoard(Animator animator, Transform model, HumanBodyBones footBone, HumanBodyBones toeBone, string footToken, Vector3 across)
@@ -355,13 +379,22 @@ namespace TrickyLines
             Vector3 up = model.up.sqrMagnitude > 0.0004f ? model.up.normalized : Vector3.up;
             Vector3 length = rightFoot.position - leftFoot.position;
             length = Vector3.ProjectOnPlane(length, up);
-            if (length.sqrMagnitude < 0.0004f)
+            Vector3 travel = Vector3.ProjectOnPlane(travelForward, up);
+            Vector3 chest;
+            bool facingAlongRun = TryGetChestForward(animator, model, out chest) &&
+                travel.sqrMagnitude > 0.0004f &&
+                Mathf.Abs(Vector3.Dot(chest, travel.normalized)) > 0.55f;
+            // Idle at the start line still faces the chase camera, with the feet
+            // across the deck. Aim that board down the hill. Once the rider is
+            // sideways, keep the board on the feet, including during a grab.
+            if (length.sqrMagnitude < 0.0004f || travel.sqrMagnitude < 0.0004f ||
+                (facingAlongRun && Mathf.Abs(Vector3.Dot(length.normalized, travel.normalized)) < 0.55f))
             {
-                length = Vector3.ProjectOnPlane(travelForward, up);
+                length = travel;
             }
             if (length.sqrMagnitude < 0.0004f) return;
             length.Normalize();
-            if (Vector3.Dot(length, travelForward) < 0f) length = -length;
+            if (travel.sqrMagnitude > 0.0004f && Vector3.Dot(length, travel) < 0f) length = -length;
 
             if (!OrientBoard(board, length, up))
             {
