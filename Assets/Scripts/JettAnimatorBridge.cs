@@ -127,9 +127,27 @@ namespace TrickyLines
             travelForward.Normalize();
 
             AlignFeetAlongBoard(animator, model, travelForward);
+            // Idle_Lounge can leave the chest facing the chase camera even after the
+            // foot-span yaw. Turn the hips until the chest is across the board.
+            YawHipsIfFacingAlongRun(animator, model, travelForward);
             AlignChestAcrossBoard(animator, model, travelForward);
             AlignHeadToChest(animator, model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
+        }
+
+        private static void YawHipsIfFacingAlongRun(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
+            Vector3 chest;
+            if (hips == null || !TryGetChestForward(animator, model, out chest)) return;
+            if (Mathf.Abs(Vector3.Dot(chest, travelForward)) < 0.55f) return;
+
+            Vector3 desired = DesiredAcrossBoard(chest, travelForward);
+            float yaw = Vector3.SignedAngle(chest, desired, Vector3.up);
+            if (Mathf.Abs(yaw) > 1f)
+            {
+                hips.Rotate(0f, yaw, 0f, Space.World);
+            }
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
@@ -381,14 +399,16 @@ namespace TrickyLines
             length = Vector3.ProjectOnPlane(length, up);
             Vector3 travel = Vector3.ProjectOnPlane(travelForward, up);
             Vector3 chest;
-            bool facingAlongRun = TryGetChestForward(animator, model, out chest) &&
-                travel.sqrMagnitude > 0.0004f &&
-                Mathf.Abs(Vector3.Dot(chest, travel.normalized)) > 0.55f;
+            Vector3 face;
+            bool facingAlongRun = travel.sqrMagnitude > 0.0004f && (
+                (TryGetChestForward(animator, model, out chest) && Mathf.Abs(Vector3.Dot(chest, travel.normalized)) > 0.55f) ||
+                (TryGetPosedFaceDirection(animator, model, out face) && Mathf.Abs(Vector3.Dot(face.normalized, travel.normalized)) > 0.55f));
             // Idle at the start line still faces the chase camera, with the feet
             // across the deck. Aim that board down the hill. Once the rider is
             // sideways, keep the board on the feet, including during a grab.
             if (length.sqrMagnitude < 0.0004f || travel.sqrMagnitude < 0.0004f ||
-                (facingAlongRun && Mathf.Abs(Vector3.Dot(length.normalized, travel.normalized)) < 0.55f))
+                (facingAlongRun && length.sqrMagnitude > 0.0004f &&
+                 Mathf.Abs(Vector3.Dot(length.normalized, travel.normalized)) < 0.55f))
             {
                 length = travel;
             }
@@ -780,6 +800,49 @@ namespace TrickyLines
 
             animator.CrossFadeInFixedTime(stateName, Mathf.Max(0.02f, crossFadeSeconds), 0);
             _currentState = stateName;
+        }
+    }
+
+    /// <summary>
+    /// Last pose pass of the frame. Play Mode starts in Idle_Lounge, and the
+    /// Game camera sits behind the riders, so an uncorrected idle faces the lens.
+    /// The stopped Scene view still shows the builder pose, backs to the camera.
+    /// </summary>
+    [DefaultExecutionOrder(3000)]
+    public class RiderStanceLatePass : MonoBehaviour
+    {
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (FindObjectOfType<RiderStanceLatePass>() != null) return;
+            GameObject go = new GameObject("RiderStanceLatePass");
+            go.hideFlags = HideFlags.HideAndDontSave;
+            DontDestroyOnLoad(go);
+            go.AddComponent<RiderStanceLatePass>();
+        }
+
+        private void LateUpdate()
+        {
+            SnowboardController player = FindObjectOfType<SnowboardController>();
+            if (player != null)
+            {
+                Pose(player.transform, player.transform.forward);
+            }
+
+            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                if (rivals[i] == null) continue;
+                Pose(rivals[i].transform, rivals[i].transform.forward);
+            }
+        }
+
+        private static void Pose(Transform rider, Vector3 travel)
+        {
+            if (rider == null) return;
+            Animator animator = rider.GetComponentInChildren<Animator>();
+            if (animator == null) return;
+            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, travel);
         }
     }
 }

@@ -118,6 +118,14 @@ namespace TrickyLines
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.mass = 75f;
             _currentSpeed = baseDownhillSpeed * 0.5f;
+            BindVisualRoot();
+        }
+
+        private void BindVisualRoot()
+        {
+            if (riderVisualRoot != null) return;
+            Transform found = transform.Find("RiderVisualRoot");
+            if (found != null) riderVisualRoot = found;
         }
 
         private void Update()
@@ -151,6 +159,7 @@ namespace TrickyLines
         private void LateUpdate()
         {
             // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
+            BindVisualRoot();
             if (riderVisualRoot == null) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
