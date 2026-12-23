@@ -795,6 +795,8 @@ namespace TrickyLines
                 PoseRiderRoot(rival.transform, rival.transform.forward, null);
             }
 
+            ShareJettMeshWithRivals();
+
             if (Time.realtimeSinceStartup >= _nextSkinLog)
             {
                 _nextSkinLog = Time.realtimeSinceStartup + 1f;
@@ -830,6 +832,132 @@ namespace TrickyLines
             RebindSkinsToPosedHips(riderRoot, posed);
             ApplySnowboardStance(posed, posed.transform, travel);
             DriveDrawnSkinsFromAnimator(riderRoot, posed);
+        }
+
+        /// <summary>
+        /// Bone positions can match while the drawn mesh does not. If a rival
+        /// body mesh or its bindposes differ from Jett, give that rival Jett's
+        /// mesh and bone mapping, and keep the rival's team materials.
+        /// </summary>
+        public static void ShareJettMeshWithRivals()
+        {
+            SnowboardController player = FindObjectOfType<SnowboardController>();
+            if (player == null) return;
+            SkinnedMeshRenderer jettBody = FindBodySkin(player.transform);
+            if (jettBody == null || jettBody.sharedMesh == null) return;
+
+            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                if (rivals[i] == null) continue;
+                SkinnedMeshRenderer body = FindBodySkin(rivals[i].transform);
+                if (body == null) continue;
+                if (!MeshDiffersFromJett(body, jettBody)) continue;
+
+                Material[] colors = body.sharedMaterials;
+                body.sharedMesh = jettBody.sharedMesh;
+                body.bones = MapBonesByName(jettBody.bones, rivals[i].transform);
+                Transform hips = FindNamedChild(rivals[i].transform, "Hips");
+                if (hips != null) body.rootBone = hips;
+                body.sharedMaterials = colors;
+                body.updateWhenOffscreen = true;
+                Debug.Log("[TrickySkin] " + rivals[i].rivalName + " now uses Jett mesh " + jettBody.sharedMesh.name);
+            }
+        }
+
+        private static bool MeshDiffersFromJett(SkinnedMeshRenderer rival, SkinnedMeshRenderer jett)
+        {
+            if (rival.sharedMesh == null || jett.sharedMesh == null) return true;
+            if (rival.sharedMesh == jett.sharedMesh) return false;
+            if (rival.sharedMesh.vertexCount != jett.sharedMesh.vertexCount) return true;
+            if (rival.sharedMesh.blendShapeCount != jett.sharedMesh.blendShapeCount) return true;
+            if (BoneOrderKey(rival) != BoneOrderKey(jett)) return true;
+            int rivalBind = BindposeHash(rival.sharedMesh);
+            int jettBind = BindposeHash(jett.sharedMesh);
+            if (rivalBind != 0 && jettBind != 0 && rivalBind != jettBind) return true;
+            return rival.sharedMesh.name != jett.sharedMesh.name;
+        }
+
+        private static bool TryBakeBounds(SkinnedMeshRenderer skin, out Bounds bounds)
+        {
+            bounds = new Bounds();
+            if (skin == null || skin.sharedMesh == null) return false;
+            Mesh bake = new Mesh();
+            skin.BakeMesh(bake);
+            if (bake.vertexCount == 0)
+            {
+                Object.Destroy(bake);
+                return false;
+            }
+            bounds = bake.bounds;
+            Object.Destroy(bake);
+            return true;
+        }
+
+        private static Transform[] MapBonesByName(Transform[] sourceBones, Transform riderRoot)
+        {
+            if (sourceBones == null) return null;
+            Transform[] mapped = new Transform[sourceBones.Length];
+            Transform[] riderBones = riderRoot.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < sourceBones.Length; i++)
+            {
+                mapped[i] = sourceBones[i] == null ? null : FindNamedChild(riderBones, sourceBones[i].name);
+            }
+            return mapped;
+        }
+
+        private static Transform FindNamedChild(Transform root, string name)
+        {
+            return FindNamedChild(root.GetComponentsInChildren<Transform>(true), name);
+        }
+
+        private static Transform FindNamedChild(Transform[] bones, string name)
+        {
+            if (bones == null || string.IsNullOrEmpty(name)) return null;
+            for (int i = 0; i < bones.Length; i++)
+            {
+                if (bones[i] != null && bones[i].name == name) return bones[i];
+            }
+            return null;
+        }
+
+        private static SkinnedMeshRenderer FindBodySkin(Transform root)
+        {
+            if (root == null) return null;
+            SkinnedMeshRenderer[] skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < skins.Length; i++)
+            {
+                if (skins[i] == null || !skins[i].enabled || skins[i].sharedMesh == null) continue;
+                string n = skins[i].name ?? "";
+                if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                return skins[i];
+            }
+            return null;
+        }
+
+        private static string BoneOrderKey(SkinnedMeshRenderer skin)
+        {
+            if (skin == null || skin.bones == null) return "";
+            string key = skin.bones.Length.ToString();
+            int limit = Mathf.Min(skin.bones.Length, 8);
+            for (int i = 0; i < limit; i++)
+            {
+                key += "," + (skin.bones[i] != null ? skin.bones[i].name : "null");
+            }
+            return key;
+        }
+
+        private static int BindposeHash(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable || mesh.bindposes == null) return 0;
+            int hash = 17;
+            Matrix4x4[] binds = mesh.bindposes;
+            for (int i = 0; i < binds.Length; i++)
+            {
+                hash = hash * 31 + binds[i].GetHashCode();
+            }
+            return hash;
         }
 
         private static bool ShouldHoldRideClip(Animator animator, SnowboardController player, Transform riderRoot)
@@ -1049,6 +1177,30 @@ namespace TrickyLines
                 SkinnedMeshRenderer skin = renderer as SkinnedMeshRenderer;
                 Transform skinHips = skin != null ? FindSkinBone(skin, "Hips") : null;
                 Transform skinHand = skin != null ? FindSkinBone(skin, "LeftHand") : null;
+                Mesh mesh = skin != null ? skin.sharedMesh : null;
+                string meshAsset = mesh != null ? mesh.name : "none";
+#if UNITY_EDITOR
+                if (mesh != null)
+                {
+                    string path = UnityEditor.AssetDatabase.GetAssetPath(mesh);
+                    if (!string.IsNullOrEmpty(path)) meshAsset = path;
+                }
+#endif
+                int bindCount = 0;
+                string bind0 = "unreadable";
+                int bindHash = 0;
+                if (mesh != null && mesh.isReadable && mesh.bindposes != null)
+                {
+                    bindCount = mesh.bindposes.Length;
+                    bindHash = BindposeHash(mesh);
+                    if (bindCount > 0) bind0 = mesh.bindposes[0].ToString("F2");
+                }
+                float blend = 0f;
+                if (skin != null && mesh != null && mesh.blendShapeCount > 0) blend = skin.GetBlendShapeWeight(0);
+                Bounds baked;
+                string bakedSize = TryBakeBounds(skin, out baked) ? baked.size.ToString("F2") : "none";
+                string material = renderer.sharedMaterial != null ? renderer.sharedMaterial.name : "none";
+
                 Debug.Log("[TrickySkin] " + who
                     + " renderer=" + HierarchyPath(renderer.transform)
                     + " type=" + renderer.GetType().Name
@@ -1059,6 +1211,18 @@ namespace TrickyLines
                     + " skinHips=" + (skinHips != null ? skinHips.position.ToString("F2") : "none")
                     + " animHand=" + (animHand != null ? animHand.position.ToString("F2") : "none")
                     + " skinHand=" + (skinHand != null ? skinHand.position.ToString("F2") : "none")
+                    + " mesh=" + (mesh != null ? mesh.name : "none")
+                    + " meshAsset=" + meshAsset
+                    + " verts=" + (mesh != null ? mesh.vertexCount : 0)
+                    + " readable=" + (mesh != null && mesh.isReadable)
+                    + " bindposes=" + bindCount
+                    + " bindHash=" + bindHash
+                    + " bind0=" + bind0
+                    + " bones=" + BoneOrderKey(skin)
+                    + " blendShapes=" + (mesh != null ? mesh.blendShapeCount : 0)
+                    + " blend0=" + blend.ToString("0.00")
+                    + " bakedSize=" + bakedSize
+                    + " material=" + material
                     + " timeScale=" + Time.timeScale.ToString("0.00"));
             }
 

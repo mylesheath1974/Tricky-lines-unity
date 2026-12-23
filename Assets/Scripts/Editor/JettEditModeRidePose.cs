@@ -40,6 +40,8 @@ namespace TrickyLines.Editor
                 PoseRoot(rivals[i].transform, ride);
             }
 
+            JettAnimatorBridge.ShareJettMeshWithRivals();
+
             if (EditorApplication.timeSinceStartup < _nextSkinLog) return;
             _nextSkinLog = EditorApplication.timeSinceStartup + 1.0;
             if (player != null)
