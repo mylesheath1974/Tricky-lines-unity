@@ -34,6 +34,10 @@ namespace TrickyLines
         private string _currentState;
         private float _shoveUntil;
         private bool _bound;
+        private float _diagUntil;
+        private float _nextDiagLog;
+        private string _diagLine = "";
+        private static string _rivalDiagLine = "";
 
         private void Awake()
         {
@@ -59,6 +63,7 @@ namespace TrickyLines
             animator.Update(0f);
             _currentState = start;
             ApplyRideStance();
+            _diagUntil = Time.time + 2f;
         }
 
         private void OnDisable()
@@ -105,19 +110,108 @@ namespace TrickyLines
         private void LateUpdate()
         {
             BindIfNeeded();
-            if (animator == null) return;
-            if (controller == null && rival == null) return;
+            if (animator == null)
+            {
+                ReportDiag("early-return animator=null");
+                return;
+            }
+            if (controller == null && rival == null)
+            {
+                ReportDiag("early-return controller=null rival=null");
+                return;
+            }
 
             // Pose even if the controller asset is missing. Rivals still need the stance.
             ApplyRideStance();
 
-            if (!HasAnimator) return;
+            if (!HasAnimator)
+            {
+                ReportDiag("stance-only hasAnimator=false");
+                return;
+            }
 
             string desired = ResolveDesiredState();
-            if (desired != _currentState)
+            // Start() records Carve_Flow even when Play did not leave Idle_Lounge.
+            // Trust the animator, not _currentState, or the idle clip never changes.
+            if (desired != _currentState || !AnimatorIsInState(desired))
             {
                 CrossFadeSafe(desired);
             }
+
+            ReportDiag(null);
+        }
+
+        private bool AnimatorIsInState(string stateName)
+        {
+            if (animator == null || string.IsNullOrEmpty(stateName)) return false;
+            if (animator.GetCurrentAnimatorStateInfo(0).IsName(stateName)) return true;
+            return animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).IsName(stateName);
+        }
+
+        private void ReportDiag(string early)
+        {
+            if (Time.time > _diagUntil && _diagUntil > 0f) return;
+            if (_diagUntil <= 0f) _diagUntil = Time.time + 2f;
+            if (controller == null && rival == null && early == null) return;
+
+            bool player = controller != null;
+            if (!player && rival == null) return;
+
+            string stateName = "none";
+            float normalized = 0f;
+            if (animator != null && animator.runtimeAnimatorController != null)
+            {
+                AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
+                normalized = info.normalizedTime;
+                if (info.IsName(IdleLounge)) stateName = IdleLounge;
+                else if (info.IsName(CarveFlow)) stateName = CarveFlow;
+                else if (info.IsName(JumpIndyGrab)) stateName = JumpIndyGrab;
+                else stateName = "hash:" + info.shortNameHash;
+            }
+
+            Vector3 travel = Vector3.forward;
+            if (controller != null) travel = controller.transform.forward;
+            else if (rival != null) travel = rival.transform.forward;
+            travel.y = 0f;
+            if (travel.sqrMagnitude > 0.0004f) travel.Normalize();
+
+            float chestDot = 0f;
+            float faceDot = 0f;
+            Vector3 chest;
+            if (TryGetChestForward(animator, transform, out chest)) chestDot = Vector3.Dot(chest, travel);
+            Vector3 face;
+            if (TryGetPosedFaceDirection(animator, transform, out face)) faceDot = Vector3.Dot(face, travel);
+
+            bool grounded = controller != null && controller.IsGrounded;
+            bool finished = controller != null && controller.RaceFinished;
+            string who = player ? "Jett" : ("Rival:" + (rival != null ? rival.rivalName : name));
+            string line = who
+                + " state=" + stateName
+                + " t=" + normalized.ToString("0.00")
+                + " current=" + (_currentState ?? "null")
+                + " grounded=" + grounded
+                + " finished=" + finished
+                + " early=" + (early ?? "no")
+                + " chestDot=" + chestDot.ToString("0.00")
+                + " faceDot=" + faceDot.ToString("0.00");
+
+            if (player) _diagLine = line;
+            else _rivalDiagLine = line;
+
+            if (Time.time >= _nextDiagLog)
+            {
+                _nextDiagLog = Time.time + 0.25f;
+                Debug.Log("[TrickyStance] " + line);
+            }
+        }
+
+        private void OnGUI()
+        {
+            if (controller == null) return;
+            if (_diagUntil > 0f && Time.time > _diagUntil) return;
+            GUI.color = Color.white;
+            GUI.Label(new Rect(16f, 120f, 900f, 22f), _diagLine);
+            GUI.Label(new Rect(16f, 142f, 900f, 22f), _rivalDiagLine);
         }
 
         private void ApplyRideStance()
