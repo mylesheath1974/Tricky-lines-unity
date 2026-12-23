@@ -24,6 +24,40 @@ namespace TrickyLines.Editor
             JettAnimatorBridge.ShoveCheck
         };
 
+        [InitializeOnLoadMethod]
+        private static void UseCarveFlowOutsidePlayMode()
+        {
+            EditorApplication.delayCall += EnsureEditModeDefault;
+        }
+
+        private static void EnsureEditModeDefault()
+        {
+            AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
+            if (controller == null) return;
+            if (controller.layers == null || controller.layers.Length == 0) return;
+
+            AnimatorStateMachine sm = controller.layers[0].stateMachine;
+            AnimatorState carve = FindState(sm, JettAnimatorBridge.CarveFlow);
+            if (carve == null || sm.defaultState == carve) return;
+
+            // The Mac scene references this controller asset. Keep the same asset
+            // and open it on Carve_Flow so the edit-mode Game view is the ride pose.
+            sm.defaultState = carve;
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Tricky Lines] JettAnimator.controller default state set to Carve_Flow.");
+        }
+
+        private static AnimatorState FindState(AnimatorStateMachine sm, string stateName)
+        {
+            ChildAnimatorState[] states = sm.states;
+            for (int i = 0; i < states.Length; i++)
+            {
+                if (states[i].state != null && states[i].state.name == stateName) return states[i].state;
+            }
+            return null;
+        }
+
         public static AnimatorController EnsureController()
         {
             string fbxPath = JettUrpAssetSetup.ResolveJettFbxPath();

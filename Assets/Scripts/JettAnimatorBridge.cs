@@ -7,6 +7,7 @@ namespace TrickyLines
     /// Drives Jett v2's Humanoid Animator from live snowboarder state.
     /// Uses CrossFadeInFixedTime and falls back safely if a clip/state is missing.
     /// </summary>
+    [ExecuteAlways]
     [DefaultExecutionOrder(40)]
     public class JettAnimatorBridge : MonoBehaviour
     {
@@ -60,6 +61,11 @@ namespace TrickyLines
         private void Start()
         {
             BindIfNeeded();
+            if (!Application.isPlaying)
+            {
+                ApplyEditModeRidePose();
+                return;
+            }
             if (controller != null && !_drawDiagStarted)
             {
                 _drawDiagStarted = true;
@@ -67,10 +73,8 @@ namespace TrickyLines
             }
             if (animator == null || !HasAnimator) return;
 
-            // The controller opens on Idle_Lounge. That clip is what the Game view
-            // draws at the start line: chest and goggles toward the chase camera,
-            // feet spread, board nose back up the hill. Carve_Flow is the pose the
-            // stance already corrects once the run is underway.
+            // Play Mode starts in the ride clip. The edit-mode Game view is posed
+            // separately, because that view is drawn before Play begins.
             string start = FirstAvailable(CarveFlow, IdleLounge);
             animator.Play(start, 0, 0f);
             animator.Update(0f);
@@ -122,6 +126,12 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            if (!Application.isPlaying)
+            {
+                ApplyEditModeRidePose();
+                return;
+            }
+
             BindIfNeeded();
             if (animator == null)
             {
@@ -232,8 +242,26 @@ namespace TrickyLines
             }
         }
 
+        private void ApplyEditModeRidePose()
+        {
+            BindIfNeeded();
+            if (animator == null) return;
+
+            // The Game view outside Play Mode draws the animator default state.
+            // Sample Carve_Flow, then apply the same sideways stance used while riding.
+            if (HasAnimator && !AnimatorIsInState(CarveFlow))
+            {
+                animator.Play(CarveFlow, 0, 0f);
+                animator.Update(0f);
+                _currentState = CarveFlow;
+            }
+
+            ApplyRideStance();
+        }
+
         private void OnGUI()
         {
+            if (!Application.isPlaying) return;
             if (controller == null) return;
             if (_diagUntil > 0f && Time.time > _diagUntil) return;
             GUI.color = Color.white;
