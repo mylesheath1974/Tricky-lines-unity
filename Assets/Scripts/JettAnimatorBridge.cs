@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 namespace TrickyLines
@@ -38,6 +39,9 @@ namespace TrickyLines
         private float _nextDiagLog;
         private string _diagLine = "";
         private static string _rivalDiagLine = "";
+        private static string _drawDiagLine = "";
+        private bool _drawDiagStarted;
+        private static Mesh _drawBake;
 
         private void Awake()
         {
@@ -52,6 +56,11 @@ namespace TrickyLines
         private void Start()
         {
             BindIfNeeded();
+            if (controller != null && !_drawDiagStarted)
+            {
+                _drawDiagStarted = true;
+                StartCoroutine(LogDrawnRiders());
+            }
             if (animator == null || !HasAnimator) return;
 
             // The controller opens on Idle_Lounge. That clip is what the Game view
@@ -180,7 +189,10 @@ namespace TrickyLines
             Vector3 chest;
             if (TryGetChestForward(animator, transform, out chest)) chestDot = Vector3.Dot(chest, travel);
             Vector3 face;
-            if (TryGetPosedFaceDirection(animator, transform, out face)) faceDot = Vector3.Dot(face, travel);
+            if (TryGetPosedFaceDirection(animator, transform, out face) && face.sqrMagnitude > 0.0004f)
+            {
+                faceDot = Vector3.Dot(face.normalized, travel);
+            }
 
             bool grounded = controller != null && controller.IsGrounded;
             bool finished = controller != null && controller.RaceFinished;
@@ -210,8 +222,294 @@ namespace TrickyLines
             if (controller == null) return;
             if (_diagUntil > 0f && Time.time > _diagUntil) return;
             GUI.color = Color.white;
-            GUI.Label(new Rect(16f, 120f, 900f, 22f), _diagLine);
-            GUI.Label(new Rect(16f, 142f, 900f, 22f), _rivalDiagLine);
+            GUI.Label(new Rect(16f, 120f, 1100f, 22f), _diagLine);
+            GUI.Label(new Rect(16f, 142f, 1100f, 22f), _rivalDiagLine);
+            GUI.Label(new Rect(16f, 164f, 1100f, 22f), _drawDiagLine);
+        }
+
+        private IEnumerator LogDrawnRiders()
+        {
+            float until = Time.time + 2f;
+            float next = 0f;
+            bool hidStrays = false;
+            var wait = new WaitForEndOfFrame();
+            while (Time.time <= until)
+            {
+                yield return wait;
+                if (Time.time < next) continue;
+                next = Time.time + 0.25f;
+                LogDrawnRiderMeshes(controller != null ? controller.transform : transform);
+                if (!hidStrays)
+                {
+                    hidStrays = true;
+                    HideUnposedRiderMeshes();
+                }
+            }
+        }
+
+        private static void LogDrawnRiderMeshes(Transform player)
+        {
+            Vector3 travel = player != null ? player.forward : Vector3.forward;
+            travel.y = 0f;
+            if (travel.sqrMagnitude > 0.0004f) travel.Normalize();
+            Vector3 origin = player != null ? player.position : Vector3.zero;
+
+            JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
+            for (int i = 0; i < bridges.Length; i++)
+            {
+                JettAnimatorBridge bridge = bridges[i];
+                if (bridge == null) continue;
+                Transform posed = bridge.animator != null ? bridge.animator.transform : bridge.transform;
+                Debug.Log("[TrickyDraw] bridge path=" + HierarchyPath(bridge.transform)
+                    + " animator=" + HierarchyPath(posed)
+                    + " modelEuler=" + posed.eulerAngles.ToString("F1")
+                    + " parentEuler=" + (posed.parent != null ? posed.parent.eulerAngles.ToString("F1") : "none"));
+            }
+
+            Renderer[] renderers = FindObjectsOfType<Renderer>();
+            int riderMeshes = 0;
+            int strayMeshes = 0;
+            string closestPath = "none";
+            float closest = float.MaxValue;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (renderer is ParticleSystemRenderer) continue;
+                if (!IsRiderRenderer(renderer)) continue;
+                if ((renderer.bounds.center - origin).sqrMagnitude > 30f * 30f) continue;
+
+                riderMeshes++;
+                bool posed = IsUnderPosedRider(renderer.transform);
+                if (!posed) strayMeshes++;
+
+                float dist = player != null ? Vector3.Distance(renderer.bounds.center, origin) : 0f;
+                if (dist < closest)
+                {
+                    closest = dist;
+                    closestPath = HierarchyPath(renderer.transform);
+                }
+
+                string extra = "";
+                SkinnedMeshRenderer skin = renderer as SkinnedMeshRenderer;
+                if (skin != null)
+                {
+                    Transform rootBone = skin.rootBone;
+                    extra += " rootBone=" + HierarchyPath(rootBone);
+                    extra += " bones=" + (skin.bones != null ? skin.bones.Length : 0);
+                    extra += " boneUnderBridge=" + (rootBone != null && IsUnderPosedRider(rootBone));
+                    float faceDot;
+                    if (TryBakeFaceDot(skin, travel, out faceDot)) extra += " bakeFaceDot=" + faceDot.ToString("0.00");
+                }
+
+                Vector3 size = renderer.bounds.size;
+                extra += " longAxis=" + (size.x >= size.z ? "X" : "Z")
+                    + " size=" + size.ToString("F2");
+
+                Debug.Log("[TrickyDraw] mesh path=" + HierarchyPath(renderer.transform)
+                    + " type=" + renderer.GetType().Name
+                    + " posed=" + posed
+                    + " pos=" + renderer.transform.position.ToString("F2")
+                    + " euler=" + renderer.transform.eulerAngles.ToString("F1")
+                    + " bounds=" + renderer.bounds.center.ToString("F2")
+                    + extra);
+            }
+
+            _drawDiagLine = "draw riders=" + riderMeshes + " stray=" + strayMeshes + " closest=" + closestPath;
+            Debug.Log("[TrickyDraw] " + _drawDiagLine);
+        }
+
+        private static void HideUnposedRiderMeshes()
+        {
+            RebindSkinsWhoseBonesAreNotPosed();
+
+            Renderer[] renderers = FindObjectsOfType<Renderer>();
+            int hidden = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled) continue;
+                if (renderer is ParticleSystemRenderer) continue;
+                if (!IsRiderRenderer(renderer)) continue;
+                if (IsUnderPosedRider(renderer.transform)) continue;
+
+                Transform riderRoot = RiderRoot(renderer.transform);
+                if (riderRoot != null && BridgeHasSameRole(riderRoot, renderer))
+                {
+                    renderer.enabled = false;
+                    hidden++;
+                    Debug.Log("[TrickyDraw] hid duplicate rider mesh " + HierarchyPath(renderer.transform));
+                    continue;
+                }
+
+                if (riderRoot == null)
+                {
+                    renderer.enabled = false;
+                    hidden++;
+                    Debug.Log("[TrickyDraw] hid stray rider mesh " + HierarchyPath(renderer.transform));
+                }
+            }
+            if (hidden > 0) Debug.Log("[TrickyDraw] hid " + hidden + " unposed rider mesh(es)");
+        }
+
+        private static Transform RiderRoot(Transform t)
+        {
+            SnowboardController player = t.GetComponentInParent<SnowboardController>();
+            if (player != null) return player.transform;
+            PackRivalAI rival = t.GetComponentInParent<PackRivalAI>();
+            return rival != null ? rival.transform : null;
+        }
+
+        private static bool BridgeHasSameRole(Transform riderRoot, Renderer candidate)
+        {
+            string role = RendererRole(candidate);
+            JettAnimatorBridge bridge = riderRoot.GetComponentInChildren<JettAnimatorBridge>();
+            if (bridge == null) return false;
+            Renderer[] owned = bridge.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < owned.Length; i++)
+            {
+                if (owned[i] != null && owned[i].enabled && RendererRole(owned[i]) == role) return true;
+            }
+            return false;
+        }
+
+        private static string RendererRole(Renderer renderer)
+        {
+            string n = renderer != null ? renderer.name : "";
+            if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) return "goggle";
+            if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) return "board";
+            return "body";
+        }
+
+        private static void RebindSkinsWhoseBonesAreNotPosed()
+        {
+            JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
+            for (int b = 0; b < bridges.Length; b++)
+            {
+                JettAnimatorBridge bridge = bridges[b];
+                if (bridge == null) continue;
+                Transform posed = bridge.animator != null ? bridge.animator.transform : bridge.transform;
+                SkinnedMeshRenderer[] skins = bridge.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                for (int s = 0; s < skins.Length; s++)
+                {
+                    SkinnedMeshRenderer skin = skins[s];
+                    if (skin == null || skin.rootBone == null) continue;
+                    if (skin.rootBone.IsChildOf(posed) || skin.rootBone == posed) continue;
+
+                    Transform[] posedBones = posed.GetComponentsInChildren<Transform>(true);
+                    Transform[] next = skin.bones;
+                    int rebound = 0;
+                    for (int i = 0; i < next.Length; i++)
+                    {
+                        if (next[i] == null) continue;
+                        Transform match = FindNamed(posedBones, next[i].name);
+                        if (match == null) continue;
+                        next[i] = match;
+                        rebound++;
+                    }
+                    Transform rootMatch = FindNamed(posedBones, skin.rootBone.name);
+                    if (rootMatch != null) skin.rootBone = rootMatch;
+                    skin.bones = next;
+                    Debug.Log("[TrickyDraw] rebound " + HierarchyPath(skin.transform) + " bones=" + rebound
+                        + " rootBone=" + HierarchyPath(skin.rootBone));
+                }
+            }
+        }
+
+        private static Transform FindNamed(Transform[] bones, string name)
+        {
+            for (int i = 0; i < bones.Length; i++)
+            {
+                if (bones[i] != null && bones[i].name == name) return bones[i];
+            }
+            return null;
+        }
+
+        private static bool IsRiderRenderer(Renderer renderer)
+        {
+            Transform t = renderer.transform;
+            while (t != null)
+            {
+                string n = t.name ?? "";
+                if (n.IndexOf("Jett_Body", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("jett_goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("jett_board", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("Jett_Model", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("Rival_Model", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("Jett_Snowboard", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                t = t.parent;
+            }
+            return false;
+        }
+
+        private static bool IsUnderPosedRider(Transform t)
+        {
+            return t != null && t.GetComponentInParent<JettAnimatorBridge>() != null;
+        }
+
+        private static bool TryBakeFaceDot(SkinnedMeshRenderer skin, Vector3 travel, out float faceDot)
+        {
+            faceDot = 0f;
+            if (skin == null || skin.sharedMesh == null) return false;
+            if (skin.name.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) < 0) return false;
+
+            if (_drawBake == null) _drawBake = new Mesh();
+            skin.BakeMesh(_drawBake);
+            Vector3[] vertices = _drawBake.vertices;
+            if (vertices == null || vertices.Length == 0) return false;
+
+            int lens = FindLensSubmesh(skin);
+            Vector3 sum = Vector3.zero;
+            int used = 0;
+            if (lens >= 0 && lens < _drawBake.subMeshCount)
+            {
+                int[] indices = _drawBake.GetIndices(lens);
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    int index = indices[i];
+                    if (index < 0 || index >= vertices.Length) continue;
+                    sum += vertices[index];
+                    used++;
+                }
+            }
+            if (used == 0)
+            {
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    sum += vertices[i];
+                    used++;
+                }
+            }
+            if (used == 0) return false;
+
+            Vector3 lensPoint = skin.transform.TransformPoint(sum / used);
+            Transform head = skin.rootBone;
+            Animator animator = skin.GetComponentInParent<Animator>();
+            if (animator != null && animator.isHuman)
+            {
+                Transform headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+                if (headBone != null) head = headBone;
+            }
+            if (head == null) return false;
+
+            Vector3 face = lensPoint - head.position;
+            face.y = 0f;
+            if (face.sqrMagnitude < 0.0004f) return false;
+            faceDot = Vector3.Dot(face.normalized, travel);
+            return true;
+        }
+
+        private static string HierarchyPath(Transform t)
+        {
+            if (t == null) return "null";
+            string path = t.name;
+            while (t.parent != null)
+            {
+                t = t.parent;
+                path = t.name + "/" + path;
+            }
+            return path;
         }
 
         private void ApplyRideStance()
