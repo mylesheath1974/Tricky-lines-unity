@@ -223,7 +223,21 @@ namespace TrickyLines
         private float GetSteerInput()
         {
             float kb = Input.GetAxisRaw("Horizontal");
+            float keys = 0f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) keys -= 1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) keys += 1f;
+            if (Mathf.Abs(keys) > 0.01f) kb = keys;
             return Mathf.Clamp(kb + touchSteerInput, -1f, 1f);
+        }
+
+        private float GetAirFlipInput()
+        {
+            float kb = Input.GetAxisRaw("Vertical");
+            float keys = 0f;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) keys += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) keys -= 1f;
+            if (Mathf.Abs(keys) > 0.01f) kb = keys;
+            return Mathf.Clamp(kb, -1f, 1f);
         }
 
         private bool IsJumpInputHeld()
@@ -279,7 +293,7 @@ namespace TrickyLines
             {
                 // Mid-air: spin with horizontal steer, grab while holding Jump button!
                 float steer = GetSteerInput();
-                float vInput = Input.GetAxisRaw("Vertical");
+                float vInput = GetAirFlipInput();
 
                 float yawDelta = steer * airSpinSpeed * Time.deltaTime;
                 float pitchDelta = vInput * airFlipSpeed * Time.deltaTime;
