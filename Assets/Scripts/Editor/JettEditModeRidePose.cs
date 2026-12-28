@@ -36,6 +36,7 @@ namespace TrickyLines.Editor
 
             JettAnimatorBridge.ShareJettMeshWithRivals();
 
+            if (!JettAnimatorBridge.VerboseDiagnostics) return;
             if (EditorApplication.timeSinceStartup < _nextSkinLog) return;
             _nextSkinLog = EditorApplication.timeSinceStartup + 1.0;
             if (player != null)

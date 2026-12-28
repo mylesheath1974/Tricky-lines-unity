@@ -22,6 +22,7 @@ namespace TrickyLines
         private bool _hasSnapped;
         private Vector3 _juiceOffset;
         private float _juicePitch;
+        private Vector3 _followVelocity;
 
         public bool UberOrbitActive => _uberOrbit;
 
@@ -36,6 +37,7 @@ namespace TrickyLines
             if (target == null) return;
             transform.position = target.position + normalOffset;
             transform.LookAt(target.position + lookAheadOffset);
+            _followVelocity = Vector3.zero;
             _hasSnapped = true;
         }
 
@@ -70,11 +72,26 @@ namespace TrickyLines
             }
             else
             {
-                // Snap to the chase offset. A smooth follow lags several meters at
-                // race speed and shrinks Jett even while he is grounded.
+                // Follow the interpolated rider transform in LateUpdate. A short
+                // SmoothDamp keeps the chase readable without physics-rate stepping.
                 Vector3 desiredPos = target.position + normalOffset + _juiceOffset;
-                transform.position = desiredPos;
-                _hasSnapped = true;
+                if (!_hasSnapped)
+                {
+                    transform.position = desiredPos;
+                    _hasSnapped = true;
+                }
+                else
+                {
+                    float smoothTime = 1f / Mathf.Max(8f, followSmooth * 2.4f);
+                    transform.position = Vector3.SmoothDamp(
+                        transform.position,
+                        desiredPos,
+                        ref _followVelocity,
+                        smoothTime,
+                        Mathf.Infinity,
+                        Time.deltaTime);
+                }
+
                 transform.LookAt(target.position + lookAheadOffset);
                 if (Mathf.Abs(_juicePitch) > 0.01f)
                 {

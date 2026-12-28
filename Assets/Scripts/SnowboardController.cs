@@ -1,5 +1,8 @@
 using System;
 using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 namespace TrickyLines
 {
@@ -27,6 +30,7 @@ namespace TrickyLines
         public float maxJumpForce = 16.5f;
         public float jumpChargeTime = 0.65f;
         public float coyoteTime = 0.14f;
+        public float jumpGroundIgnoreTime = 0.18f;
         public float airSpinSpeed = 320f;
         public float airFlipSpeed = 250f;
         public float extraGravity = 22f;
@@ -48,8 +52,8 @@ namespace TrickyLines
         public bool IsGrinding => _isGrinding;
         public bool IsGrabbing => _isGrabbing;
         public bool IsAirborne => !_isGrounded && !_isGrinding;
-        public bool IsBoosting => IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
-        public float CurrentSteerInput => GetSteerInput();
+        public bool IsBoosting => _boostHeld || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+        public float CurrentSteerInput => _steerInput;
         public float CarveYawDegrees => _carveYawDegrees;
         public float CarveBankDegrees => _carveBankDegrees;
         public float AirYawAccum => _airYawAccum;
@@ -97,6 +101,8 @@ namespace TrickyLines
         private Rigidbody _rb;
         private UberTrickSystem _uberSystem;
         private RagdollShoveHandler _shoveHandler;
+        private Collider[] _ownColliders;
+        private readonly RaycastHit[] _groundHits = new RaycastHit[16];
 
         private float _currentSpeed;
         private bool _isGrounded = true;
@@ -104,6 +110,19 @@ namespace TrickyLines
         private float _coyoteTimer;
         private float _jumpCharge;
         private bool _wasJumpHeld;
+        private bool _jumpConsumedForThisHold;
+        private bool _jumpQueued;
+        private float _queuedJumpCharge;
+        private float _jumpLockTimer;
+
+        private float _steerInput;
+        private float _airFlipInput;
+        private bool _jumpHeld;
+        private bool _jumpPressed;
+        private bool _boostHeld;
+        private bool _shoveLeftPressed;
+        private bool _shoveRightPressed;
+        private bool _uberPressed;
 
         // Mid-air tracking
         private float _airYawAccum;
@@ -135,6 +154,9 @@ namespace TrickyLines
         private bool _raceFinished;
         private float _raceTimer;
 
+        private bool _jettAnimatorCached;
+        private bool _hasJettAnimator;
+
         private void Awake()
         {
             _rb = GetComponent<Rigidbody>();
@@ -142,10 +164,18 @@ namespace TrickyLines
             _shoveHandler = GetComponent<RagdollShoveHandler>();
 
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
+            _rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.mass = 75f;
+            _rb.useGravity = true;
             _currentSpeed = baseDownhillSpeed * 0.5f;
+            CacheOwnColliders();
             BindVisualRoot();
+        }
+
+        private void CacheOwnColliders()
+        {
+            _ownColliders = GetComponentsInChildren<Collider>(true);
         }
 
         private void BindVisualRoot()
@@ -160,11 +190,14 @@ namespace TrickyLines
             // The first Update runs before the first FixedUpdate. Until that ground
             // check, Jett must not be treated as airborne or the bridge leaves
             // Carve_Flow for Jump_Indy_Grab while the rivals stay in the ride clip.
+            CacheOwnColliders();
             CheckGround();
         }
 
         private void Update()
         {
+            SampleInput();
+
             if (!_raceFinished)
             {
                 _raceTimer += Time.deltaTime;
@@ -182,12 +215,11 @@ namespace TrickyLines
             else if (_isGrounded || _isGrinding) _airTime = 0f;
 
             if (_takeoffGrace > 0f) _takeoffGrace -= Time.deltaTime;
-            UpdateCarvePose();
+            if (_jumpLockTimer > 0f) _jumpLockTimer -= Time.deltaTime;
 
-            // Keyboard fallback shortcuts for quick Editor testing
-            if (Input.GetKeyDown(KeyCode.Q)) TriggerShove(-1);
-            if (Input.GetKeyDown(KeyCode.E)) TriggerShove(1);
-            if (Input.GetKeyDown(KeyCode.F) && _uberSystem != null) _uberSystem.TryTriggerUberTrick();
+            if (_shoveLeftPressed) TriggerShove(-1);
+            if (_shoveRightPressed) TriggerShove(1);
+            if (_uberPressed && _uberSystem != null) _uberSystem.TryTriggerUberTrick();
 
             UpdateJumpAndAirInput();
             UpdateRiderVisualTilt();
@@ -196,6 +228,8 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            UpdateCarvePose();
+
             // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
             BindVisualRoot();
             if (riderVisualRoot == null) return;
@@ -215,6 +249,7 @@ namespace TrickyLines
             }
 
             CheckGround();
+            ConsumeQueuedJump();
 
             if (_isGrinding)
             {
@@ -222,8 +257,8 @@ namespace TrickyLines
                 return;
             }
 
-            float steer = GetSteerInput();
-            bool boosting = IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+            float steer = _steerInput;
+            bool boosting = _boostHeld || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
 
             float targetSpeed = boosting ? boostMaxSpeed : maxCarveSpeed;
             if (_raceFinished) targetSpeed = 8f;
@@ -251,7 +286,8 @@ namespace TrickyLines
                 _lateralVelocity = 0f;
             }
 
-            if (!_isGrounded)
+            bool airborne = !_isGrounded || _jumpLockTimer > 0f;
+            if (airborne)
             {
                 vel.y -= extraGravity * Time.fixedDeltaTime;
                 TrySnapToNearbyRail();
@@ -260,42 +296,151 @@ namespace TrickyLines
             _rb.velocity = vel;
         }
 
-        private float GetSteerInput()
+        private void SampleInput()
         {
-            float kb = Input.GetAxisRaw("Horizontal");
+            _steerInput = ReadSteerInput();
+            _airFlipInput = ReadAirFlipInput();
+            _jumpHeld = ReadJumpHeld();
+            _jumpPressed = ReadJumpPressed();
+            _boostHeld = ReadBoostHeld();
+            _shoveLeftPressed = ReadKeyDown(KeyCode.Q);
+            _shoveRightPressed = ReadKeyDown(KeyCode.E);
+            _uberPressed = ReadKeyDown(KeyCode.F);
+        }
+
+        private float ReadSteerInput()
+        {
+            float kb = ReadAxisRawHorizontal();
             float keys = 0f;
-            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) keys -= 1f;
-            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) keys += 1f;
+            if (ReadKey(KeyCode.A) || ReadKey(KeyCode.LeftArrow)) keys -= 1f;
+            if (ReadKey(KeyCode.D) || ReadKey(KeyCode.RightArrow)) keys += 1f;
             if (Mathf.Abs(keys) > 0.01f) kb = keys;
             return Mathf.Clamp(kb + touchSteerInput, -1f, 1f);
         }
 
-        private float GetAirFlipInput()
+        private float ReadAirFlipInput()
         {
-            float kb = Input.GetAxisRaw("Vertical");
+            float kb = ReadAxisRawVertical();
             float keys = 0f;
-            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) keys += 1f;
-            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) keys -= 1f;
+            if (ReadKey(KeyCode.W) || ReadKey(KeyCode.UpArrow)) keys += 1f;
+            if (ReadKey(KeyCode.S) || ReadKey(KeyCode.DownArrow)) keys -= 1f;
             if (Mathf.Abs(keys) > 0.01f) kb = keys;
             return Mathf.Clamp(kb, -1f, 1f);
         }
 
-        private bool IsJumpInputHeld()
+        private bool ReadJumpHeld()
         {
-            return Input.GetKey(KeyCode.Space) || touchJumpHeld;
+            return ReadKey(KeyCode.Space) || touchJumpHeld;
         }
 
-        private bool IsBoostInputHeld()
+        private bool ReadJumpPressed()
         {
-            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || touchBoostHeld;
+            bool keyboard = ReadKeyDown(KeyCode.Space);
+            bool touch = touchJumpHeld && !_wasJumpHeld;
+            return keyboard || touch;
         }
+
+        private bool ReadBoostHeld()
+        {
+            return ReadKey(KeyCode.LeftShift) || ReadKey(KeyCode.RightShift) || touchBoostHeld;
+        }
+
+        private static float ReadAxisRawHorizontal()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return Input.GetAxisRaw("Horizontal");
+#else
+            return 0f;
+#endif
+        }
+
+        private static float ReadAxisRawVertical()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return Input.GetAxisRaw("Vertical");
+#else
+            return 0f;
+#endif
+        }
+
+        private static bool ReadKey(KeyCode key)
+        {
+            bool held = false;
+#if ENABLE_LEGACY_INPUT_MANAGER
+            held |= Input.GetKey(key);
+#endif
+#if ENABLE_INPUT_SYSTEM
+            held |= ReadInputSystemKey(key, false);
+#endif
+            return held;
+        }
+
+        private static bool ReadKeyDown(KeyCode key)
+        {
+            bool down = false;
+#if ENABLE_LEGACY_INPUT_MANAGER
+            down |= Input.GetKeyDown(key);
+#endif
+#if ENABLE_INPUT_SYSTEM
+            down |= ReadInputSystemKey(key, true);
+#endif
+            return down;
+        }
+
+#if ENABLE_INPUT_SYSTEM
+        private static bool ReadInputSystemKey(KeyCode key, bool pressedThisFrame)
+        {
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null) return false;
+
+            Key mapped;
+            switch (key)
+            {
+                case KeyCode.Space: mapped = Key.Space; break;
+                case KeyCode.A: mapped = Key.A; break;
+                case KeyCode.D: mapped = Key.D; break;
+                case KeyCode.W: mapped = Key.W; break;
+                case KeyCode.S: mapped = Key.S; break;
+                case KeyCode.Q: mapped = Key.Q; break;
+                case KeyCode.E: mapped = Key.E; break;
+                case KeyCode.F: mapped = Key.F; break;
+                case KeyCode.LeftArrow: mapped = Key.LeftArrow; break;
+                case KeyCode.RightArrow: mapped = Key.RightArrow; break;
+                case KeyCode.UpArrow: mapped = Key.UpArrow; break;
+                case KeyCode.DownArrow: mapped = Key.DownArrow; break;
+                case KeyCode.LeftShift: mapped = Key.LeftShift; break;
+                case KeyCode.RightShift: mapped = Key.RightShift; break;
+                default: return false;
+            }
+
+            KeyControl control = keyboard[mapped];
+            if (control == null) return false;
+            return pressedThisFrame ? control.wasPressedThisFrame : control.isPressed;
+        }
+#endif
 
         private void CheckGround()
         {
             _groundChecked = true;
             bool prevGrounded = _isGrounded;
+
+            if (_jumpLockTimer > 0f)
+            {
+                _isGrounded = false;
+                _coyoteTimer = 0f;
+                return;
+            }
+
             Vector3 origin = transform.position + Vector3.up * 0.6f;
-            _isGrounded = Physics.Raycast(origin, Vector3.down, 1.15f, ~0, QueryTriggerInteraction.Ignore);
+            int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, _groundHits, 1.15f, ~0, QueryTriggerInteraction.Ignore);
+            _isGrounded = false;
+            for (int i = 0; i < hitCount; i++)
+            {
+                Collider hit = _groundHits[i].collider;
+                if (hit == null || IsOwnCollider(hit)) continue;
+                _isGrounded = true;
+                break;
+            }
 
             if (_isGrounded)
             {
@@ -314,26 +459,44 @@ namespace TrickyLines
             }
         }
 
+        private bool IsOwnCollider(Collider hit)
+        {
+            if (hit == null) return false;
+            if (hit.transform == transform || hit.transform.IsChildOf(transform)) return true;
+            if (_ownColliders == null) return false;
+            for (int i = 0; i < _ownColliders.Length; i++)
+            {
+                if (_ownColliders[i] == hit) return true;
+            }
+            return false;
+        }
+
+        private bool CanStartJump()
+        {
+            if (_jumpLockTimer > 0f) return false;
+            return !_groundChecked || _isGrounded || _coyoteTimer > 0f || _isGrinding;
+        }
+
         private void UpdateJumpAndAirInput()
         {
-            bool jumpHeld = IsJumpInputHeld();
+            bool jumpHeld = _jumpHeld;
 
-            if (!_groundChecked || _isGrounded || _coyoteTimer > 0f || _isGrinding)
+            if (CanStartJump())
             {
-                if (jumpHeld)
+                bool startJump = _jumpPressed || (jumpHeld && !_wasJumpHeld);
+                if (startJump && !_jumpConsumedForThisHold)
                 {
-                    _jumpCharge = Mathf.Min(_jumpCharge + Time.deltaTime, jumpChargeTime);
-                }
-                else if (_wasJumpHeld && _jumpCharge > 0.01f)
-                {
-                    ExecuteJump();
+                    // A tap must ollie immediately. Charge stays at 0 so the pop
+                    // uses minJumpForce; holding after takeoff becomes a grab.
+                    QueueJump(0f);
+                    _jumpConsumedForThisHold = true;
                 }
             }
             else
             {
                 // Mid-air: spin with horizontal steer, grab while holding Jump button!
-                float steer = GetSteerInput();
-                float vInput = GetAirFlipInput();
+                float steer = _steerInput;
+                float vInput = _airFlipInput;
 
                 float yawDelta = 0f;
                 float pitchDelta = 0f;
@@ -368,17 +531,36 @@ namespace TrickyLines
                 }
             }
 
+            if (!jumpHeld) _jumpConsumedForThisHold = false;
             _wasJumpHeld = jumpHeld;
         }
 
+        private void QueueJump(float charge)
+        {
+            _jumpQueued = true;
+            _queuedJumpCharge = charge;
+        }
+
+        private void ConsumeQueuedJump()
+        {
+            if (!_jumpQueued) return;
+            _jumpQueued = false;
+            ExecuteJump(1f, _queuedJumpCharge);
+        }
+
         public void ExecuteJump(float kickerBonus = 1f)
+        {
+            ExecuteJump(kickerBonus, _jumpCharge);
+        }
+
+        private void ExecuteJump(float kickerBonus, float charge)
         {
             if (_isGrinding)
             {
                 FinishRailGrind(true);
             }
 
-            float chargeT = Mathf.Clamp01(_jumpCharge / jumpChargeTime);
+            float chargeT = Mathf.Clamp01(charge / jumpChargeTime);
             float jumpImpulse = Mathf.Lerp(minJumpForce, maxJumpForce, chargeT) * kickerBonus;
 
             Vector3 vel = _rb.velocity;
@@ -394,6 +576,7 @@ namespace TrickyLines
             _isGrabbing = false;
             _airTime = 0f;
             _takeoffGrace = 0.12f;
+            _jumpLockTimer = jumpGroundIgnoreTime;
             _airNosePitchDegrees = 12f;
         }
 
@@ -469,7 +652,7 @@ namespace TrickyLines
             Collider[] hits = Physics.OverlapSphere(transform.position, railSnapRadius);
             foreach (Collider hit in hits)
             {
-                if (hit.CompareTag("GrindRail"))
+                if (hit != null && hit.CompareTag("GrindRail"))
                 {
                     StartRailGrind(hit.transform);
                     break;
@@ -503,7 +686,7 @@ namespace TrickyLines
             }
 
             _grindDuration += Time.fixedDeltaTime;
-            float steer = GetSteerInput();
+            float steer = _steerInput;
 
             // Natural balance wobble + player counter-steer
             float wobbleDir = _grindBalance >= 0f ? 1f : -1f;
@@ -585,7 +768,7 @@ namespace TrickyLines
                 return;
             }
 
-            float steer = GetSteerInput();
+            float steer = _steerInput;
             float targetRoll = -steer * carveTiltAngle;
             Quaternion targetRot = Quaternion.Euler(0f, steer * 16f, targetRoll);
             riderVisualRoot.localRotation = Quaternion.Slerp(riderVisualRoot.localRotation, targetRot, 12f * Time.deltaTime);
@@ -593,7 +776,7 @@ namespace TrickyLines
 
         private void UpdateCarvePose()
         {
-            float steer = GetSteerInput();
+            float steer = _steerInput;
             float targetYaw = 0f;
             float targetBank = 0f;
             if (_isGrounded && !_isGrinding)
@@ -602,12 +785,13 @@ namespace TrickyLines
                 targetBank = -steer * 22f;
             }
 
-            _carveYawDegrees = Mathf.SmoothDamp(_carveYawDegrees, targetYaw, ref _carveYawRate, 0.14f);
-            _carveBankDegrees = Mathf.SmoothDamp(_carveBankDegrees, targetBank, ref _carveBankRate, 0.14f);
+            float dt = Time.deltaTime;
+            _carveYawDegrees = Mathf.SmoothDamp(_carveYawDegrees, targetYaw, ref _carveYawRate, 0.14f, Mathf.Infinity, dt);
+            _carveBankDegrees = Mathf.SmoothDamp(_carveBankDegrees, targetBank, ref _carveBankRate, 0.14f, Mathf.Infinity, dt);
 
             float targetNose = 0f;
             if (IsAirborne && _rb != null && _rb.velocity.y > 0.35f) targetNose = 12f;
-            _airNosePitchDegrees = Mathf.MoveTowards(_airNosePitchDegrees, targetNose, 48f * Time.deltaTime);
+            _airNosePitchDegrees = Mathf.MoveTowards(_airNosePitchDegrees, targetNose, 48f * dt);
         }
 
         private void UpdateSnowFX()
@@ -616,7 +800,7 @@ namespace TrickyLines
             {
                 var emission = snowSprayFX.emission;
                 bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f;
-                float carveIntensity = Mathf.Abs(GetSteerInput());
+                float carveIntensity = Mathf.Abs(_steerInput);
                 emission.rateOverTime = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
             }
 
@@ -630,7 +814,10 @@ namespace TrickyLines
 
         private bool HasJettAnimator()
         {
-            return riderVisualRoot != null && riderVisualRoot.GetComponentInChildren<JettAnimatorBridge>() != null;
+            if (_jettAnimatorCached) return _hasJettAnimator;
+            _hasJettAnimator = riderVisualRoot != null && riderVisualRoot.GetComponentInChildren<JettAnimatorBridge>() != null;
+            _jettAnimatorCached = riderVisualRoot != null;
+            return _hasJettAnimator;
         }
 
         private void OnTriggerEnter(Collider other)

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace TrickyLines
@@ -17,6 +18,12 @@ namespace TrickyLines
         public const string UberSuperman = "Uber_Superman";
         public const string RailGrindBalance = "Rail_Grind_Balance";
         public const string ShoveCheck = "Shove_Check";
+
+        /// <summary>
+        /// Play Mode diagnostics that bake meshes, search the scene, and allocate
+        /// large log strings. Off by default so a normal ride stays smooth.
+        /// </summary>
+        public static bool VerboseDiagnostics = false;
 
         [Header("References")]
         public Animator animator;
@@ -47,6 +54,15 @@ namespace TrickyLines
         private Quaternion _lateHeadRot;
         private bool _latePoseSaved;
         private static bool _skinRebound;
+        private static bool _playModePrepared;
+        private static SnowboardController _cachedPlayer;
+        private static PackRivalAI[] _cachedRivals;
+        private static RuntimeAnimatorController _sharedController;
+        private static Avatar _sharedAvatar;
+        private static readonly Dictionary<int, HumanPoseHandler> PoseHandlers = new Dictionary<int, HumanPoseHandler>();
+        private static readonly Dictionary<int, HumanPose> CachedPoses = new Dictionary<int, HumanPose>();
+        private static readonly Dictionary<int, int> LastStanceFrame = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> LastSkinDriveFrame = new Dictionary<int, int>();
 
         private void Awake()
         {
@@ -66,7 +82,8 @@ namespace TrickyLines
                 ApplyEditModeRidePose();
                 return;
             }
-            if (controller != null && !_drawDiagStarted)
+            PreparePlayModeRiders();
+            if (VerboseDiagnostics && controller != null && !_drawDiagStarted)
             {
                 _drawDiagStarted = true;
                 StartCoroutine(LogDrawnRiders());
@@ -86,6 +103,11 @@ namespace TrickyLines
         private void OnDisable()
         {
             Unbind();
+        }
+
+        private void OnDestroy()
+        {
+            ReleasePoseHandler(animator);
         }
 
         public void BindIfNeeded()
@@ -140,7 +162,7 @@ namespace TrickyLines
             BindIfNeeded();
             if (animator == null)
             {
-                ReportDiag("early-return animator=null");
+                if (VerboseDiagnostics) ReportDiag("early-return animator=null");
                 return;
             }
             // Keep the ride clip on screen. CrossFade can leave Idle_Lounge, the
@@ -154,12 +176,15 @@ namespace TrickyLines
 
             if (!HasAnimator)
             {
-                ReportDiag("stance-only hasAnimator=false");
+                if (VerboseDiagnostics) ReportDiag("stance-only hasAnimator=false");
                 return;
             }
 
-            ReportDiag(null);
-            SaveLateBonePose();
+            if (VerboseDiagnostics)
+            {
+                ReportDiag(null);
+                SaveLateBonePose();
+            }
         }
 
         private void SaveLateBonePose()
@@ -181,6 +206,7 @@ namespace TrickyLines
 
         private void ReportDiag(string early)
         {
+            if (!VerboseDiagnostics) return;
             if (Time.time > _diagUntil && _diagUntil > 0f) return;
             if (_diagUntil <= 0f) _diagUntil = Time.time + 2f;
             if (controller == null && rival == null && early == null) return;
@@ -277,13 +303,15 @@ namespace TrickyLines
 
         private static RuntimeAnimatorController FindSharedController()
         {
+            if (_sharedController != null) return _sharedController;
             JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
             for (int i = 0; i < bridges.Length; i++)
             {
                 Animator other = bridges[i] != null ? bridges[i].animator : null;
                 if (other != null && other.runtimeAnimatorController != null)
                 {
-                    return other.runtimeAnimatorController;
+                    _sharedController = other.runtimeAnimatorController;
+                    return _sharedController;
                 }
             }
             return null;
@@ -291,6 +319,7 @@ namespace TrickyLines
 
         private void OnGUI()
         {
+            if (!VerboseDiagnostics) return;
             if (!Application.isPlaying) return;
             if (controller == null) return;
             if (_diagUntil > 0f && Time.time > _diagUntil) return;
@@ -542,9 +571,12 @@ namespace TrickyLines
                         if (rootMatch != null) skin.rootBone = rootMatch;
                     }
                     skin.bones = next;
-                    Debug.Log("[TrickyBones] rebound " + HierarchyPath(skin.transform)
-                        + " to animator bones count=" + rebound
-                        + " hips=" + HierarchyPath(hips));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyBones] rebound " + HierarchyPath(skin.transform)
+                            + " to animator bones count=" + rebound
+                            + " hips=" + HierarchyPath(hips));
+                    }
                 }
             }
         }
@@ -583,7 +615,10 @@ namespace TrickyLines
                 {
                     renderer.enabled = false;
                     hidden++;
-                    Debug.Log("[TrickyDraw] hid duplicate rider mesh " + HierarchyPath(renderer.transform));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] hid duplicate rider mesh " + HierarchyPath(renderer.transform));
+                    }
                     continue;
                 }
 
@@ -591,10 +626,13 @@ namespace TrickyLines
                 {
                     renderer.enabled = false;
                     hidden++;
-                    Debug.Log("[TrickyDraw] hid stray rider mesh " + HierarchyPath(renderer.transform));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] hid stray rider mesh " + HierarchyPath(renderer.transform));
+                    }
                 }
             }
-            if (hidden > 0) Debug.Log("[TrickyDraw] hid " + hidden + " unposed rider mesh(es)");
+            if (VerboseDiagnostics && hidden > 0) Debug.Log("[TrickyDraw] hid " + hidden + " unposed rider mesh(es)");
         }
 
         private static Transform RiderRoot(Transform t)
@@ -655,8 +693,11 @@ namespace TrickyLines
                     Transform rootMatch = FindNamed(posedBones, skin.rootBone.name);
                     if (rootMatch != null) skin.rootBone = rootMatch;
                     skin.bones = next;
-                    Debug.Log("[TrickyDraw] rebound " + HierarchyPath(skin.transform) + " bones=" + rebound
-                        + " rootBone=" + HierarchyPath(skin.rootBone));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] rebound " + HierarchyPath(skin.transform) + " bones=" + rebound
+                            + " rootBone=" + HierarchyPath(skin.rootBone));
+                    }
                 }
             }
         }
@@ -763,8 +804,78 @@ namespace TrickyLines
             Vector3 travel = rider != null ? rider.forward : Vector3.forward;
             if (controller != null) travel = controller.CarveTravelDirection;
             Transform model = animator != null ? animator.transform : transform;
-            RebindSkinsToPosedHips(rider != null ? rider : model, animator);
+            if (!Application.isPlaying)
+            {
+                RebindSkinsToPosedHips(rider != null ? rider : model, animator);
+            }
             ApplySnowboardStance(animator, model, travel);
+        }
+
+        private static void PreparePlayModeRiders()
+        {
+            if (!Application.isPlaying || _playModePrepared) return;
+            _playModePrepared = true;
+            CacheRiderRefs();
+            ShareJettMeshWithRivals();
+            RebindAllPlayModeSkins();
+            HideUnposedRiderMeshes();
+        }
+
+        private static void CacheRiderRefs()
+        {
+            if (!Application.isPlaying)
+            {
+                _cachedPlayer = FindObjectOfType<SnowboardController>();
+                _cachedRivals = FindObjectsOfType<PackRivalAI>();
+                return;
+            }
+
+            if (_cachedPlayer == null) _cachedPlayer = FindObjectOfType<SnowboardController>();
+            if (_cachedRivals == null || _cachedRivals.Length == 0)
+            {
+                _cachedRivals = FindObjectsOfType<PackRivalAI>();
+            }
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetPlayModeCaches()
+        {
+            _playModePrepared = false;
+            _skinRebound = false;
+            _cachedPlayer = null;
+            _cachedRivals = null;
+            _sharedController = null;
+            _sharedAvatar = null;
+            _posedFrame = -1;
+            LastStanceFrame.Clear();
+            LastSkinDriveFrame.Clear();
+            foreach (KeyValuePair<int, HumanPoseHandler> pair in PoseHandlers)
+            {
+                if (pair.Value != null) pair.Value.Dispose();
+            }
+            PoseHandlers.Clear();
+            CachedPoses.Clear();
+        }
+
+        private static void RebindAllPlayModeSkins()
+        {
+            CacheRiderRefs();
+            if (_cachedPlayer != null)
+            {
+                Animator posed = _cachedPlayer.GetComponentInChildren<Animator>();
+                if (posed != null) RebindSkinsToPosedHips(_cachedPlayer.transform, posed);
+            }
+
+            if (_cachedRivals == null) return;
+            for (int i = 0; i < _cachedRivals.Length; i++)
+            {
+                PackRivalAI rival = _cachedRivals[i];
+                if (rival == null) continue;
+                Animator posed = rival.GetComponentInChildren<Animator>();
+                if (posed != null) RebindSkinsToPosedHips(rival.transform, posed);
+            }
+
+            RebindSkinsToAnimatorBones();
         }
 
         private static int _posedFrame = -1;
@@ -782,32 +893,38 @@ namespace TrickyLines
             if (Application.isPlaying && _posedFrame == frame) return;
             _posedFrame = frame;
 
-            SnowboardController player = FindObjectOfType<SnowboardController>();
+            if (Application.isPlaying) PreparePlayModeRiders();
+            CacheRiderRefs();
+
+            SnowboardController player = _cachedPlayer;
             if (player != null)
             {
                 Vector3 playerTravel = Application.isPlaying ? player.CarveTravelDirection : player.transform.forward;
                 PoseRiderRoot(player.transform, playerTravel, Application.isPlaying ? player : null);
             }
 
-            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
-            for (int i = 0; i < rivals.Length; i++)
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals != null)
             {
-                PackRivalAI rival = rivals[i];
-                if (rival == null) continue;
-                PoseRiderRoot(rival.transform, rival.transform.forward, null);
-            }
-
-            ShareJettMeshWithRivals();
-
-            if (Time.realtimeSinceStartup >= _nextSkinLog)
-            {
-                _nextSkinLog = Time.realtimeSinceStartup + 1f;
-                if (player != null) LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
                 for (int i = 0; i < rivals.Length; i++)
                 {
-                    if (rivals[i] == null) continue;
-                    LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+                    PackRivalAI rival = rivals[i];
+                    if (rival == null) continue;
+                    PoseRiderRoot(rival.transform, rival.transform.forward, null);
                 }
+            }
+
+            if (!Application.isPlaying) ShareJettMeshWithRivals();
+
+            if (!VerboseDiagnostics) return;
+            if (Time.realtimeSinceStartup < _nextSkinLog) return;
+            _nextSkinLog = Time.realtimeSinceStartup + 1f;
+            if (player != null) LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
+            if (rivals == null) return;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                if (rivals[i] == null) continue;
+                LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
             }
         }
 
@@ -831,9 +948,32 @@ namespace TrickyLines
             }
 
             if (posed == null) return;
-            RebindSkinsToPosedHips(riderRoot, posed);
+            if (!Application.isPlaying)
+            {
+                RebindSkinsToPosedHips(riderRoot, posed);
+            }
             ApplySnowboardStance(posed, posed.transform, travel);
-            DriveDrawnSkinsFromAnimator(riderRoot, posed);
+            DriveDrawnSkinsIfNeeded(riderRoot, posed);
+        }
+
+        private static void DriveDrawnSkinsIfNeeded(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            int id = riderRoot.GetInstanceID();
+            int frame = Time.frameCount;
+            int previous;
+            if (Application.isPlaying && LastSkinDriveFrame.TryGetValue(id, out previous) && previous == frame)
+            {
+                return;
+            }
+            LastSkinDriveFrame[id] = frame;
+
+            SkinnedMeshRenderer body = FindBodySkin(riderRoot);
+            if (body != null && SkinFollowsHips(body, hips)) return;
+            DriveDrawnSkinsFromAnimator(riderRoot, animator);
         }
 
         /// <summary>
@@ -843,12 +983,14 @@ namespace TrickyLines
         /// </summary>
         public static void ShareJettMeshWithRivals()
         {
-            SnowboardController player = FindObjectOfType<SnowboardController>();
+            CacheRiderRefs();
+            SnowboardController player = _cachedPlayer;
             if (player == null) return;
             SkinnedMeshRenderer jettBody = FindBodySkin(player.transform);
             if (jettBody == null || jettBody.sharedMesh == null) return;
 
-            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals == null) return;
             for (int i = 0; i < rivals.Length; i++)
             {
                 if (rivals[i] == null) continue;
@@ -863,7 +1005,10 @@ namespace TrickyLines
                 if (hips != null) body.rootBone = hips;
                 body.sharedMaterials = colors;
                 body.updateWhenOffscreen = true;
-                Debug.Log("[TrickySkin] " + rivals[i].rivalName + " now uses Jett mesh " + jettBody.sharedMesh.name);
+                if (VerboseDiagnostics)
+                {
+                    Debug.Log("[TrickySkin] " + rivals[i].rivalName + " now uses Jett mesh " + jettBody.sharedMesh.name);
+                }
             }
         }
 
@@ -1007,10 +1152,15 @@ namespace TrickyLines
 
         private static Avatar FindSharedAvatar()
         {
+            if (_sharedAvatar != null) return _sharedAvatar;
             Animator[] animators = FindObjectsOfType<Animator>();
             for (int i = 0; i < animators.Length; i++)
             {
-                if (animators[i] != null && animators[i].avatar != null) return animators[i].avatar;
+                if (animators[i] != null && animators[i].avatar != null)
+                {
+                    _sharedAvatar = animators[i].avatar;
+                    return _sharedAvatar;
+                }
             }
             return null;
         }
@@ -1162,6 +1312,7 @@ namespace TrickyLines
 
         public static void LogRiderFrame(Transform riderRoot, Animator animator)
         {
+            if (!VerboseDiagnostics) return;
             if (riderRoot == null || animator == null) return;
 
             PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
@@ -1433,6 +1584,7 @@ namespace TrickyLines
 
         public static void LogDrawnSkin(Transform riderRoot, Animator animator)
         {
+            if (!VerboseDiagnostics) return;
             if (riderRoot == null || animator == null) return;
 
             PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
@@ -1527,6 +1679,15 @@ namespace TrickyLines
         {
             if (model == null) return;
 
+            if (Application.isPlaying)
+            {
+                int stanceId = model.GetInstanceID();
+                int frame = Time.frameCount;
+                int previous;
+                if (LastStanceFrame.TryGetValue(stanceId, out previous) && previous == frame) return;
+                LastStanceFrame[stanceId] = frame;
+            }
+
             travelForward.y = 0f;
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
@@ -1595,8 +1756,9 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            HumanPoseHandler handler = new HumanPoseHandler(animator.avatar, animator.transform);
-            HumanPose pose = new HumanPose();
+            HumanPoseHandler handler = GetPoseHandler(animator);
+            if (handler == null) return;
+            HumanPose pose = GetCachedPose(animator);
             handler.GetHumanPose(ref pose);
             SnowboardController player = animator.GetComponentInParent<SnowboardController>();
             bool airborne = player != null && player.IsAirborne;
@@ -1648,7 +1810,43 @@ namespace TrickyLines
             pose.bodyPosition = new Vector3(0f, 0.90f, 0f);
 
             handler.SetHumanPose(ref pose);
-            handler.Dispose();
+            CachedPoses[animator.GetInstanceID()] = pose;
+        }
+
+        private static HumanPoseHandler GetPoseHandler(Animator animator)
+        {
+            if (animator == null || animator.avatar == null) return null;
+            int id = animator.GetInstanceID();
+            HumanPoseHandler handler;
+            if (PoseHandlers.TryGetValue(id, out handler) && handler != null) return handler;
+
+            handler = new HumanPoseHandler(animator.avatar, animator.transform);
+            PoseHandlers[id] = handler;
+            return handler;
+        }
+
+        private static HumanPose GetCachedPose(Animator animator)
+        {
+            int id = animator.GetInstanceID();
+            HumanPose pose;
+            if (CachedPoses.TryGetValue(id, out pose)) return pose;
+            pose = new HumanPose();
+            CachedPoses[id] = pose;
+            return pose;
+        }
+
+        private static void ReleasePoseHandler(Animator animator)
+        {
+            if (animator == null) return;
+            int id = animator.GetInstanceID();
+            HumanPoseHandler handler;
+            if (PoseHandlers.TryGetValue(id, out handler) && handler != null)
+            {
+                handler.Dispose();
+            }
+            PoseHandlers.Remove(id);
+            CachedPoses.Remove(id);
+            LastStanceFrame.Remove(animator.transform.GetInstanceID());
         }
 
         private static void SetMuscle(HumanPose pose, string muscleName, float value)

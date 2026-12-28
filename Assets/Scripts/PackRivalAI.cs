@@ -28,6 +28,7 @@ namespace TrickyLines
         private float _targetLaneX;
         private float _laneTimer;
         private float _personalBias;
+        private float _visualSteerX;
 
         private void OnEnable()
         {
@@ -80,15 +81,7 @@ namespace TrickyLines
             vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
             vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
             _rb.velocity = vel;
-
-            if (visualRoot != null)
-            {
-                float roll = -Mathf.Clamp(steerX / 12f, -1f, 1f) * 22f;
-                visualRoot.localRotation = Quaternion.Slerp(
-                    visualRoot.localRotation,
-                    Quaternion.Euler(0f, steerX * 1.2f, roll),
-                    8f * Time.fixedDeltaTime);
-            }
+            _visualSteerX = steerX;
         }
 
         private void LateUpdate()
@@ -97,6 +90,15 @@ namespace TrickyLines
             BindVisualRoot();
             if (visualRoot == null) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            if (visualRoot != null)
+            {
+                float roll = -Mathf.Clamp(_visualSteerX / 12f, -1f, 1f) * 22f;
+                visualRoot.localRotation = Quaternion.Slerp(
+                    visualRoot.localRotation,
+                    Quaternion.Euler(0f, _visualSteerX * 1.2f, roll),
+                    8f * Time.deltaTime);
+            }
 
             Animator animator = visualRoot.GetComponentInChildren<Animator>();
             Transform model = animator != null ? animator.transform : visualRoot;
@@ -109,7 +111,6 @@ namespace TrickyLines
                 animator.Play(JettAnimatorBridge.CarveFlow, 0, 0f);
                 animator.Update(0f);
             }
-            JettAnimatorBridge.RebindSkinsToPosedHips(transform, animator);
             JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
         }
 

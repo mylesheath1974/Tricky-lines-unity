@@ -137,7 +137,8 @@ namespace TrickyLines.Editor
             if (Object.FindObjectOfType<EventSystem>() == null)
             {
                 GameObject es = new GameObject("EventSystem");
-                es.AddComponent<EventSystem>();
+                EventSystem eventSystem = es.AddComponent<EventSystem>();
+                eventSystem.sendNavigationEvents = false;
                 es.AddComponent<StandaloneInputModule>();
             }
 
@@ -664,6 +665,8 @@ namespace TrickyLines.Editor
 
             Rigidbody rb = player.AddComponent<Rigidbody>();
             rb.mass = 75f;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
 
             SnowboardController ctrl = player.AddComponent<SnowboardController>();
             UberTrickSystem uber = player.AddComponent<UberTrickSystem>();

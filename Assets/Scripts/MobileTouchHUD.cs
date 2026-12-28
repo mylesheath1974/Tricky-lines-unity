@@ -35,6 +35,11 @@ namespace TrickyLines
         private void Start()
         {
             _arcadePopupsActive = FindObjectOfType<TrickPopupHUD>() != null;
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+                EventSystem.current.SetSelectedGameObject(null);
+            }
             if (player != null)
             {
                 player.OnTrickLanded += HandleTrickLanded;
@@ -250,6 +255,7 @@ namespace TrickyLines
         {
             GameObject go = MakePanel(parent, name, anchor, offset, dims, bg);
             Button btn = go.AddComponent<Button>();
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
             btn.onClick.AddListener(onClick);
             MakeLabel(go.transform, "Label", label, font, 26, new Vector2(0.5f, 0.5f), Vector2.zero, dims, Color.white, TextAnchor.MiddleCenter);
             return btn;
