@@ -1604,10 +1604,10 @@ namespace TrickyLines
                 SetMuscle(pose, "Right Lower Leg Stretch", 0.65f);
                 SetMuscle(pose, "Left Foot Up-Down", 0.05f);
                 SetMuscle(pose, "Right Foot Up-Down", 0.05f);
-                SetMuscle(pose, "Left Arm Down-Up", -0.30f);
-                SetMuscle(pose, "Right Arm Down-Up", -0.30f);
-                SetMuscle(pose, "Left Arm Front-Back", 0.38f);
-                SetMuscle(pose, "Right Arm Front-Back", -0.38f);
+                SetMuscle(pose, "Left Arm Down-Up", -0.45f);
+                SetMuscle(pose, "Right Arm Down-Up", -0.45f);
+                SetMuscle(pose, "Left Arm Front-Back", 0.08f);
+                SetMuscle(pose, "Right Arm Front-Back", -0.08f);
                 SetMuscle(pose, "Left Forearm Stretch", 0.60f);
                 SetMuscle(pose, "Right Forearm Stretch", 0.60f);
                 SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
@@ -1919,7 +1919,7 @@ namespace TrickyLines
         /// </summary>
         private static void AlignBoardBindings(Animator animator, Transform model, Vector3 travelForward)
         {
-            Transform board = FindBoard(model);
+            Transform board = FindRideBoard(model);
             if (board == null) return;
 
             Vector3 toe = ToeEdgeDirection(animator, model, travelForward);
@@ -1934,30 +1934,90 @@ namespace TrickyLines
 
         private static void ResetBoardDownhill(Transform model, Vector3 travelForward)
         {
-            Transform board = FindBoard(model);
+            Transform board = FindRideBoard(model);
             if (board == null) return;
             board.localPosition = new Vector3(0f, 0.04f, 0f);
             OrientBoard(board, travelForward, Vector3.up);
         }
 
+        private static Transform FindRideBoard(Transform model)
+        {
+            if (model == null) return null;
+            Transform board = FindBoard(model);
+            if (board == null && model.parent != null) board = FindBoard(model.parent);
+            return board;
+        }
+
+        private static Transform FindRiderRoot(Transform model)
+        {
+            Transform riderRoot = model;
+            while (riderRoot != null)
+            {
+                if (riderRoot.GetComponent<SnowboardController>() != null ||
+                    riderRoot.GetComponent<PackRivalAI>() != null)
+                {
+                    return riderRoot;
+                }
+                riderRoot = riderRoot.parent;
+            }
+            return model.parent != null ? model.parent : model;
+        }
+
         private static void PlantBootsOnBoard(Animator animator, Transform model)
         {
-            Transform board = FindBoard(model);
+            Transform board = FindRideBoard(model);
             Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
             if (board == null || leftFoot == null || rightFoot == null) return;
 
-            Vector3 feetMid = (leftFoot.position + rightFoot.position) * 0.5f;
-            Vector3 target = board.position + Vector3.up * 0.08f;
-            Renderer renderer = board.GetComponent<Renderer>();
-            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
-            if (renderer != null) target.y = renderer.bounds.max.y;
+            Bounds boardBounds;
+            if (!TryBoardWorldBounds(board, out boardBounds)) return;
 
-            Vector3 delta = target - feetMid;
-            delta.x = Mathf.Clamp(delta.x, -0.8f, 0.8f);
-            delta.y = Mathf.Clamp(delta.y, -0.8f, 0.8f);
-            delta.z = Mathf.Clamp(delta.z, -0.8f, 0.8f);
-            model.position += delta;
+            Vector3 feetMid = (leftFoot.position + rightFoot.position) * 0.5f;
+            Transform riderRoot = FindRiderRoot(model);
+            Vector3 boardShift = Vector3.zero;
+            boardShift.x = Mathf.Clamp(feetMid.x - boardBounds.center.x, -2.5f, 2.5f);
+            boardShift.z = Mathf.Clamp(feetMid.z - boardBounds.center.z, -2.5f, 2.5f);
+            boardShift.y = Mathf.Clamp((riderRoot.position.y + 0.02f) - boardBounds.min.y, -2.5f, 2.5f);
+            board.position += boardShift;
+
+            if (!TryBoardWorldBounds(board, out boardBounds)) return;
+            float footY = Mathf.Min(leftFoot.position.y, rightFoot.position.y);
+            float lift = Mathf.Clamp(boardBounds.max.y - footY, -2f, 2f);
+            model.position += Vector3.up * lift;
+        }
+
+        private static bool TryBoardWorldBounds(Transform board, out Bounds bounds)
+        {
+            bounds = new Bounds();
+            Renderer[] renderers = board.GetComponentsInChildren<Renderer>(true);
+            bool any = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || !renderer.enabled) continue;
+                if (IsBodyRenderer(renderer)) continue;
+                if (!any)
+                {
+                    bounds = renderer.bounds;
+                    any = true;
+                }
+                else bounds.Encapsulate(renderer.bounds);
+            }
+            return any;
+        }
+
+        private static bool IsBodyRenderer(Renderer renderer)
+        {
+            Transform t = renderer.transform;
+            while (t != null)
+            {
+                string n = t.name ?? "";
+                if (n.IndexOf("body", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                t = t.parent;
+            }
+            return false;
         }
 
         private static void PinBoardUnderFeet(Animator animator, Transform model)
