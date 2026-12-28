@@ -71,6 +71,13 @@ namespace TrickyLines
 
         private void Update()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.MobileTouchHud);
+            UpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.MobileTouchHud);
+        }
+
+        private void UpdateBody()
+        {
             if (player == null) return;
 
             player.touchSteerInput = _touchSteerDir;

@@ -17,7 +17,9 @@ Shader "TrickyLines/TrickySnowURP"
         _LineColorA ("Cyan Line", Color) = (0.05, 0.92, 1, 1)
         _LineColorB ("Orange Line", Color) = (1, 0.48, 0.06, 1)
         _KickerX ("Kicker X", Vector) = (0, -8, 7, 0)
-        _KickerZ ("Kicker Z", Vector) = (160, 410, 700, 960)
+        _KickerZ ("Kicker Z", Vector) = (200, 420, 640, 860)
+        _KickerX5 ("Kicker X 5", Float) = -3
+        _KickerZ5 ("Kicker Z 5", Float) = 1060
     }
 
     SubShader
@@ -62,6 +64,8 @@ Shader "TrickyLines/TrickySnowURP"
                 float4 _LineColorB;
                 float4 _KickerX;
                 float4 _KickerZ;
+                float _KickerX5;
+                float _KickerZ5;
             CBUFFER_END
 
             struct Attributes
@@ -158,7 +162,8 @@ Shader "TrickyLines/TrickySnowURP"
                 float c1 = ChevronMask(input.positionWS, _KickerX.y, _KickerZ.y);
                 float c2 = ChevronMask(input.positionWS, _KickerX.z, _KickerZ.z);
                 float c3 = ChevronMask(input.positionWS, _KickerX.w, _KickerZ.w);
-                float chevron = max(max(c0, c1), max(c2, c3)) * _Markings;
+                float c4 = ChevronMask(input.positionWS, _KickerX5, _KickerZ5);
+                float chevron = max(max(max(c0, c1), max(c2, c3)), c4) * _Markings;
                 float3 chevronCol = _LineColorB.rgb;
                 chevronCol = lerp(chevronCol, _LineColorA.rgb, step(0.01, c1));
                 chevronCol = lerp(chevronCol, _LineColorB.rgb, step(0.01, c2));

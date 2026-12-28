@@ -86,6 +86,8 @@ namespace TrickyLines
             {
                 uberSystem.OnUberStarted -= HandleUberStarted;
                 uberSystem.OnUberStarted += HandleUberStarted;
+                uberSystem.OnBoostStarted -= HandleBoostStarted;
+                uberSystem.OnBoostStarted += HandleBoostStarted;
             }
         }
 
@@ -103,10 +105,18 @@ namespace TrickyLines
             if (uberSystem != null)
             {
                 uberSystem.OnUberStarted -= HandleUberStarted;
+                uberSystem.OnBoostStarted -= HandleBoostStarted;
             }
         }
 
         private void Update()
+        {
+            FrameTimingProbe.Begin(FrameTimingProbe.TrickPopupHud);
+            UpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.TrickPopupHud);
+        }
+
+        private void UpdateBody()
         {
             float dt = Time.unscaledDeltaTime;
             for (int i = 0; i < PoolSize; i++)
@@ -190,6 +200,11 @@ namespace TrickyLines
         {
             int rank = player != null ? PackRivalAI.ComputePlayerRank(player.DistanceDownSlope) : 1;
             ShowPopup("FINISH!  #" + rank, new Color(1f, 0.9f, 0.25f), 2.4f);
+        }
+
+        private void HandleBoostStarted()
+        {
+            ShowPopup("BOOST!", new Color(1f, 0.78f, 0.15f), 0.9f);
         }
 
         private void HandleUberStarted(string trickName)

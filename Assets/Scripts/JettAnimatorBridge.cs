@@ -156,6 +156,13 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.JettAnimatorBridge);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.JettAnimatorBridge);
+        }
+
+        private void LateUpdateBody()
+        {
             if (!Application.isPlaying)
             {
                 ApplyEditModeRidePose();
@@ -1791,7 +1798,7 @@ namespace TrickyLines
             handler.GetHumanPose(ref pose);
             SnowboardController player = animator.GetComponentInParent<SnowboardController>();
             bool airborne = player != null && player.IsAirborne;
-            bool grabbing = airborne && player.IsGrabbing;
+            bool grabbing = airborne && player.GrabPoseBlend > 0.05f;
             float carve = 0f;
             float carveSign = 0f;
             if (player != null && !airborne)
@@ -2292,7 +2299,7 @@ namespace TrickyLines
             }
             else if (player.IsGrabbing && board != null)
             {
-                board.position += Vector3.up * 0.18f;
+                board.position += Vector3.up * 0.42f - travel * 0.08f;
             }
         }
 
@@ -2339,47 +2346,203 @@ namespace TrickyLines
                 SetMuscle(pose, "Spine Front-Back", 0.25f + 0.35f * tuck);
             }
 
-            if (!player.IsGrabbing) return;
-            SetMuscle(pose, "Left Lower Leg Stretch", 0.55f);
-            SetMuscle(pose, "Right Lower Leg Stretch", 0.55f);
-            SetMuscle(pose, "Left Upper Leg Front-Back", 0.55f);
-            SetMuscle(pose, "Right Upper Leg Front-Back", 0.55f);
+            if (player.GrabPoseBlend <= 0.05f) return;
+            float g = player.GrabPoseBlend;
+            SetMuscle(pose, "Left Lower Leg Stretch", Mathf.Lerp(0.28f, -0.15f, g));
+            SetMuscle(pose, "Right Lower Leg Stretch", Mathf.Lerp(0.28f, -0.15f, g));
+            SetMuscle(pose, "Left Upper Leg Front-Back", Mathf.Lerp(0.48f, 0.95f, g));
+            SetMuscle(pose, "Right Upper Leg Front-Back", Mathf.Lerp(0.48f, 0.95f, g));
+            SetMuscle(pose, "Spine Front-Back", Mathf.Lerp(0.38f, 0.62f, g));
+            SetMuscle(pose, "Chest Front-Back", Mathf.Lerp(0.16f, 0.38f, g));
             switch (player.GrabKind)
             {
                 case 2: // Mute
-                    SetMuscle(pose, "Left Arm Down-Up", -0.85f);
-                    SetMuscle(pose, "Left Arm Front-Back", 0.55f);
-                    SetMuscle(pose, "Right Arm Down-Up", 0.15f);
-                    SetMuscle(pose, "Spine Left-Right", 0.25f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.72f);
+                    SetMuscle(pose, "Left Forearm Stretch", -0.15f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.55f);
+                    SetMuscle(pose, "Right Arm Front-Back", -0.35f);
+                    SetMuscle(pose, "Spine Left-Right", 0.28f);
                     break;
                 case 3: // Melon
-                    SetMuscle(pose, "Left Arm Down-Up", -0.7f);
-                    SetMuscle(pose, "Left Arm Front-Back", -0.45f);
-                    SetMuscle(pose, "Right Arm Down-Up", 0.2f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.92f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.62f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.55f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.25f);
                     break;
                 case 4: // Method
-                    SetMuscle(pose, "Left Arm Down-Up", -0.8f);
-                    SetMuscle(pose, "Right Arm Front-Back", 0.55f);
-                    SetMuscle(pose, "Spine Front-Back", -0.35f);
-                    SetMuscle(pose, "Chest Front-Back", -0.2f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.35f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.62f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.45f);
+                    SetMuscle(pose, "Spine Front-Back", -0.15f);
+                    SetMuscle(pose, "Chest Front-Back", -0.25f);
                     break;
                 case 5: // Stalefish
-                    SetMuscle(pose, "Right Arm Down-Up", -0.85f);
-                    SetMuscle(pose, "Right Arm Front-Back", -0.55f);
-                    SetMuscle(pose, "Left Arm Down-Up", 0.15f);
-                    SetMuscle(pose, "Spine Twist Left-Right", 0.3f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Right Arm Front-Back", -0.7f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.58f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.2f);
+                    SetMuscle(pose, "Spine Twist Left-Right", 0.35f);
                     break;
                 case 6: // Nose
-                    SetMuscle(pose, "Left Arm Front-Back", 0.75f);
-                    SetMuscle(pose, "Left Arm Down-Up", -0.65f);
-                    SetMuscle(pose, "Right Upper Leg Front-Back", 0.15f);
-                    SetMuscle(pose, "Spine Front-Back", 0.4f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.9f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.85f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.4f);
+                    SetMuscle(pose, "Spine Front-Back", 0.55f);
                     break;
                 default: // Indy
-                    SetMuscle(pose, "Right Arm Down-Up", -0.85f);
-                    SetMuscle(pose, "Right Arm Front-Back", 0.5f);
-                    SetMuscle(pose, "Left Arm Down-Up", 0.2f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.68f);
+                    SetMuscle(pose, "Right Forearm Stretch", -0.2f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.58f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.25f);
                     break;
+            }
+        }
+
+        public static float LastGrabHandDistance = -1f;
+        private static bool _grabDistanceLogged;
+        private static readonly MaterialPropertyBlock BoardGlowBlock = new MaterialPropertyBlock();
+
+        public static void ResetGrabDistanceLog()
+        {
+            _grabDistanceLogged = false;
+            LastGrabHandDistance = -1f;
+        }
+
+        /// <summary>
+        /// Last write of the frame. Re-applies the air grab after stance and
+        /// animator holds, then reaches the grabbing hand onto the board edge.
+        /// </summary>
+        public static void ApplyFinalPlayerTrickPose()
+        {
+            if (!Application.isPlaying) return;
+            CacheRiderRefs();
+            SnowboardController player = _cachedPlayer;
+            if (player == null) return;
+
+            Animator animator = player.GetComponentInChildren<Animator>();
+            if (animator == null || !animator.isHuman) return;
+
+            ApplyBoostBoardGlow(player, animator);
+
+            bool airPose = player.IsAirborne || player.GrabPoseBlend > 0.02f || player.IsFlipping;
+            if (!airPose) return;
+
+            Transform model = animator.transform;
+            int stanceId = model.GetInstanceID();
+            LastStanceFrame.Remove(stanceId);
+            ApplyAthleticRidePose(animator, player.CarveTravelDirection);
+            ApplyRideLeanAndAirPitch(animator, model, player.CarveTravelDirection);
+
+            if (player.GrabPoseBlend > 0.2f)
+            {
+                ReachGrabHandToBoard(animator, model, player);
+                LogGrabDistanceOnce(animator, model, player);
+            }
+
+            DriveDrawnSkinsFromAnimator(player.transform, animator);
+        }
+
+        private static void ReachGrabHandToBoard(Animator animator, Transform model, SnowboardController player)
+        {
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            if (board == null) return;
+
+            bool leftHand = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
+            HumanBodyBones handBone = leftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand;
+            HumanBodyBones lowerBone = leftHand ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm;
+            HumanBodyBones upperBone = leftHand ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm;
+            Transform hand = animator.GetBoneTransform(handBone);
+            Transform lower = animator.GetBoneTransform(lowerBone);
+            Transform upper = animator.GetBoneTransform(upperBone);
+            if (hand == null || lower == null || upper == null) return;
+
+            Bounds bounds;
+            if (!TryBoardWorldBounds(board, out bounds)) return;
+
+            Vector3 target = bounds.center;
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
+            switch (player.GrabKind)
+            {
+                case 2: target += -right * bounds.extents.x * 0.15f + travel * 0.12f; break; // Mute toe
+                case 3: target += right * bounds.extents.x * 0.35f; break; // Melon heel
+                case 4: target += right * bounds.extents.x * 0.4f - travel * 0.05f; break; // Method
+                case 5: target += right * bounds.extents.x * 0.4f - travel * 0.18f; break; // Stalefish
+                case 6: target += travel * bounds.extents.z * 0.85f; break; // Nose
+                default: target += -right * bounds.extents.x * 0.2f - travel * 0.05f; break; // Indy
+            }
+            target.y = bounds.max.y;
+
+            float blend = player.GrabPoseBlend;
+            for (int i = 0; i < 4; i++)
+            {
+                AimBone(lower, hand, target, blend);
+                AimBone(upper, hand, target, blend);
+            }
+
+            board.position += Vector3.up * (0.28f * blend) - travel * (0.06f * blend);
+            board.Rotate(travel, (player.GrabKind == 4 ? -18f : 12f) * blend, Space.World);
+        }
+
+        private static void AimBone(Transform bone, Transform hand, Vector3 target, float blend)
+        {
+            Vector3 from = hand.position - bone.position;
+            Vector3 to = target - bone.position;
+            if (from.sqrMagnitude < 0.0001f || to.sqrMagnitude < 0.0001f) return;
+            Quaternion delta = Quaternion.FromToRotation(from, to);
+            bone.rotation = Quaternion.Slerp(bone.rotation, delta * bone.rotation, blend);
+        }
+
+        private static void LogGrabDistanceOnce(Animator animator, Transform model, SnowboardController player)
+        {
+            if (_grabDistanceLogged || player.GrabPoseBlend < 0.85f) return;
+            bool leftHand = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
+            Transform hand = animator.GetBoneTransform(leftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            if (hand == null || board == null) return;
+
+            Bounds bounds;
+            if (!TryBoardWorldBounds(board, out bounds)) return;
+            Vector3 closest = bounds.ClosestPoint(hand.position);
+            LastGrabHandDistance = Vector3.Distance(hand.position, closest);
+            _grabDistanceLogged = true;
+
+            try
+            {
+                string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs"));
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                string path = System.IO.Path.Combine(dir, "trickdemo.txt");
+                string line = (LastGrabHandDistance < 0.25f ? "PASS" : "FAIL")
+                    + " grab handToBoard=" + LastGrabHandDistance.ToString("0.000")
+                    + " kind=" + player.GrabKind;
+                System.IO.File.AppendAllText(path, line + "\n");
+            }
+            catch (System.Exception)
+            {
+            }
+        }
+
+        private static void ApplyBoostBoardGlow(SnowboardController player, Animator animator)
+        {
+            Transform board = FindBoardRoot(animator.transform);
+            if (board == null) board = FindBoard(animator.transform);
+            if (board == null) return;
+            Renderer[] renderers = GetCachedBoardRenderers(board);
+            bool glow = player.IsBoosting;
+            Color emission = glow ? new Color(1.6f, 0.85f, 0.15f, 1f) : Color.black;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null) continue;
+                renderer.GetPropertyBlock(BoardGlowBlock);
+                BoardGlowBlock.SetColor("_EmissionColor", emission);
+                renderer.SetPropertyBlock(BoardGlowBlock);
+                if (glow && renderer.sharedMaterial != null) renderer.sharedMaterial.EnableKeyword("_EMISSION");
             }
         }
 

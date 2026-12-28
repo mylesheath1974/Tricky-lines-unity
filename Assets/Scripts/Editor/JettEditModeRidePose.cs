@@ -18,7 +18,7 @@ namespace TrickyLines.Editor
 
         private static void Tick()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying)
             {
                 if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
                 return;

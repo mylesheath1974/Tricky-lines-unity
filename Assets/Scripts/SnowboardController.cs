@@ -51,7 +51,9 @@ namespace TrickyLines
         public float CurrentSpeedMph => _currentSpeed * 2.23694f;
         public bool IsGrounded => _isGrounded;
         public bool IsGrinding => _isGrinding;
-        public bool IsGrabbing => _isGrabbing;
+        public bool IsGrabbing => _isGrabbing || _grabPoseBlend > 0.05f;
+        public float GrabPoseBlend => _grabPoseBlend;
+        public bool GrabHeld => _isGrabbing;
         public bool IsAirborne => !_isGrounded && !_isGrinding;
         public bool IsBoosting => _uberSystem != null && _uberSystem.BoostBlend > 0.05f;
         public bool WantsBoost => _boostHeld;
@@ -63,6 +65,7 @@ namespace TrickyLines
         public int ActiveUberPose => _uberSystem != null && _uberSystem.IsUberActive ? _uberSystem.ActiveUberIndex : -1;
         public float UberPoseT => _uberSystem != null ? _uberSystem.UberPoseT : 0f;
         public bool BoardDetached => ActiveUberPose >= 0;
+        public bool DemoDriving => _demoDriving;
         public float CurrentSteerInput => _steerInput;
         public float CarveYawDegrees => _carveYawDegrees;
         public float CarveBankDegrees => _carveBankDegrees;
@@ -152,6 +155,15 @@ namespace TrickyLines
         private float _uberGravityTimer;
         private float _wipeoutTimer;
         private bool _grabHeldAtLand;
+        private bool _demoDriving;
+        private float _demoSteer;
+        private float _demoFlip;
+        private bool _demoJumpHeld;
+        private bool _demoBoostHeld;
+        private bool _demoJumpPressed;
+        private float _flipBuffer;
+        private int _flipBufferDir;
+        private bool _jumpHeldPrev;
         private float _carveYawDegrees;
         private float _carveBankDegrees;
         private float _carveYawRate;
@@ -162,8 +174,15 @@ namespace TrickyLines
         private float _airNosePitchDegrees;
         private bool _isGrabbing;
         private float _grabDuration;
+        private float _grabPoseBlend;
         private float _airTime;
         private string _activeGrabName = "INDY GRAB";
+        private bool _chargingJump;
+        private float _jumpReleasedAgo = 99f;
+        private KickerLaunch _pendingKicker;
+        private bool _flipHeldThrough;
+        private bool _demoUberPressed;
+        private readonly Collider[] _railHits = new Collider[8];
 
         // Rail grind state
         private bool _isGrinding;
@@ -229,6 +248,7 @@ namespace TrickyLines
 
         private void Update()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.SnowboardController);
             SampleInput();
 
             if (!_raceFinished)
@@ -262,9 +282,13 @@ namespace TrickyLines
             }
 
             UpdateJumpAndAirInput();
+            UpdateGrabBlend();
             UpdatePendingMeter();
             UpdateRiderVisualTilt();
+            FrameTimingProbe.Begin(FrameTimingProbe.SnowParticles);
             UpdateSnowFX();
+            FrameTimingProbe.End(FrameTimingProbe.SnowParticles);
+            FrameTimingProbe.End(FrameTimingProbe.SnowboardController);
         }
 
         private void LateUpdate()
@@ -346,7 +370,11 @@ namespace TrickyLines
             bool airborne = !_isGrounded || _jumpLockTimer > 0f;
             if (airborne)
             {
-                vel.y -= extraGravity * _gravityScale * Time.fixedDeltaTime;
+                TrickTuning jumpTune = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+                float gravityScale = jumpTune.fallGravityScale;
+                if (vel.y > jumpTune.apexVerticalSpeed) gravityScale = jumpTune.riseGravityScale;
+                else if (vel.y > -jumpTune.apexVerticalSpeed) gravityScale = jumpTune.apexGravityScale;
+                vel.y -= extraGravity * _gravityScale * gravityScale * Time.fixedDeltaTime;
                 TrySnapToNearbyRail();
             }
 
@@ -363,6 +391,64 @@ namespace TrickyLines
             _shoveLeftPressed = ReadKeyDown(KeyCode.Q);
             _shoveRightPressed = false;
             _uberPressed = ReadKeyDown(KeyCode.E) || ReadKeyDown(KeyCode.F);
+            if (_demoUberPressed)
+            {
+                _uberPressed = true;
+                _demoUberPressed = false;
+            }
+
+            if (_demoDriving)
+            {
+                _steerInput = Mathf.Clamp(_demoSteer, -1f, 1f);
+                _airFlipInput = Mathf.Clamp(_demoFlip, -1f, 1f);
+                _jumpPressed = _demoJumpHeld && !_jumpHeld;
+                _jumpHeld = _demoJumpHeld;
+                _boostHeld = _demoBoostHeld;
+                if (_demoJumpPressed)
+                {
+                    _jumpPressed = true;
+                    _demoJumpPressed = false;
+                }
+            }
+
+            if (Mathf.Abs(_airFlipInput) > 0.55f)
+            {
+                _flipBuffer = 0.22f;
+                _flipBufferDir = _airFlipInput > 0f ? 1 : -1;
+            }
+            else if (_flipBuffer > 0f)
+            {
+                _flipBuffer -= Time.deltaTime;
+            }
+        }
+
+        public void SetDemoDriving(bool driving)
+        {
+            _demoDriving = driving;
+            if (!driving)
+            {
+                _demoSteer = 0f;
+                _demoFlip = 0f;
+                _demoJumpHeld = false;
+                _demoBoostHeld = false;
+                _demoJumpPressed = false;
+            }
+        }
+
+        public void SetDemoInput(float steer, float flip, bool jumpHeld, bool boostHeld, bool jumpPressed)
+        {
+            _demoDriving = true;
+            _demoSteer = steer;
+            _demoFlip = flip;
+            _demoJumpHeld = jumpHeld;
+            _demoBoostHeld = boostHeld;
+            if (jumpPressed) _demoJumpPressed = true;
+        }
+
+        public void SetDemoUberPressed()
+        {
+            _demoDriving = true;
+            _demoUberPressed = true;
         }
 
         private float ReadSteerInput()
@@ -540,32 +626,53 @@ namespace TrickyLines
         {
             bool jumpHeld = _jumpHeld;
 
-            if (CanStartJump())
+            bool airborneForTricks = IsAirborne || _jumpLockTimer > 0f;
+            if (!jumpHeld && _wasJumpHeld) _jumpReleasedAgo = 0f;
+            else _jumpReleasedAgo += Time.deltaTime;
+
+            if (!airborneForTricks && CanStartJump())
             {
-                bool startJump = _jumpPressed || (jumpHeld && !_wasJumpHeld);
-                if (startJump && !_jumpConsumedForThisHold)
+                // Hold Space on the snow to charge. Release pops the ollie.
+                // The same charge feeds a kicker when it is released on the lip.
+                if (jumpHeld)
                 {
-                    // A tap must ollie immediately. Charge stays at 0 so the pop
-                    // uses minJumpForce; holding after takeoff becomes a grab.
-                    QueueJump(0f);
-                    _jumpConsumedForThisHold = true;
+                    _chargingJump = true;
+                    _jumpCharge = Mathf.Min(jumpChargeTime, _jumpCharge + Time.deltaTime);
                 }
+                else if (_chargingJump && _wasJumpHeld && !_jumpConsumedForThisHold && _pendingKicker == null)
+                {
+                    QueueJump(_jumpCharge);
+                    _jumpConsumedForThisHold = true;
+                    _chargingJump = false;
+                    _jumpCharge = 0f;
+                }
+                else if (!jumpHeld)
+                {
+                    _chargingJump = false;
+                    if (_jumpReleasedAgo > 0.2f) _jumpCharge = 0f;
+                }
+
+                TryLaunchPendingKicker();
             }
-            else
+            else if (airborneForTricks)
             {
-                // Mid-air: A/D spin in 180-degree steps, W/S flip once, Space holds a grab.
-                if (_takeoffGrace <= 0f && (_uberSystem == null || !_uberSystem.IsUberActive))
+                // Mid-air: A/D spin, W/S flip, Space holds a grab.
+                // Coyote/jump-lock must not send Space back into the jump path.
+                if (_uberSystem == null || !_uberSystem.IsUberActive)
                 {
                     UpdateAirTricks();
                 }
 
-                if (jumpHeld)
+                // A Space hold that began as the ollie becomes a grab once airborne.
+                // A fresh Space press in the air also starts the grab.
+                bool grabHeld = jumpHeld || (_jumpHeldPrev && jumpHeld);
+                if (jumpHeld || _jumpPressed)
                 {
                     if (!_isGrabbing)
                     {
                         BeginGrab();
                     }
-                    else if (_jumpPressed)
+                    else if (_jumpPressed && _jumpHeldPrev)
                     {
                         _grabKind = 6;
                         _activeGrabName = "NOSE GRAB";
@@ -576,9 +683,10 @@ namespace TrickyLines
                 else
                 {
                     _isGrabbing = false;
-                    _grabKind = 0;
                 }
             }
+
+            _jumpHeldPrev = jumpHeld;
 
             if (!jumpHeld) _jumpConsumedForThisHold = false;
             _wasJumpHeld = jumpHeld;
@@ -609,8 +717,9 @@ namespace TrickyLines
                 FinishRailGrind(true);
             }
 
+            TrickTuning jumpTune = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
             float chargeT = Mathf.Clamp01(charge / jumpChargeTime);
-            float jumpImpulse = Mathf.Lerp(minJumpForce, maxJumpForce, chargeT) * kickerBonus;
+            float jumpImpulse = (jumpTune.ollieLaunchSpeed + jumpTune.ollieChargeBonus * chargeT) * kickerBonus;
 
             Vector3 vel = _rb.velocity;
             vel.y = jumpImpulse;
@@ -639,13 +748,14 @@ namespace TrickyLines
 
             float yawError = AngleToNearest(_airYawAccum, 180f);
             float flipError = AngleToNearest(_airPitchAccum, 360f);
-            bool unfinishedFlip = _flipActive || flipError > 40f;
+            bool badFlipRelease = !_flipHeldThrough && (_flipActive || flipError > tuning.sloppyTilt);
             int quality = 0; // 0 clean, 1 sloppy, 2 wipeout
-            if (unfinishedFlip || yawError > tuning.sloppyYaw || flipError > tuning.sloppyTilt)
+            // Wipeout only for a grab still held at touchdown, or a flip released mid-rotation.
+            if (_grabHeldAtLand || badFlipRelease || yawError > tuning.sloppyYaw)
             {
                 quality = 2;
             }
-            else if (_grabHeldAtLand || yawError > tuning.cleanYaw || flipError > tuning.cleanTilt)
+            else if (yawError > tuning.cleanYaw || flipError > tuning.cleanTilt)
             {
                 quality = 1;
             }
@@ -730,9 +840,10 @@ namespace TrickyLines
         {
             if (_railCooldown > 0f || _rb.velocity.y > 4f) return;
 
-            Collider[] hits = Physics.OverlapSphere(transform.position, railSnapRadius);
-            foreach (Collider hit in hits)
+            int hitCount = Physics.OverlapSphereNonAlloc(transform.position, railSnapRadius, _railHits);
+            for (int i = 0; i < hitCount; i++)
             {
+                Collider hit = _railHits[i];
                 if (hit != null && hit.CompareTag("GrindRail"))
                 {
                     StartRailGrind(hit.transform);
@@ -883,7 +994,7 @@ namespace TrickyLines
                 bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f;
                 float carveIntensity = Mathf.Abs(_steerInput);
                 float spray = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
-                if (IsBoosting) spray = Mathf.Max(spray, 120f);
+                if (IsBoosting) spray = Mathf.Max(spray, 70f);
                 emission.rateOverTime = spray;
             }
 
@@ -891,7 +1002,7 @@ namespace TrickyLines
             {
                 var em = boostTrailFX.emission;
                 bool boostActive = IsBoosting;
-                em.rateOverTime = boostActive ? 78f : 0f;
+                em.rateOverTime = boostActive ? 64f : 0f;
             }
         }
 
@@ -918,7 +1029,7 @@ namespace TrickyLines
                 _spinElapsed = 0f;
                 _spinDuration = tuning.spin180Seconds;
             }
-            else if (_spinActive && Mathf.Abs(steer) > 0.55f && Mathf.Sign(steer) == _spinDir)
+            else             if (_spinActive && Mathf.Abs(steer) > 0.55f && Mathf.Sign(steer) == _spinDir)
             {
                 float absTarget = Mathf.Abs(_spinTarget);
                 if (absTarget < 359f && _spinElapsed >= _spinDuration * 0.85f)
@@ -930,6 +1041,11 @@ namespace TrickyLines
                 {
                     _spinTarget = _spinDir * 540f;
                     _spinDuration = tuning.spin540Seconds;
+                }
+                else if (absTarget < 719f && absTarget >= 539f && _spinElapsed >= _spinDuration * 0.85f && _predictedAirtime > 0.7f)
+                {
+                    _spinTarget = _spinDir * 720f;
+                    _spinDuration = tuning.spin720Seconds;
                 }
             }
             else if (_spinActive && Mathf.Abs(steer) < 0.25f)
@@ -950,25 +1066,93 @@ namespace TrickyLines
                 }
             }
 
-            if (!_flipActive && Mathf.Abs(flip) > 0.55f)
+            bool flipHeld = Mathf.Abs(flip) > 0.55f;
+            bool flipBuffered = _flipBuffer > 0f;
+            if (!_flipActive && (flipHeld || flipBuffered))
             {
                 _flipActive = true;
-                _flipDir = flip > 0f ? 1 : -1;
+                _flipDir = flipHeld ? (flip > 0f ? 1 : -1) : _flipBufferDir;
+                if (_flipDir == 0) _flipDir = 1;
                 _flipTarget = _airPitchAccum + _flipDir * 360f;
                 _flipElapsed = 0f;
-                _flipDuration = tuning.flipSeconds;
+                float air = _predictedAirtime > 0.2f ? _predictedAirtime : 1.1f;
+                _flipDuration = Mathf.Clamp(air * 0.55f, 0.42f, tuning.flipSeconds);
+                _flipHeldThrough = true;
+                _flipBuffer = 0f;
             }
 
             if (_flipActive)
             {
+                if (!flipHeld) _flipHeldThrough = false;
                 _flipElapsed += dt;
+                float remain = Mathf.Abs(_flipTarget - _airPitchAccum);
                 float speed = 360f / Mathf.Max(0.08f, _flipDuration);
+                // Held flips finish before touchdown, including a second rotation on big air.
+                if (flipHeld && _predictedAirtime > 0.05f && _predictedAirtime < _flipDuration)
+                {
+                    speed = Mathf.Max(speed, remain / Mathf.Max(0.08f, _predictedAirtime * 0.72f));
+                }
                 _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, _flipTarget, speed * dt);
                 if (Mathf.Abs(_airPitchAccum - _flipTarget) < 0.4f)
                 {
-                    _flipActive = false;
+                    if (flipHeld && _predictedAirtime > 0.85f)
+                    {
+                        _flipTarget += _flipDir * 360f;
+                        _flipElapsed = 0f;
+                        _flipDuration = Mathf.Clamp(_predictedAirtime * 0.5f, 0.42f, tuning.flipSeconds);
+                    }
+                    else
+                    {
+                        _flipActive = false;
+                    }
                 }
             }
+        }
+
+        private void UpdateGrabBlend()
+        {
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            float target = _isGrabbing ? 1f : 0f;
+            float seconds = target > _grabPoseBlend ? tuning.grabBlendIn : tuning.grabBlendOut;
+            _grabPoseBlend = Mathf.MoveTowards(_grabPoseBlend, target, Time.deltaTime / Mathf.Max(0.04f, seconds));
+            if (!_isGrabbing && _grabPoseBlend <= 0.001f) _grabKind = 0;
+        }
+
+        private void TryLaunchPendingKicker()
+        {
+            if (_pendingKicker == null || _jumpLockTimer > 0f) return;
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            bool releasedOnLip = _jumpReleasedAgo <= tuning.kickerReleaseWindow;
+            float chargeT = (_jumpHeld || releasedOnLip || _chargingJump) ? Mathf.Clamp01(_jumpCharge / jumpChargeTime) : 0f;
+            float launch = _pendingKicker.launchSpeed + tuning.kickerChargeBonus * chargeT;
+            float lip = _pendingKicker.lipHeight;
+
+            Vector3 pos = transform.position;
+            if (pos.y < lip) pos.y = lip;
+            transform.position = pos;
+
+            Vector3 vel = _rb.velocity;
+            vel.y = launch;
+            vel.z = _currentSpeed;
+            _rb.velocity = vel;
+
+            _pendingKicker = null;
+            _isGrounded = false;
+            _coyoteTimer = 0f;
+            _jumpCharge = 0f;
+            _chargingJump = false;
+            _jumpConsumedForThisHold = true;
+            _airYawAccum = 0f;
+            _airPitchAccum = 0f;
+            _grabDuration = 0f;
+            _isGrabbing = false;
+            _grabKind = 0;
+            _airTime = 0f;
+            _takeoffGrace = 0.12f;
+            _jumpLockTimer = jumpGroundIgnoreTime;
+            _airNosePitchDegrees = 10f;
+            ResetTrickMotion();
+            UpdatePredictedAirtime();
         }
 
         private void BeginGrab()
@@ -1012,9 +1196,11 @@ namespace TrickyLines
                 _airYawAccum = _spinTarget;
                 _spinActive = false;
             }
-            if (_flipActive)
+            if (_flipActive && _flipHeldThrough)
             {
-                // Leave unfinished flips unfinished so landing can wipe out.
+                _airPitchAccum = Mathf.Round(_airPitchAccum / 360f) * 360f;
+                if (Mathf.Abs(_airPitchAccum) < 1f) _airPitchAccum = _flipDir * 360f;
+                _flipActive = false;
             }
         }
 
@@ -1044,6 +1230,7 @@ namespace TrickyLines
         {
             string label = "";
             int spins = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
+            if (spins > 720) spins = 720;
             int flips = Mathf.RoundToInt(Mathf.Abs(_airPitchAccum) / 360f);
             if (flips >= 1) label += (_airPitchAccum >= 0f ? "FRONT FLIP " : "BACK FLIP ");
             if (spins >= 180) label += spins + " ";
@@ -1055,9 +1242,11 @@ namespace TrickyLines
         {
             float meter = 0f;
             int spins = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
+            if (spins > 720) spins = 720;
             int flips = Mathf.RoundToInt(Mathf.Abs(_airPitchAccum) / 360f);
             if (flips >= 1) meter += tuning.flipPoints * flips;
-            if (spins >= 540) meter += tuning.spin540Points;
+            if (spins >= 720) meter += tuning.spin540Points + 6f;
+            else if (spins >= 540) meter += tuning.spin540Points;
             else if (spins >= 360) meter += tuning.spin360Points;
             else if (spins >= 180) meter += tuning.spin180Points;
 
@@ -1092,7 +1281,7 @@ namespace TrickyLines
         {
             _predictedAirtime = 0.4f;
             if (_rb == null) return;
-            float height = Mathf.Max(0.05f, transform.position.y);
+            float height = Mathf.Max(0.05f, transform.position.y - 0.02f);
             float vy = _rb.velocity.y;
             float g = 9.81f + extraGravity * _gravityScale;
             // Solve y + vy t - 0.5 g t^2 = 0
@@ -1107,7 +1296,8 @@ namespace TrickyLines
         {
             TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
             if (_predictedAirtime > tuning.landAssistSeconds) return;
-            if (_isGrabbing)
+            // Keep the grab pose until the last moment so a held Space stays visible in the air.
+            if (_isGrabbing && _predictedAirtime <= tuning.grabReleaseGrace)
             {
                 _isGrabbing = false;
                 _grabKind = 0;
@@ -1116,9 +1306,9 @@ namespace TrickyLines
             float yawTarget = Mathf.Round(_airYawAccum / 180f) * 180f;
             float pitchTarget = Mathf.Round(_airPitchAccum / 360f) * 360f;
             _airYawAccum = Mathf.MoveTowards(_airYawAccum, yawTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
-            if (!_flipActive)
+            if (_flipHeldThrough || !_flipActive)
             {
-                _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, pitchTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
+                _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, pitchTarget, 420f * Time.fixedDeltaTime);
             }
         }
 
@@ -1157,7 +1347,10 @@ namespace TrickyLines
         {
             if (other.CompareTag("Kicker"))
             {
-                ExecuteJump(1.45f);
+                KickerLaunch kicker = other.GetComponent<KickerLaunch>();
+                if (kicker == null) kicker = other.GetComponentInParent<KickerLaunch>();
+                _pendingKicker = kicker;
+                TryLaunchPendingKicker();
             }
             else if (other.CompareTag("Checkpoint"))
             {

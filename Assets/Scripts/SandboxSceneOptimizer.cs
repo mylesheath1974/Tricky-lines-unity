@@ -1,0 +1,219 @@
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace TrickyLines
+{
+    /// <summary>
+    /// Play Mode pass that keeps the Gate 1 sandbox cheap: one camera, capped
+    /// particles, short shadows, instanced course materials, and a 0.75 Editor
+    /// render scale on high-DPI Game views.
+    /// </summary>
+    public class SandboxSceneOptimizer : MonoBehaviour
+    {
+        private float _nextShadowCull;
+        private Transform _player;
+        private Renderer[] _shadowRenderers;
+        private float[] _shadowZ;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Bootstrap()
+        {
+            if (FindObjectOfType<SandboxSceneOptimizer>() != null) return;
+            GameObject go = new GameObject("SandboxSceneOptimizer");
+            DontDestroyOnLoad(go);
+            go.AddComponent<SandboxSceneOptimizer>();
+        }
+
+        private void Start()
+        {
+            ApplyOnce();
+        }
+
+        private void LateUpdate()
+        {
+            if (Time.unscaledTime < _nextShadowCull) return;
+            _nextShadowCull = Time.unscaledTime + 0.25f;
+            CullDistantShadows();
+        }
+
+        private void ApplyOnce()
+        {
+            KeepOneCamera();
+            CapParticles();
+            TunePipeline();
+            EnableInstancingAndStatic();
+            CacheShadowRenderers();
+            CullDistantShadows();
+            CourseArtDressing dressing = FindObjectOfType<CourseArtDressing>();
+            if (dressing != null) dressing.EnsureChunkedForest();
+            StaticBatchDecor();
+        }
+
+        private static void KeepOneCamera()
+        {
+            Camera[] cameras = FindObjectsOfType<Camera>();
+            Camera keep = Camera.main;
+            if (keep == null && cameras.Length > 0) keep = cameras[0];
+            for (int i = 0; i < cameras.Length; i++)
+            {
+                Camera cam = cameras[i];
+                if (cam == null) continue;
+                bool main = cam == keep;
+                cam.enabled = main;
+                if (!main) continue;
+                cam.allowHDR = false;
+                cam.allowMSAA = true;
+                UniversalAdditionalCameraData data = cam.GetUniversalAdditionalCameraData();
+                if (data == null) continue;
+                data.renderShadows = true;
+                data.renderPostProcessing = false;
+                data.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            }
+
+            AudioListener[] listeners = FindObjectsOfType<AudioListener>();
+            bool kept = false;
+            for (int i = 0; i < listeners.Length; i++)
+            {
+                if (listeners[i] == null) continue;
+                bool main = keep != null && listeners[i].gameObject == keep.gameObject;
+                listeners[i].enabled = main && !kept;
+                if (main) kept = true;
+            }
+        }
+
+        private static void CapParticles()
+        {
+            ParticleSystem[] systems = FindObjectsOfType<ParticleSystem>();
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null) continue;
+                ParticleSystem.MainModule main = ps.main;
+                string n = ps.gameObject.name ?? "";
+                int cap = 80;
+                if (n.IndexOf("Ambient", System.StringComparison.OrdinalIgnoreCase) >= 0) cap = 160;
+                else if (n.IndexOf("Boost", System.StringComparison.OrdinalIgnoreCase) >= 0) cap = 90;
+                else if (n.IndexOf("Firework", System.StringComparison.OrdinalIgnoreCase) >= 0) cap = 40;
+                else if (n.IndexOf("Spray", System.StringComparison.OrdinalIgnoreCase) >= 0) cap = 70;
+                if (main.maxParticles > cap) main.maxParticles = cap;
+
+                ParticleSystem.EmissionModule emission = ps.emission;
+                if (n.IndexOf("Ambient", System.StringComparison.OrdinalIgnoreCase) >= 0 && emission.rateOverTime.constant > 28f)
+                {
+                    emission.rateOverTime = 28f;
+                }
+            }
+        }
+
+        private static void TunePipeline()
+        {
+            QualitySettings.shadowDistance = 40f;
+            QualitySettings.shadowCascades = 2;
+            UniversalRenderPipelineAsset urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (urp == null) urp = QualitySettings.renderPipeline as UniversalRenderPipelineAsset;
+            if (urp == null) return;
+
+            urp.shadowDistance = 40f;
+            urp.supportsHDR = false;
+            urp.supportsCameraDepthTexture = false;
+            urp.supportsCameraOpaqueTexture = false;
+            urp.msaaSampleCount = 2;
+
+            bool retina = Application.isEditor && (Screen.dpi >= 140f || Screen.width >= 1800 || Screen.height >= 1100);
+            urp.renderScale = retina ? 0.75f : 1f;
+        }
+
+        private static void EnableInstancingAndStatic()
+        {
+            Renderer[] renderers = FindObjectsOfType<Renderer>();
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null) continue;
+                Material[] mats = renderer.sharedMaterials;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    if (mats[m] != null) mats[m].enableInstancing = true;
+                }
+
+                string n = renderer.gameObject.name ?? "";
+                bool course = n.IndexOf("Pine", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || n.IndexOf("Slalom", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || n.IndexOf("SafetyNet", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || n.IndexOf("Banner", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || n.IndexOf("Arch", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (course) renderer.gameObject.isStatic = true;
+            }
+        }
+
+        private void CacheShadowRenderers()
+        {
+            Renderer[] renderers = FindObjectsOfType<Renderer>();
+            int count = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] != null && renderers[i].shadowCastingMode != ShadowCastingMode.Off) count++;
+            }
+
+            _shadowRenderers = new Renderer[count];
+            _shadowZ = new float[count];
+            int w = 0;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null || renderer.shadowCastingMode == ShadowCastingMode.Off) continue;
+                _shadowRenderers[w] = renderer;
+                _shadowZ[w] = renderer.bounds.center.z;
+                w++;
+            }
+
+            SnowboardController player = FindObjectOfType<SnowboardController>();
+            _player = player != null ? player.transform : null;
+        }
+
+        private void CullDistantShadows()
+        {
+            if (_shadowRenderers == null) return;
+            if (_player == null)
+            {
+                SnowboardController player = FindObjectOfType<SnowboardController>();
+                if (player != null) _player = player.transform;
+            }
+            if (_player == null) return;
+
+            float pz = _player.position.z;
+            for (int i = 0; i < _shadowRenderers.Length; i++)
+            {
+                Renderer renderer = _shadowRenderers[i];
+                if (renderer == null) continue;
+                bool rider = renderer.GetComponentInParent<SnowboardController>() != null
+                    || renderer.GetComponentInParent<PackRivalAI>() != null;
+                float dz = Mathf.Abs(renderer.bounds.center.z - pz);
+                if (rider)
+                {
+                    renderer.shadowCastingMode = dz > 40f ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                }
+                else if (dz > 40f)
+                {
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                }
+            }
+        }
+
+        private static void StaticBatchDecor()
+        {
+            CourseArtDressing dressing = FindObjectOfType<CourseArtDressing>();
+            if (dressing == null) return;
+            for (int i = 0; i < dressing.transform.childCount; i++)
+            {
+                Transform child = dressing.transform.GetChild(i);
+                if (child == null) continue;
+                string n = child.name ?? "";
+                if (n.StartsWith("PineChunk")) continue;
+                if (child.childCount < 2) continue;
+                StaticBatchingUtility.Combine(child.gameObject);
+            }
+        }
+    }
+}

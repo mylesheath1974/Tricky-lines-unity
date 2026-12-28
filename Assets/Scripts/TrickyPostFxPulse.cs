@@ -48,6 +48,13 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.TrickyPostFxPulse);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.TrickyPostFxPulse);
+        }
+
+        private void LateUpdateBody()
+        {
             if (_chromatic == null) CacheOverride();
             if (_chromatic == null) return;
 

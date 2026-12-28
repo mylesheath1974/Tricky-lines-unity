@@ -37,6 +37,7 @@ namespace TrickyLines
         public event Action<string, int> OnUberCompleted;
         public event Action OnUberReady;
         public event Action<string> OnSandboxHint;
+        public event Action OnBoostStarted;
 
         public float MeterFlash => _meterFlash;
         public bool SandboxToolsEnabled => Application.isEditor || Debug.isDebugBuild;
@@ -68,6 +69,7 @@ namespace TrickyLines
         private float _meterFlash;
         private bool _boostHeldLast;
         private bool _fillKeyHeld;
+        private bool _boostAnnounced;
 
         private float MaxMeter => Mathf.Max(1f, tuningOrDefault.meterMax);
 
@@ -121,6 +123,16 @@ namespace TrickyLines
             if (_boostBlend > 0.01f && !HasInfiniteBoost)
             {
                 _meter = Mathf.Max(0f, _meter - t.boostDrainPerSecond * _boostBlend * dt);
+            }
+
+            if (_boostBlend > 0.2f && !_boostAnnounced)
+            {
+                _boostAnnounced = true;
+                OnBoostStarted?.Invoke();
+            }
+            else if (_boostBlend < 0.05f)
+            {
+                _boostAnnounced = false;
             }
 
             if (_meter >= MaxMeter - 0.01f && !_readyAnnounced)
@@ -300,6 +312,11 @@ namespace TrickyLines
         private void ApplySandboxStartMeter()
         {
             _meter = Mathf.Clamp(tuningOrDefault.sandboxStartMeter, 0f, MaxMeter);
+            if (_meter >= MaxMeter - 0.01f)
+            {
+                _uberWindow = tuningOrDefault.uberWindowSeconds;
+                _readyAnnounced = true;
+            }
         }
 
         private void FlashMeter()

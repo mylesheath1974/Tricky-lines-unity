@@ -59,6 +59,13 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.UberCameraRig);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.UberCameraRig);
+        }
+
+        private void LateUpdateBody()
+        {
             EnsureTarget();
             if (target == null) return;
 

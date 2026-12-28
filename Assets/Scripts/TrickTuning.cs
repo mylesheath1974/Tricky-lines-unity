@@ -11,8 +11,8 @@ namespace TrickyLines
     {
         [Header("Meter")]
         public float meterMax = 100f;
-        // Sandbox only. The real mountain run will probably start at 0.
-        public float sandboxStartMeter = 50f;
+        // Sandbox only. Starts full so boost and Uber can be tested immediately.
+        public float sandboxStartMeter = 100f;
         public float boostMinMeter = 5f;
         public float plainJumpAirtime = 0.6f;
         public float plainJumpPoints = 3f;
@@ -41,7 +41,7 @@ namespace TrickyLines
         public float decayDelay = 5f;
         public float decayPerSecond = 2f;
         public float wipeoutMeterLoss = 25f;
-        public float boostFovKick = 6f;
+        public float boostFovKick = 12f;
 
         [Header("Uber")]
         public float uberWindowSeconds = 20f;
@@ -50,11 +50,25 @@ namespace TrickyLines
         public float uberGravitySeconds = 1.6f;
         public float uberLandBlend = 0.35f;
 
+        [Header("Jump Arc")]
+        public float ollieLaunchSpeed = 11.0f;
+        public float ollieChargeBonus = 1.6f;
+        public float riseGravityScale = 0.62f;
+        public float apexGravityScale = 0.48f;
+        public float fallGravityScale = 1.0f;
+        public float apexVerticalSpeed = 2.2f;
+        public float kickerChargeBonus = 3.4f;
+        public float kickerReleaseWindow = 0.18f;
+
         [Header("Trick Timing")]
-        public float flipSeconds = 0.75f;
-        public float spin180Seconds = 0.30f;
-        public float spin360Seconds = 0.55f;
-        public float spin540Seconds = 0.80f;
+        public float flipSeconds = 0.72f;
+        public float spin180Seconds = 0.32f;
+        public float spin360Seconds = 0.58f;
+        public float spin540Seconds = 0.82f;
+        public float spin720Seconds = 1.05f;
+        public float grabBlendIn = 0.12f;
+        public float grabBlendOut = 0.15f;
+        public float grabReleaseGrace = 0.10f;
 
         [Header("Landing")]
         public float landAssistSeconds = 0.20f;

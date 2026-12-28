@@ -100,12 +100,12 @@ namespace TrickyLines.Editor
             cam.farClipPlane = 2200f;
             cam.backgroundColor = AlpineDaylight.Horizon;
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-            cam.allowHDR = true;
+            cam.allowHDR = false;
             cam.allowMSAA = true;
             camObj.AddComponent<AudioListener>();
 
             UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
-            camData.renderPostProcessing = true;
+            camData.renderPostProcessing = false;
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             camData.antialiasingQuality = AntialiasingQuality.Medium;
@@ -214,13 +214,16 @@ namespace TrickyLines.Editor
 
         private static void RaiseAlpineShadowDistance()
         {
-            QualitySettings.shadowDistance = 55f;
+            QualitySettings.shadowDistance = 40f;
             QualitySettings.shadowCascades = 2;
             QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
             QualitySettings.antiAliasing = 2;
             UniversalRenderPipelineAsset urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
             if (urp == null) return;
-            urp.shadowDistance = 55f;
+            urp.shadowDistance = 40f;
+            urp.supportsHDR = false;
+            urp.supportsCameraDepthTexture = false;
+            urp.supportsCameraOpaqueTexture = false;
             urp.shadowCascadeCount = 2;
             urp.msaaSampleCount = 2;
             EditorUtility.SetDirty(urp);
@@ -483,15 +486,16 @@ namespace TrickyLines.Editor
             if (defaultRenderer != null) defaultRenderer.intValue = 0;
             pipelineSO.ApplyModifiedPropertiesWithoutUndo();
 
-            urpAsset.supportsHDR = true;
+            urpAsset.supportsHDR = false;
             urpAsset.msaaSampleCount = 2;
             urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
-            urpAsset.shadowDistance = 55f;
+            urpAsset.shadowDistance = 40f;
             urpAsset.shadowCascadeCount = 2;
             SetPipelineFlag(urpAsset, "m_MainLightShadowsSupported", true);
             SetPipelineFlag(urpAsset, "m_AnyShadowsSupported", true);
             SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", false);
             SetPipelineFlag(urpAsset, "m_RequireDepthTexture", false);
+            SetPipelineFlag(urpAsset, "m_RequireOpaqueTexture", false);
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
             QualitySettings.renderPipeline = urpAsset;
@@ -583,7 +587,7 @@ namespace TrickyLines.Editor
             QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
             QualitySettings.shadowResolution = UnityEngine.ShadowResolution.Medium;
             QualitySettings.shadowCascades = 2;
-            QualitySettings.shadowDistance = 55f;
+            QualitySettings.shadowDistance = 40f;
             QualitySettings.antiAliasing = 2;
         }
 
@@ -967,7 +971,7 @@ namespace TrickyLines.Editor
             main.startSize = boostTrail ? 0.22f : 0.30f;
             main.startColor = color;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = boostTrail ? 180 : 240;
+            main.maxParticles = boostTrail ? 90 : 70;
             main.gravityModifier = boostTrail ? 0.05f : 0.55f;
 
             var em = ps.emission;

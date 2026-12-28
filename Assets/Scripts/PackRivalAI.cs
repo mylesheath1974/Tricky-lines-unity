@@ -87,6 +87,13 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.PackRivalAI);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.PackRivalAI);
+        }
+
+        private void LateUpdateBody()
+        {
             // Same ride-clip crouch as Jett, even if the rival bridge did not bind.
             BindVisualRoot();
             if (visualRoot == null) return;
@@ -134,9 +141,16 @@ namespace TrickyLines
         {
             if (other.CompareTag("Kicker") && _rb != null)
             {
+                KickerLaunch kicker = other.GetComponent<KickerLaunch>();
                 Vector3 v = _rb.velocity;
-                v.y = 14f;
+                v.y = kicker != null ? kicker.launchSpeed : 16f;
                 _rb.velocity = v;
+                if (kicker != null && transform.position.y < kicker.lipHeight)
+                {
+                    Vector3 pos = transform.position;
+                    pos.y = kicker.lipHeight;
+                    transform.position = pos;
+                }
             }
         }
 
