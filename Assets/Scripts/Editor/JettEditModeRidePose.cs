@@ -5,9 +5,8 @@ using UnityEngine;
 namespace TrickyLines.Editor
 {
     /// <summary>
-    /// The edit-mode Game view does not keep a runtime Animator.Play pose.
-    /// Sample Carve_Flow onto every rider while the editor is stopped, then
-    /// turn each rider visual as one piece, the same pose used in Play Mode.
+    /// The edit-mode Game view uses the same upright ride stance as Play Mode.
+    /// Carve_Flow is not sampled, because that clip hunches the spine.
     /// </summary>
     [InitializeOnLoad]
     public static class JettEditModeRidePose
@@ -25,19 +24,14 @@ namespace TrickyLines.Editor
                 return;
             }
 
-            AnimationClip ride = FindRideClip();
-            if (ride == null) return;
-
-            if (!AnimationMode.InAnimationMode()) AnimationMode.StartAnimationMode();
-
             SnowboardController player = Object.FindObjectOfType<SnowboardController>();
-            PoseRoot(player != null ? player.transform : null, ride);
+            PoseRoot(player != null ? player.transform : null);
 
             PackRivalAI[] rivals = Object.FindObjectsOfType<PackRivalAI>();
             for (int i = 0; i < rivals.Length; i++)
             {
                 if (rivals[i] == null) continue;
-                PoseRoot(rivals[i].transform, ride);
+                PoseRoot(rivals[i].transform);
             }
 
             JettAnimatorBridge.ShareJettMeshWithRivals();
@@ -57,9 +51,9 @@ namespace TrickyLines.Editor
 
         private static double _nextSkinLog;
 
-        private static void PoseRoot(Transform riderRoot, AnimationClip ride)
+        private static void PoseRoot(Transform riderRoot)
         {
-            if (riderRoot == null || ride == null) return;
+            if (riderRoot == null) return;
 
             Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
             Animator posed = null;
@@ -68,37 +62,12 @@ namespace TrickyLines.Editor
                 Animator animator = animators[i];
                 if (animator == null) continue;
                 if (posed == null || animator.isHuman) posed = animator;
-
-                AnimationMode.BeginSampling();
-                AnimationMode.SampleAnimationClip(animator.gameObject, ride, 0f);
-                AnimationMode.EndSampling();
             }
 
             if (posed == null) return;
             JettAnimatorBridge.RebindSkinsToPosedHips(riderRoot, posed);
             JettAnimatorBridge.ApplySnowboardStance(posed, posed.transform, riderRoot.forward);
             JettAnimatorBridge.DriveDrawnSkinsFromAnimator(riderRoot, posed);
-        }
-
-        private static AnimationClip FindRideClip()
-        {
-            string fbxPath = JettUrpAssetSetup.ResolveJettFbxPath();
-            Object[] assets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
-            if (assets == null) return null;
-
-            AnimationClip boardClip = null;
-            for (int i = 0; i < assets.Length; i++)
-            {
-                AnimationClip clip = assets[i] as AnimationClip;
-                if (clip == null || clip.name.StartsWith("__preview__")) continue;
-                if (clip.name == JettAnimatorBridge.CarveFlow) return clip;
-                if (boardClip == null && clip.name.IndexOf(JettAnimatorBridge.CarveFlow, System.StringComparison.OrdinalIgnoreCase) >= 0
-                    && clip.name.IndexOf("_Board", System.StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    boardClip = clip;
-                }
-            }
-            return boardClip;
         }
     }
 }

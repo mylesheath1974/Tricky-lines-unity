@@ -257,9 +257,7 @@ namespace TrickyLines
             // animator.Update in edit mode writes the controller state over the
             // sampled ride clip. Some riders then stay in Idle_Lounge, facing
             // forward and straddling the board, while the sampled riders crouch.
-            SampleRideClip(animator);
             _currentState = CarveFlow;
-
             ApplyRideStance();
         }
 
@@ -824,8 +822,7 @@ namespace TrickyLines
                 PrepareAnimator(animator);
                 if (posed == null || animator.isHuman) posed = animator;
 
-                if (!Application.isPlaying) SampleRideClip(animator);
-                else if (ShouldHoldRideClip(animator, player, riderRoot))
+                if (Application.isPlaying && ShouldHoldRideClip(animator, player, riderRoot))
                 {
                     HoldCarveFlow(animator);
                 }
@@ -1532,9 +1529,63 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
+            if (ShouldUseAthleticRidePose(animator)) ApplyAthleticRidePose(animator);
             TurnRiderVisualDownhill(animator, model, travelForward);
             AlignBoardDownhill(model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
+            AlignBoardBindings(animator, model, travelForward);
+            if (ShouldUseAthleticRidePose(animator)) AimRideHeadAndArms(animator, travelForward);
+        }
+
+        private static bool ShouldUseAthleticRidePose(Animator animator)
+        {
+            if (animator == null || !animator.isHuman) return false;
+            if (!Application.isPlaying) return true;
+            if (animator.runtimeAnimatorController == null) return true;
+            AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
+            return info.IsName(CarveFlow) || info.IsName(IdleLounge);
+        }
+
+        /// <summary>
+        /// Carve_Flow hunches the spine into a C-curve. The ride pose is built
+        /// from the neutral humanoid rig instead: slight lean, soft knees, flat feet.
+        /// </summary>
+        public static void ApplyAthleticRidePose(Animator animator)
+        {
+            if (animator == null || !animator.isHuman || animator.avatar == null) return;
+
+            HumanPoseHandler handler = new HumanPoseHandler(animator.avatar, animator.transform);
+            HumanPose pose = new HumanPose();
+            handler.GetHumanPose(ref pose);
+            if (pose.muscles != null)
+            {
+                for (int i = 0; i < pose.muscles.Length; i++) pose.muscles[i] = 0f;
+                SetMuscle(pose, "Spine Front-Back", 0.25f);
+                SetMuscle(pose, "Chest Front-Back", 0.12f);
+                SetMuscle(pose, "Left Upper Leg Front-Back", 0.18f);
+                SetMuscle(pose, "Right Upper Leg Front-Back", 0.18f);
+                SetMuscle(pose, "Left Lower Leg Stretch", -0.30f);
+                SetMuscle(pose, "Right Lower Leg Stretch", -0.30f);
+                SetMuscle(pose, "Left Foot Up-Down", 0f);
+                SetMuscle(pose, "Right Foot Up-Down", 0f);
+                SetMuscle(pose, "Left Arm Down-Up", -0.35f);
+                SetMuscle(pose, "Right Arm Down-Up", -0.35f);
+                SetMuscle(pose, "Left Forearm Stretch", -0.22f);
+                SetMuscle(pose, "Right Forearm Stretch", -0.22f);
+            }
+            handler.SetHumanPose(ref pose);
+            handler.Dispose();
+        }
+
+        private static void SetMuscle(HumanPose pose, string muscleName, float value)
+        {
+            if (pose.muscles == null) return;
+            for (int i = 0; i < HumanTrait.MuscleCount; i++)
+            {
+                if (HumanTrait.MuscleName[i] != muscleName) continue;
+                if (i < pose.muscles.Length) pose.muscles[i] = value;
+                return;
+            }
         }
 
         private static readonly System.Collections.Generic.Dictionary<int, Quaternion> RiderBaseLocalRotation =
@@ -1555,44 +1606,22 @@ namespace TrickyLines
             model.localRotation = baseLocal;
             float appliedYaw = 0f;
 
-            // A snowboard crouch puts both feet along the board. Hands-on-hips
-            // and a forward stance put one foot on each side of the board.
-            // Yaw the whole rider until the feet lie along downhill travel.
+            // Left foot leads downhill, right foot trails. The chest and knees
+            // face the toe edge, across the board toward +X when travel is +Z.
             Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
             if (leftFoot != null && rightFoot != null)
             {
-                Vector3 feet = rightFoot.position - leftFoot.position;
+                Vector3 feet = leftFoot.position - rightFoot.position;
                 feet.y = 0f;
                 if (feet.sqrMagnitude > 0.0004f)
                 {
                     feet.Normalize();
-                    if (Vector3.Dot(feet, travelForward) < 0f) feet = -feet;
                     float footYaw = Vector3.SignedAngle(feet, travelForward, Vector3.up);
                     if (Mathf.Abs(footYaw) > 0.5f)
                     {
                         model.Rotate(0f, footYaw, 0f, Space.World);
                         appliedYaw += footYaw;
-                    }
-                }
-            }
-
-            Vector3 face;
-            if (TryGetStanceForward(animator, model, out face))
-            {
-                face.y = 0f;
-                if (face.sqrMagnitude > 0.0004f)
-                {
-                    face.Normalize();
-                    // Chest faces downhill and slightly right. The previous
-                    // check kept the opposite side, so every rider faced the
-                    // chase camera. Feet along the board still leave two
-                    // facings, 180 apart. Flip when the chest faces the
-                    // camera instead of downhill.
-                    if (Vector3.Dot(face, travelForward) < 0f)
-                    {
-                        model.Rotate(0f, 180f, 0f, Space.World);
-                        appliedYaw += 180f;
                     }
                 }
             }
@@ -1829,6 +1858,188 @@ namespace TrickyLines
             }
             bounds = mesh.bounds;
             return true;
+        }
+
+        /// <summary>
+        /// Bindings have a toe side and a heel side. After the board points
+        /// downhill, spin it 180 degrees if that toe side faces away from the boots.
+        /// </summary>
+        private static void AlignBoardBindings(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform board = FindBoard(model);
+            if (board == null) return;
+
+            Vector3 toe = ToeEdgeDirection(animator, model, travelForward);
+            Vector3 bindingToe;
+            if (toe.sqrMagnitude < 0.0004f || !TryGetBindingToeDirection(board, out bindingToe)) return;
+            if (Vector3.Dot(bindingToe, toe) < 0f)
+            {
+                board.Rotate(Vector3.up, 180f, Space.World);
+                AttachBoardToFeet(animator, model, travelForward);
+            }
+        }
+
+        private static Vector3 ToeEdgeDirection(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform leftToe = Bone(animator, model, HumanBodyBones.LeftToes, "lefttoe");
+            Transform rightToe = Bone(animator, model, HumanBodyBones.RightToes, "righttoe");
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            Vector3 toe = Vector3.zero;
+            if (leftToe != null && leftFoot != null) toe += leftToe.position - leftFoot.position;
+            if (rightToe != null && rightFoot != null) toe += rightToe.position - rightFoot.position;
+            toe.y = 0f;
+            if (toe.sqrMagnitude > 0.0004f) return toe.normalized;
+
+            Vector3 chest;
+            if (TryGetChestForward(animator, model, out chest))
+            {
+                chest.y = 0f;
+                if (chest.sqrMagnitude > 0.0004f) return chest.normalized;
+            }
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            return across.sqrMagnitude > 0.0004f ? across.normalized : Vector3.right;
+        }
+
+        private static bool TryGetBindingToeDirection(Transform board, out Vector3 toe)
+        {
+            toe = Vector3.zero;
+            Renderer renderer = board.GetComponent<Renderer>();
+            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
+            Mesh mesh = BoardMesh(board);
+            if (renderer == null || mesh == null || !mesh.isReadable) return false;
+
+            int binding = -1;
+            Material[] materials = renderer.sharedMaterials;
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                string key = renderer.name;
+                if (materials != null && i < materials.Length && materials[i] != null) key += " " + materials[i].name;
+                if (key.IndexOf("bind", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    binding = i;
+                    break;
+                }
+            }
+            if (binding < 0) return false;
+
+            int[] indices;
+            Vector3[] verts;
+            if (!TryReadMesh(mesh, binding, out verts, out indices)) return false;
+
+            Vector3 sum = Vector3.zero;
+            int used = 0;
+            float highest = float.MinValue;
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int index = indices[i];
+                if (index < 0 || index >= verts.Length) continue;
+                Vector3 world = board.TransformPoint(verts[index]);
+                if (world.y > highest) highest = world.y;
+                sum += world;
+                used++;
+            }
+            if (used == 0) return false;
+
+            // The highback sits on the heel side. The toe edge is the opposite way.
+            Vector3 high = Vector3.zero;
+            int highCount = 0;
+            float cut = highest - 0.04f;
+            for (int i = 0; i < indices.Length; i++)
+            {
+                int index = indices[i];
+                if (index < 0 || index >= verts.Length) continue;
+                Vector3 world = board.TransformPoint(verts[index]);
+                if (world.y < cut) continue;
+                high += world;
+                highCount++;
+            }
+            if (highCount == 0) return false;
+
+            Vector3 heel = high / highCount - renderer.bounds.center;
+            heel.y = 0f;
+            if (heel.sqrMagnitude < 0.0004f) return false;
+            toe = -heel.normalized;
+            return true;
+        }
+
+        private static bool TryReadMesh(Mesh mesh, int submesh, out Vector3[] verts, out int[] indices)
+        {
+            verts = null;
+            indices = null;
+            if (mesh == null) return false;
+            if (mesh.isReadable)
+            {
+                verts = mesh.vertices;
+                indices = mesh.GetIndices(submesh);
+                return verts != null && indices != null && indices.Length > 0;
+            }
+
+            Mesh.MeshDataArray data = Mesh.AcquireReadOnlyMeshData(mesh);
+            try
+            {
+                Mesh.MeshData meshData = data[0];
+                var nativeVerts = new Unity.Collections.NativeArray<Vector3>(mesh.vertexCount, Unity.Collections.Allocator.Temp);
+                meshData.GetVertices(nativeVerts);
+                verts = nativeVerts.ToArray();
+                nativeVerts.Dispose();
+
+                var nativeIndices = new Unity.Collections.NativeArray<int>(meshData.GetSubMesh(submesh).indexCount, Unity.Collections.Allocator.Temp);
+                meshData.GetIndices(nativeIndices, submesh);
+                indices = nativeIndices.ToArray();
+                nativeIndices.Dispose();
+            }
+            finally
+            {
+                data.Dispose();
+            }
+            return verts != null && indices != null && indices.Length > 0;
+        }
+
+        private static void AimRideHeadAndArms(Animator animator, Vector3 travelForward)
+        {
+            if (animator == null || !animator.isHuman) return;
+
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) return;
+            across.Normalize();
+
+            Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+            Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
+            Transform leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            Transform rightUpper = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            Transform rightLower = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+
+            if (hips != null)
+            {
+                AimArm(leftUpper, leftLower, leftHand, hips.position + travelForward * 0.42f + across * 0.28f + Vector3.up * 0.05f);
+                AimArm(rightUpper, rightLower, rightHand, hips.position - travelForward * 0.38f + across * 0.22f + Vector3.up * 0.02f);
+            }
+
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            if (head == null) return;
+            Vector3 face;
+            if (!TryGetDrawnFaceDirection(animator, animator.transform, out face)) face = head.forward;
+            face.y = 0f;
+            if (face.sqrMagnitude < 0.0004f) return;
+            float yaw = Vector3.SignedAngle(face.normalized, travelForward, Vector3.up);
+            head.Rotate(Vector3.up, yaw, Space.World);
+        }
+
+        private static void AimArm(Transform upper, Transform lower, Transform hand, Vector3 target)
+        {
+            if (upper == null || hand == null) return;
+            Vector3 current = hand.position - upper.position;
+            Vector3 desired = target - upper.position;
+            if (current.sqrMagnitude < 0.0004f || desired.sqrMagnitude < 0.0004f) return;
+            upper.rotation = Quaternion.FromToRotation(current, desired) * upper.rotation;
+            if (lower == null) return;
+            Vector3 forearm = hand.position - lower.position;
+            Vector3 forearmDesired = target - lower.position;
+            if (forearm.sqrMagnitude < 0.0004f || forearmDesired.sqrMagnitude < 0.0004f) return;
+            lower.rotation = Quaternion.FromToRotation(forearm, forearmDesired) * lower.rotation;
         }
 
         private static Mesh BoardMesh(Transform board)
