@@ -1844,10 +1844,10 @@ namespace TrickyLines
 
         private static bool OrientBoard(Transform board, Vector3 length, Vector3 up)
         {
-            Mesh mesh = BoardMesh(board);
-            if (mesh == null) return false;
+            Bounds localBounds;
+            if (!TryBoardLocalBounds(board, out localBounds)) return false;
 
-            Vector3 size = mesh.bounds.size;
+            Vector3 size = localBounds.size;
             int lengthAxis = 0;
             int thinAxis = 0;
             float longest = -1f;
@@ -1903,14 +1903,21 @@ namespace TrickyLines
 
         private static bool TryBoardLocalBounds(Transform board, out Bounds bounds)
         {
-            Mesh mesh = BoardMesh(board);
-            if (mesh == null)
-            {
-                bounds = new Bounds(Vector3.zero, Vector3.zero);
-                return false;
-            }
-            bounds = mesh.bounds;
-            return true;
+            bounds = new Bounds(Vector3.zero, Vector3.zero);
+            Renderer renderer = BoardRenderer(board);
+            if (renderer == null) return false;
+
+            // localBounds stays on the renderer and does not read mesh vertex data.
+            bounds = renderer.localBounds;
+            return bounds.size.sqrMagnitude > 0.0000001f;
+        }
+
+        private static Renderer BoardRenderer(Transform board)
+        {
+            if (board == null) return null;
+            Renderer renderer = board.GetComponent<Renderer>();
+            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
+            return renderer;
         }
 
         /// <summary>
@@ -2061,108 +2068,10 @@ namespace TrickyLines
 
         private static bool TryGetBindingToeDirection(Transform board, out Vector3 toe)
         {
+            // jett_board is not readable, so binding direction cannot come from
+            // mesh vertices. Renderer bounds do not encode the highback side.
             toe = Vector3.zero;
-            Renderer renderer = board.GetComponent<Renderer>();
-            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
-            Mesh mesh = BoardMesh(board);
-            if (renderer == null || mesh == null) return false;
-
-            int binding = -1;
-            Material[] materials = renderer.sharedMaterials;
-            for (int i = 0; i < mesh.subMeshCount; i++)
-            {
-                string key = renderer.name;
-                if (materials != null && i < materials.Length && materials[i] != null) key += " " + materials[i].name;
-                if (key.IndexOf("bind", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    binding = i;
-                    break;
-                }
-            }
-            if (binding < 0) return false;
-
-            int[] indices;
-            Vector3[] verts;
-            if (!TryReadMesh(mesh, binding, out verts, out indices)) return false;
-
-            Vector3 sum = Vector3.zero;
-            int used = 0;
-            float highest = float.MinValue;
-            for (int i = 0; i < indices.Length; i++)
-            {
-                int index = indices[i];
-                if (index < 0 || index >= verts.Length) continue;
-                Vector3 world = board.TransformPoint(verts[index]);
-                if (world.y > highest) highest = world.y;
-                sum += world;
-                used++;
-            }
-            if (used == 0) return false;
-
-            // The highback sits on the heel side. The toe edge is the opposite way.
-            Vector3 high = Vector3.zero;
-            int highCount = 0;
-            float cut = highest - 0.04f;
-            for (int i = 0; i < indices.Length; i++)
-            {
-                int index = indices[i];
-                if (index < 0 || index >= verts.Length) continue;
-                Vector3 world = board.TransformPoint(verts[index]);
-                if (world.y < cut) continue;
-                high += world;
-                highCount++;
-            }
-            if (highCount == 0) return false;
-
-            Vector3 heel = high / highCount - renderer.bounds.center;
-            heel.y = 0f;
-            if (heel.sqrMagnitude < 0.0004f) return false;
-            toe = -heel.normalized;
-            return true;
-        }
-
-        private static bool TryReadMesh(Mesh mesh, int submesh, out Vector3[] verts, out int[] indices)
-        {
-            verts = null;
-            indices = null;
-            if (mesh == null) return false;
-            if (mesh.isReadable)
-            {
-                verts = mesh.vertices;
-                indices = mesh.GetIndices(submesh);
-                return verts != null && indices != null && indices.Length > 0;
-            }
-
-            Mesh.MeshDataArray data = Mesh.AcquireReadOnlyMeshData(mesh);
-            try
-            {
-                Mesh.MeshData meshData = data[0];
-                var nativeVerts = new Unity.Collections.NativeArray<Vector3>(mesh.vertexCount, Unity.Collections.Allocator.Temp);
-                meshData.GetVertices(nativeVerts);
-                verts = nativeVerts.ToArray();
-                nativeVerts.Dispose();
-
-                var nativeIndices = new Unity.Collections.NativeArray<int>(meshData.GetSubMesh(submesh).indexCount, Unity.Collections.Allocator.Temp);
-                meshData.GetIndices(nativeIndices, submesh);
-                indices = nativeIndices.ToArray();
-                nativeIndices.Dispose();
-            }
-            finally
-            {
-                data.Dispose();
-            }
-            return verts != null && indices != null && indices.Length > 0;
-        }
-
-        private static Mesh BoardMesh(Transform board)
-        {
-            MeshFilter filter = board.GetComponent<MeshFilter>();
-            if (filter == null) filter = board.GetComponentInChildren<MeshFilter>(true);
-            if (filter != null && filter.sharedMesh != null) return filter.sharedMesh;
-
-            SkinnedMeshRenderer skinned = board.GetComponent<SkinnedMeshRenderer>();
-            if (skinned == null) skinned = board.GetComponentInChildren<SkinnedMeshRenderer>(true);
-            return skinned != null ? skinned.sharedMesh : null;
+            return false;
         }
 
         private static Vector3 AxisVector(int axis)
