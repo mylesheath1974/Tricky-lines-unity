@@ -254,12 +254,11 @@ namespace TrickyLines
 
             // The Game view outside Play Mode draws the animator default state.
             // Sample Carve_Flow, then turn the rider visual as one piece.
-            if (animator != null && animator.runtimeAnimatorController != null)
-            {
-                if (!AnimatorIsInState(CarveFlow)) animator.Play(CarveFlow, 0, 0f);
-                animator.Update(0f);
-                _currentState = CarveFlow;
-            }
+            // animator.Update in edit mode writes the controller state over the
+            // sampled ride clip. Some riders then stay in Idle_Lounge, facing
+            // forward and straddling the board, while the sampled riders crouch.
+            SampleRideClip(animator);
+            _currentState = CarveFlow;
 
             ApplyRideStance();
         }
@@ -779,7 +778,9 @@ namespace TrickyLines
         public static void PoseEveryRider()
         {
             int frame = Time.frameCount;
-            if (_posedFrame == frame) return;
+            // Edit-mode frame count can stay put while another pose pass writes
+            // Idle_Lounge back onto the rider. Repose every edit-mode tick.
+            if (Application.isPlaying && _posedFrame == frame) return;
             _posedFrame = frame;
 
             SnowboardController player = FindObjectOfType<SnowboardController>();
@@ -823,7 +824,8 @@ namespace TrickyLines
                 PrepareAnimator(animator);
                 if (posed == null || animator.isHuman) posed = animator;
 
-                if (ShouldHoldRideClip(animator, player, riderRoot))
+                if (!Application.isPlaying) SampleRideClip(animator);
+                else if (ShouldHoldRideClip(animator, player, riderRoot))
                 {
                     HoldCarveFlow(animator);
                 }
@@ -1213,6 +1215,12 @@ namespace TrickyLines
                 + " skinVsAnim=" + SkinAnimatorGap(body, animator).ToString("0.000")
                 + " faceForward=" + StanceForwardText(animator, riderRoot)
                 + " faceDownhill=" + StanceDownhill(animator, riderRoot).ToString("0.00")
+                + " modelLocalEuler=" + (animator != null ? animator.transform.localEulerAngles.ToString("F1") : "none")
+                + " boardLocalEuler=" + (board != null ? board.localEulerAngles.ToString("F1") : "none")
+                + " hipsWorldEuler=" + (hips != null ? hips.rotation.eulerAngles.ToString("F1") : "none")
+                + " handsFromHips=" + HandsFromHips(leftHand, rightHand, hips)
+                + " appliedYaw=" + AppliedYawText(animator)
+                + " feetAlong=" + FeetAlongText(leftFoot, rightFoot, riderRoot)
                 + " bakeHash=" + bakeHash
                 + " camDist=" + camDist.ToString("0.00")
                 + " fov=" + (cam != null ? cam.fieldOfView.ToString("0.0") : "none")
@@ -1277,6 +1285,32 @@ namespace TrickyLines
                 + " localVerts=" + localVerts
                 + " hipVerts=" + hipVerts);
             Debug.Log("[TrickySkinDetail] frame=" + Time.frameCount + " " + who + " bones=" + bones);
+        }
+
+        private static string HandsFromHips(Transform leftHand, Transform rightHand, Transform hips)
+        {
+            if (leftHand == null || rightHand == null || hips == null) return "none";
+            Vector3 hands = (leftHand.position + rightHand.position) * 0.5f - hips.position;
+            return hands.ToString("F2");
+        }
+
+        private static string AppliedYawText(Animator animator)
+        {
+            if (animator == null) return "none";
+            float yaw;
+            if (!RiderAppliedYaw.TryGetValue(animator.transform.GetInstanceID(), out yaw)) return "none";
+            return yaw.ToString("0.0");
+        }
+
+        private static string FeetAlongText(Transform leftFoot, Transform rightFoot, Transform riderRoot)
+        {
+            if (leftFoot == null || rightFoot == null || riderRoot == null) return "none";
+            Vector3 feet = rightFoot.position - leftFoot.position;
+            feet.y = 0f;
+            Vector3 travel = riderRoot.forward;
+            travel.y = 0f;
+            if (feet.sqrMagnitude < 0.0004f || travel.sqrMagnitude < 0.0004f) return "none";
+            return Mathf.Abs(Vector3.Dot(feet.normalized, travel.normalized)).ToString("0.00");
         }
 
         private static string StanceForwardText(Animator animator, Transform riderRoot)
@@ -1519,29 +1553,92 @@ namespace TrickyLines
             // Start from the authored model rotation so repeated stance calls
             // cannot accumulate yaw. The clip pose stays on the bones.
             model.localRotation = baseLocal;
+            float appliedYaw = 0f;
+
+            // A snowboard crouch puts both feet along the board. Hands-on-hips
+            // and a forward stance put one foot on each side of the board.
+            // Yaw the whole rider until the feet lie along downhill travel.
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (leftFoot != null && rightFoot != null)
+            {
+                Vector3 feet = rightFoot.position - leftFoot.position;
+                feet.y = 0f;
+                if (feet.sqrMagnitude > 0.0004f)
+                {
+                    feet.Normalize();
+                    if (Vector3.Dot(feet, travelForward) < 0f) feet = -feet;
+                    float footYaw = Vector3.SignedAngle(feet, travelForward, Vector3.up);
+                    if (Mathf.Abs(footYaw) > 0.5f)
+                    {
+                        model.Rotate(0f, footYaw, 0f, Space.World);
+                        appliedYaw += footYaw;
+                    }
+                }
+            }
 
             Vector3 face;
-            if (!TryGetStanceForward(animator, model, out face)) return;
-
-            face.y = 0f;
-            if (face.sqrMagnitude < 0.0004f) return;
-            face.Normalize();
-
-            // Every rider uses the same sideways crouch: chest across the board
-            // toward the rider's left and slightly downhill. Choosing the side
-            // from each rider's measured face let one group face the camera
-            // while the other showed its back.
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) return;
-            across.Normalize();
-            const float side = -1f;
-            float stanceRadians = 30f * Mathf.Deg2Rad;
-            Vector3 target = travelForward * Mathf.Cos(stanceRadians) + across * side * Mathf.Sin(stanceRadians);
-            float yaw = Vector3.SignedAngle(face, target, Vector3.up);
-            if (Mathf.Abs(yaw) > 0.5f)
+            if (TryGetStanceForward(animator, model, out face))
             {
-                model.Rotate(0f, yaw, 0f, Space.World);
+                face.y = 0f;
+                if (face.sqrMagnitude > 0.0004f)
+                {
+                    face.Normalize();
+                    Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+                    if (across.sqrMagnitude > 0.0004f)
+                    {
+                        across.Normalize();
+                        Vector3 target = travelForward * 0.5f - across;
+                        target.Normalize();
+                        // Feet along the board still leave two facings, 180 apart.
+                        // Keep the facing whose chest points left and downhill.
+                        if (Vector3.Dot(face, target) < 0f)
+                        {
+                            model.Rotate(0f, 180f, 0f, Space.World);
+                            appliedYaw += 180f;
+                        }
+                    }
+                }
             }
+
+            RiderAppliedYaw[id] = appliedYaw;
+        }
+
+        private static readonly System.Collections.Generic.Dictionary<int, float> RiderAppliedYaw =
+            new System.Collections.Generic.Dictionary<int, float>();
+
+        /// <summary>
+        /// Edit mode does not keep Animator.Play. Sample Carve_Flow so every
+        /// rider draws the same crouch before the whole-rider yaw.
+        /// </summary>
+        public static void SampleRideClip(Animator animator)
+        {
+#if UNITY_EDITOR
+            if (Application.isPlaying || animator == null || animator.runtimeAnimatorController == null) return;
+
+            AnimationClip ride = null;
+            AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
+            for (int i = 0; i < clips.Length; i++)
+            {
+                if (clips[i] == null || clips[i].name.StartsWith("__preview__")) continue;
+                if (clips[i].name == CarveFlow)
+                {
+                    ride = clips[i];
+                    break;
+                }
+                if (ride == null && clips[i].name.IndexOf(CarveFlow, System.StringComparison.OrdinalIgnoreCase) >= 0
+                    && clips[i].name.IndexOf("_Board", System.StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    ride = clips[i];
+                }
+            }
+            if (ride == null) return;
+
+            if (!UnityEditor.AnimationMode.InAnimationMode()) UnityEditor.AnimationMode.StartAnimationMode();
+            UnityEditor.AnimationMode.BeginSampling();
+            UnityEditor.AnimationMode.SampleAnimationClip(animator.gameObject, ride, 0f);
+            UnityEditor.AnimationMode.EndSampling();
+#endif
         }
 
         /// <summary>
