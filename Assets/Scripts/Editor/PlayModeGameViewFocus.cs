@@ -2,7 +2,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// Keyboard steering only reaches the Game view. Focus that view as soon

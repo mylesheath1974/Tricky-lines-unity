@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Celebratory mobile-safe firework bursts for Uber tricks and the finish line.

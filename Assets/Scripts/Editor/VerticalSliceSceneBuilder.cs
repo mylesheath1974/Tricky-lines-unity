@@ -9,12 +9,12 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// One-click Unity Editor builder:
-    /// Menu -> Tricky Lines / Build Gate 1 Vertical Slice
-    /// Also aliased as Tricky Lines / Build Vertical Slice Scene.
+    /// Menu -> Alpine Shred / Build Gate 1 Vertical Slice
+    /// Also aliased as Alpine Shred / Build Vertical Slice Scene.
     /// Auto-configures Jett v2 as Humanoid, builds the 1,200m alpine slope, spawns Jett + 5 rigged rivals,
     /// wires bluebird daylight, sparkling snow, course dressing, Animator, camera juice, and the touch HUD.
     /// </summary>
@@ -33,13 +33,13 @@ namespace TrickyLines.Editor
         private static readonly Vector3 ChaseOffset = new Vector3(0f, 2.45f, -5.8f);
         private static readonly Vector3 ChaseLookAhead = new Vector3(0f, 1.2f, 8.5f);
 
-        [MenuItem("Tricky Lines/Build Gate 1 Vertical Slice")]
+        [MenuItem("Alpine Shred/Build Gate 1 Vertical Slice")]
         public static void BuildGate1VerticalSlice()
         {
             BuildVerticalSliceInternal();
         }
 
-        [MenuItem("Tricky Lines/Build Vertical Slice Scene")]
+        [MenuItem("Alpine Shred/Build Vertical Slice Scene")]
         public static void BuildVerticalSliceScene()
         {
             BuildVerticalSliceInternal();
@@ -145,7 +145,7 @@ namespace TrickyLines.Editor
             int stripped = StripMissingScriptsInOpenScene();
             if (stripped > 0)
             {
-                Debug.LogWarning("[Tricky Lines] Removed " + stripped + " missing script(s) while building Gate 1.");
+                Debug.LogWarning("[Alpine Shred] Removed " + stripped + " missing script(s) while building Gate 1.");
             }
 
             // 10. Save Scene & add to Build Settings
@@ -156,16 +156,16 @@ namespace TrickyLines.Editor
 
             Selection.activeGameObject = playerObj;
             FrameStartGateInSceneView(playerObj.transform);
-            Debug.Log("[Tricky Lines] Gate 1 Vertical Slice built cleanly! Press Play to test or File > Build Settings > iOS to run on iPhone.");
+            Debug.Log("[Alpine Shred] Gate 1 Vertical Slice built cleanly! Press Play to test or File > Build Settings > iOS to run on iPhone.");
             EditorUtility.DisplayDialog(
-                "Tricky Lines — Gate 1 Ready!",
+                "Alpine Shred — Gate 1 Ready!",
                 "Gate 1 Vertical Slice built cleanly at Assets/Scenes/Gate1_VerticalSlice.unity.\n\n" +
                 "• Bluebird alpine daylight, ice-blue fog, and a sunlit sky\n" +
                 "• Low snow berms, invisible guardrails, pines, peaks, slalom nets\n" +
                 "• Groomed sparkling snow with cyan/orange lines and kicker chevrons\n" +
                 "• Jett v2 + 5 rigged team-color snowboarders on JettAnimator\n" +
                 "• Neon gates, arches, and banners against the white run\n" +
-                "• F9 or Tricky Lines → Capture Play Mode Frame saves a PNG\n\n" +
+                "• F9 or Alpine Shred → Capture Play Mode Frame saves a PNG\n\n" +
                 "Press Play to test right now, or File → Build Settings → iOS to deploy to your iPhone!",
                 "Let's Ride!");
         }
@@ -230,7 +230,7 @@ namespace TrickyLines.Editor
             Shader skyShader = Shader.Find(SkyboxShaderName);
             if (skyShader == null)
             {
-                Debug.LogWarning("[Tricky Lines] TrickyAlpineSkyboxURP shader not found. Camera will keep a solid horizon clear color.");
+                Debug.LogWarning("[Alpine Shred] TrickyAlpineSkyboxURP shader not found. Camera will keep a solid horizon clear color.");
                 RenderSettings.skybox = null;
                 return;
             }
@@ -447,11 +447,11 @@ namespace TrickyLines.Editor
             }
             if (rendererData.shaders == null || rendererData.shaders.blitPS == null)
             {
-                Debug.LogWarning("[Tricky Lines] URP renderer shaders did not reload. Confirm com.unity.render-pipelines.universal 14.0.11 is imported.");
+                Debug.LogWarning("[Alpine Shred] URP renderer shaders did not reload. Confirm com.unity.render-pipelines.universal 14.0.11 is imported.");
             }
             if (rendererData.postProcessData == null)
             {
-                Debug.LogWarning("[Tricky Lines] URP PostProcessData was not found. Tonemapping and bloom will not run until it is assigned.");
+                Debug.LogWarning("[Alpine Shred] URP PostProcessData was not found. Tonemapping and bloom will not run until it is assigned.");
             }
             EditorUtility.SetDirty(rendererData);
 
@@ -495,7 +495,7 @@ namespace TrickyLines.Editor
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(urpAsset);
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 4x MSAA, main-light shadows, post-processing).");
+            Debug.Log("[Alpine Shred] URP pipeline assigned (HDR, 4x MSAA, main-light shadows, post-processing).");
         }
 
         private static void SetPipelineFlag(UniversalRenderPipelineAsset urpAsset, string propertyName, bool value)
@@ -755,7 +755,7 @@ namespace TrickyLines.Editor
             FacePosedRiderDownhill(model);
 
             Bounds fitted = CalculateRendererBounds(model, board);
-            Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m and planted on the snow.");
+            Debug.Log($"[Alpine Shred] Rider fitted to {fitted.size.y:0.00}m and planted on the snow.");
         }
 
         private static void FacePosedRiderDownhill(Transform model)

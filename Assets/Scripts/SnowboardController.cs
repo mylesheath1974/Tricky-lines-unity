@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// SSX Tricky-inspired arcade snowboard controller:

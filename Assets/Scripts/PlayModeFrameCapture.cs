@@ -3,7 +3,7 @@ using System.Collections;
 using System.IO;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Play Mode helper: F9 saves a PNG of the Game view to
@@ -29,7 +29,7 @@ namespace TrickyLines
         {
             if (!Application.isPlaying)
             {
-                Debug.LogWarning("[Tricky Lines] Enter Play Mode, then press F9 or use Tricky Lines → Capture Play Mode Frame.");
+                Debug.LogWarning("[Alpine Shred] Enter Play Mode, then press F9 or use Alpine Shred → Capture Play Mode Frame.");
                 return;
             }
 
@@ -90,14 +90,14 @@ namespace TrickyLines
                 Texture2D tex = ScreenCapture.CaptureScreenshotAsTexture();
                 if (tex == null)
                 {
-                    Debug.LogWarning("[Tricky Lines] Could not capture the Game view.");
+                    Debug.LogWarning("[Alpine Shred] Could not capture the Game view.");
                     yield break;
                 }
 
                 byte[] png = tex.EncodeToPNG();
                 Destroy(tex);
                 File.WriteAllBytes(path, png);
-                Debug.Log("[Tricky Lines] Saved play mode frame to " + path);
+                Debug.Log("[Alpine Shred] Saved play mode frame to " + path);
             }
             finally
             {

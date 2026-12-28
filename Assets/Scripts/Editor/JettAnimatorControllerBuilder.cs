@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// Builds Assets/Characters/Jett/JettAnimator.controller from Jett v2's embedded clips.
@@ -45,7 +45,7 @@ namespace TrickyLines.Editor
             sm.defaultState = carve;
             EditorUtility.SetDirty(controller);
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tricky Lines] JettAnimator.controller default state set to Carve_Flow.");
+            Debug.Log("[Alpine Shred] JettAnimator.controller default state set to Carve_Flow.");
         }
 
         private static AnimatorState FindState(AnimatorStateMachine sm, string stateName)
@@ -86,7 +86,7 @@ namespace TrickyLines.Editor
                 state.writeDefaultValues = true;
                 if (clip == null)
                 {
-                    Debug.LogWarning($"[Tricky Lines] Missing Jett clip '{stateName}' on {fbxPath}. State kept as a safe empty fallback.");
+                    Debug.LogWarning($"[Alpine Shred] Missing Jett clip '{stateName}' on {fbxPath}. State kept as a safe empty fallback.");
                 }
 
                 if (stateName == JettAnimatorBridge.CarveFlow || defaultState == null)
@@ -102,7 +102,7 @@ namespace TrickyLines.Editor
 
             EditorUtility.SetDirty(controller);
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tricky Lines] JettAnimator.controller updated with v2 clips.");
+            Debug.Log("[Alpine Shred] JettAnimator.controller updated with v2 clips.");
             return controller;
         }
 

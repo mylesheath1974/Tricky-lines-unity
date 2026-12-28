@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Runtime safety net: remaps Jett v2 renderer slots onto URP Lit materials

@@ -1,7 +1,7 @@
 using System.Collections;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Drives Jett v2's Humanoid Animator from live snowboarder state.

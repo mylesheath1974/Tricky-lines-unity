@@ -2,7 +2,7 @@ using System;
 using System.Collections;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// SSX Tricky segmented T-R-I-C-K-Y meter & 0.35x slow-motion Uber Trick system

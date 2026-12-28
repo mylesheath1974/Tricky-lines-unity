@@ -2,7 +2,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// The edit-mode Game view uses the same upright ride stance as Play Mode.

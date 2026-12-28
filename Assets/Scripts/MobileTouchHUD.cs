@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Responsive iPhone/Android landscape touch controls & slanted SSX-style arcade HUD:

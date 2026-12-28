@@ -3,7 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// Creates/updates Jett v2 URP Lit materials, texture import settings, and Humanoid clip setup.
@@ -110,7 +110,7 @@ namespace TrickyLines.Editor
             if (changed)
             {
                 importer.SaveAndReimport();
-                Debug.Log($"[Tricky Lines] Configured {fbxPath} as Humanoid with URP material remaps.");
+                Debug.Log($"[Alpine Shred] Configured {fbxPath} as Humanoid with URP material remaps.");
             }
         }
 
@@ -243,7 +243,7 @@ namespace TrickyLines.Editor
             Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             if (lit == null)
             {
-                Debug.LogWarning("[Tricky Lines] URP Lit shader not found yet. Materials will be created on the next domain reload.");
+                Debug.LogWarning("[Alpine Shred] URP Lit shader not found yet. Materials will be created on the next domain reload.");
                 return;
             }
 

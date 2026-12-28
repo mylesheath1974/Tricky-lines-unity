@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Arcade camera juice for the Gate 1 chase rig:

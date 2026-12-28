@@ -3,7 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// Builds five URP Lit team kits from Jett v2's suit atlas.
@@ -52,7 +52,7 @@ namespace TrickyLines.Editor
             Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             if (lit == null)
             {
-                Debug.LogWarning("[Tricky Lines] URP Lit shader missing. Rival kits will be created on the next domain reload.");
+                Debug.LogWarning("[Alpine Shred] URP Lit shader missing. Rival kits will be created on the next domain reload.");
                 return;
             }
 
