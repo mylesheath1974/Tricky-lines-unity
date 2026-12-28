@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 #endif
 
 namespace TrickyLines
@@ -156,6 +157,7 @@ namespace TrickyLines
 
         private bool _jettAnimatorCached;
         private bool _hasJettAnimator;
+        private Animator _riderAnimator;
 
         private void Awake()
         {
@@ -180,9 +182,16 @@ namespace TrickyLines
 
         private void BindVisualRoot()
         {
-            if (riderVisualRoot != null) return;
-            Transform found = transform.Find("RiderVisualRoot");
-            if (found != null) riderVisualRoot = found;
+            if (riderVisualRoot == null)
+            {
+                Transform found = transform.Find("RiderVisualRoot");
+                if (found != null) riderVisualRoot = found;
+            }
+
+            if (riderVisualRoot != null && _riderAnimator == null)
+            {
+                _riderAnimator = riderVisualRoot.GetComponentInChildren<Animator>();
+            }
         }
 
         private void Start()
@@ -235,9 +244,9 @@ namespace TrickyLines
             if (riderVisualRoot == null) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
-            Animator animator = riderVisualRoot.GetComponentInChildren<Animator>();
-            if (animator == null) return;
-            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, CarveTravelDirection);
+            if (_riderAnimator == null) _riderAnimator = riderVisualRoot.GetComponentInChildren<Animator>();
+            if (_riderAnimator == null) return;
+            JettAnimatorBridge.ApplySnowboardStance(_riderAnimator, _riderAnimator.transform, CarveTravelDirection);
         }
 
         private void FixedUpdate()
@@ -413,7 +422,7 @@ namespace TrickyLines
                 default: return false;
             }
 
-            KeyControl control = keyboard[mapped];
+            UnityEngine.InputSystem.Controls.KeyControl control = keyboard[mapped];
             if (control == null) return false;
             return pressedThisFrame ? control.wasPressedThisFrame : control.isPressed;
         }

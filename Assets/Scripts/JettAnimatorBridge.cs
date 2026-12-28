@@ -63,6 +63,10 @@ namespace TrickyLines
         private static readonly Dictionary<int, HumanPose> CachedPoses = new Dictionary<int, HumanPose>();
         private static readonly Dictionary<int, int> LastStanceFrame = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> LastSkinDriveFrame = new Dictionary<int, int>();
+        private static readonly Dictionary<int, Animator> CachedRiderAnimators = new Dictionary<int, Animator>();
+        private static readonly Dictionary<int, Transform> CachedBoards = new Dictionary<int, Transform>();
+        private static readonly Dictionary<int, SkinnedMeshRenderer> CachedBodySkins = new Dictionary<int, SkinnedMeshRenderer>();
+        private static readonly Dictionary<int, Renderer[]> CachedBoardRenderers = new Dictionary<int, Renderer[]>();
 
         private void Awake()
         {
@@ -849,6 +853,10 @@ namespace TrickyLines
             _posedFrame = -1;
             LastStanceFrame.Clear();
             LastSkinDriveFrame.Clear();
+            CachedRiderAnimators.Clear();
+            CachedBoards.Clear();
+            CachedBodySkins.Clear();
+            CachedBoardRenderers.Clear();
             foreach (KeyValuePair<int, HumanPoseHandler> pair in PoseHandlers)
             {
                 if (pair.Value != null) pair.Value.Dispose();
@@ -932,18 +940,13 @@ namespace TrickyLines
         {
             if (riderRoot == null) return;
 
-            Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
-            Animator posed = null;
-            for (int i = 0; i < animators.Length; i++)
+            Animator posed = GetCachedRiderAnimator(riderRoot);
+            if (posed != null)
             {
-                Animator animator = animators[i];
-                if (animator == null) continue;
-                PrepareAnimator(animator);
-                if (posed == null || animator.isHuman) posed = animator;
-
-                if (Application.isPlaying && ShouldHoldRideClip(animator, player, riderRoot))
+                PrepareAnimator(posed);
+                if (Application.isPlaying && ShouldHoldRideClip(posed, player, riderRoot))
                 {
-                    HoldCarveFlow(animator);
+                    HoldCarveFlow(posed);
                 }
             }
 
@@ -974,6 +977,27 @@ namespace TrickyLines
             SkinnedMeshRenderer body = FindBodySkin(riderRoot);
             if (body != null && SkinFollowsHips(body, hips)) return;
             DriveDrawnSkinsFromAnimator(riderRoot, animator);
+        }
+
+        private static Animator GetCachedRiderAnimator(Transform riderRoot)
+        {
+            if (riderRoot == null) return null;
+            int id = riderRoot.GetInstanceID();
+            Animator cached;
+            if (CachedRiderAnimators.TryGetValue(id, out cached) && cached != null) return cached;
+
+            Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
+            Animator posed = null;
+            for (int i = 0; i < animators.Length; i++)
+            {
+                Animator animator = animators[i];
+                if (animator == null) continue;
+                PrepareAnimator(animator);
+                if (posed == null || animator.isHuman) posed = animator;
+            }
+
+            if (posed != null) CachedRiderAnimators[id] = posed;
+            return posed;
         }
 
         /// <summary>
@@ -1071,6 +1095,10 @@ namespace TrickyLines
         private static SkinnedMeshRenderer FindBodySkin(Transform root)
         {
             if (root == null) return null;
+            int id = root.GetInstanceID();
+            SkinnedMeshRenderer cached;
+            if (CachedBodySkins.TryGetValue(id, out cached) && cached != null) return cached;
+
             SkinnedMeshRenderer[] skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             for (int i = 0; i < skins.Length; i++)
             {
@@ -1078,6 +1106,7 @@ namespace TrickyLines
                 string n = skins[i].name ?? "";
                 if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                CachedBodySkins[id] = skins[i];
                 return skins[i];
             }
             return null;
@@ -2257,7 +2286,7 @@ namespace TrickyLines
         private static bool TryBoardWorldBounds(Transform board, out Bounds bounds)
         {
             bounds = new Bounds();
-            Renderer[] renderers = board.GetComponentsInChildren<Renderer>(true);
+            Renderer[] renderers = GetCachedBoardRenderers(board);
             bool any = false;
             for (int i = 0; i < renderers.Length; i++)
             {
@@ -2350,8 +2379,24 @@ namespace TrickyLines
             return FindChildContaining(model, token);
         }
 
+        private static Renderer[] GetCachedBoardRenderers(Transform board)
+        {
+            if (board == null) return System.Array.Empty<Renderer>();
+            int id = board.GetInstanceID();
+            Renderer[] cached;
+            if (CachedBoardRenderers.TryGetValue(id, out cached) && cached != null) return cached;
+            cached = board.GetComponentsInChildren<Renderer>(true);
+            CachedBoardRenderers[id] = cached;
+            return cached;
+        }
+
         private static Transform FindBoard(Transform model)
         {
+            if (model == null) return null;
+            int id = model.GetInstanceID();
+            Transform cached;
+            if (CachedBoards.TryGetValue(id, out cached) && cached != null) return cached;
+
             Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
             Transform best = null;
             float bestSize = -1f;
@@ -2371,9 +2416,15 @@ namespace TrickyLines
                     best = renderers[i].transform;
                 }
             }
-            if (best != null) return best;
+            if (best != null)
+            {
+                CachedBoards[id] = best;
+                return best;
+            }
             Transform board = FindChildContaining(model, "jett_board");
-            return board != null ? board : FindChildContaining(model, "board");
+            if (board == null) board = FindChildContaining(model, "board");
+            if (board != null) CachedBoards[id] = board;
+            return board;
         }
 
         private static bool TryGetBoardLength(Transform board, out Vector3 lengthDir)

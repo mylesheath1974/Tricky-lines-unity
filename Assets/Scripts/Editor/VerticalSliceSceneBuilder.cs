@@ -108,7 +108,7 @@ namespace TrickyLines.Editor
             camData.renderPostProcessing = true;
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
-            camData.antialiasingQuality = AntialiasingQuality.High;
+            camData.antialiasingQuality = AntialiasingQuality.Medium;
 
             camObj.AddComponent<PlayModeFrameCapture>();
 
@@ -195,7 +195,7 @@ namespace TrickyLines.Editor
             sun.type = LightType.Directional;
             sun.intensity = AlpineDaylight.SunIntensity;
             sun.color = AlpineDaylight.SunColor;
-            sun.shadows = LightShadows.Soft;
+            sun.shadows = LightShadows.Hard;
             sun.shadowStrength = 0.72f;
             sunObj.transform.rotation = Quaternion.Euler(AlpineDaylight.SunEuler);
 
@@ -214,10 +214,15 @@ namespace TrickyLines.Editor
 
         private static void RaiseAlpineShadowDistance()
         {
-            QualitySettings.shadowDistance = 110f;
+            QualitySettings.shadowDistance = 55f;
+            QualitySettings.shadowCascades = 2;
+            QualitySettings.shadows = ShadowQuality.HardOnly;
+            QualitySettings.antiAliasing = 2;
             UniversalRenderPipelineAsset urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
-            if (urp == null || urp.shadowDistance >= 110f) return;
-            urp.shadowDistance = 110f;
+            if (urp == null) return;
+            urp.shadowDistance = 55f;
+            urp.shadowCascadeCount = 2;
+            urp.msaaSampleCount = 2;
             EditorUtility.SetDirty(urp);
         }
 
@@ -300,8 +305,8 @@ namespace TrickyLines.Editor
             vignette.color.Override(new Color(0.55f, 0.72f, 0.90f));
 
             ChromaticAberration chroma = GetOrAdd<ChromaticAberration>(profile);
-            chroma.active = true;
-            chroma.intensity.Override(0.012f);
+            chroma.active = false;
+            chroma.intensity.Override(0f);
 
             ColorAdjustments grading = GetOrAdd<ColorAdjustments>(profile);
             grading.active = true;
@@ -479,13 +484,14 @@ namespace TrickyLines.Editor
             pipelineSO.ApplyModifiedPropertiesWithoutUndo();
 
             urpAsset.supportsHDR = true;
-            urpAsset.msaaSampleCount = 4;
+            urpAsset.msaaSampleCount = 2;
             urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
-            urpAsset.shadowDistance = Mathf.Max(urpAsset.shadowDistance, 80f);
+            urpAsset.shadowDistance = 55f;
+            urpAsset.shadowCascadeCount = 2;
             SetPipelineFlag(urpAsset, "m_MainLightShadowsSupported", true);
             SetPipelineFlag(urpAsset, "m_AnyShadowsSupported", true);
-            SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", true);
-            SetPipelineFlag(urpAsset, "m_RequireDepthTexture", true);
+            SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", false);
+            SetPipelineFlag(urpAsset, "m_RequireDepthTexture", false);
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
             QualitySettings.renderPipeline = urpAsset;
@@ -496,7 +502,8 @@ namespace TrickyLines.Editor
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(urpAsset);
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 4x MSAA, main-light shadows, post-processing).");
+            ApplyMidQualityLevel();
+            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 2x MSAA, 2 shadow cascades, mid quality).");
         }
 
         private static void SetPipelineFlag(UniversalRenderPipelineAsset urpAsset, string propertyName, bool value)
@@ -553,6 +560,31 @@ namespace TrickyLines.Editor
                 }
             }
             quality.ApplyModifiedPropertiesWithoutUndo();
+            ApplyMidQualityLevel();
+        }
+
+        private static void ApplyMidQualityLevel()
+        {
+            string[] names = QualitySettings.names;
+            if (names == null || names.Length == 0) return;
+
+            int chosen = Mathf.Clamp(names.Length / 2, 0, names.Length - 1);
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (string.Equals(names[i], "Medium", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    chosen = i;
+                    break;
+                }
+            }
+
+            QualitySettings.SetQualityLevel(chosen, true);
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.shadows = ShadowQuality.HardOnly;
+            QualitySettings.shadowResolution = ShadowResolution.Medium;
+            QualitySettings.shadowCascades = 2;
+            QualitySettings.shadowDistance = 55f;
+            QualitySettings.antiAliasing = 2;
         }
 
         private static void FrameStartGateInSceneView(Transform rider)

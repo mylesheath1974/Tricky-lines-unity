@@ -50,7 +50,6 @@ namespace TrickyLines
         private float _shake;
         private float _hitStopRemaining;
         private float _restoreTimeScale = 1f;
-        private float _restoreFixedDelta = 0.02f;
         private bool _hitStopActive;
         private bool _wasGrounded = true;
         private bool _wasUber;
@@ -293,13 +292,11 @@ namespace TrickyLines
             if (!_hitStopActive)
             {
                 _restoreTimeScale = Time.timeScale > 0.001f ? Time.timeScale : 1f;
-                _restoreFixedDelta = Time.fixedDeltaTime > 0.0001f ? Time.fixedDeltaTime : 0.02f;
             }
 
             _hitStopActive = true;
             _hitStopRemaining = Mathf.Max(_hitStopRemaining, duration);
-            Time.timeScale = hitStopScale;
-            Time.fixedDeltaTime = 0.02f * Time.timeScale;
+            TrickyTime.Apply(hitStopScale);
         }
 
         private void TickHitStop()
@@ -321,11 +318,12 @@ namespace TrickyLines
 
             if (uberSystem != null && uberSystem.IsUberActive)
             {
+                TrickyTime.RestoreAfterOverride(uberSystem);
                 return;
             }
 
-            Time.timeScale = _restoreTimeScale <= 0.001f ? 1f : _restoreTimeScale;
-            Time.fixedDeltaTime = _restoreFixedDelta <= 0.0001f ? 0.02f : _restoreFixedDelta;
+            float restoreScale = _restoreTimeScale <= 0.001f ? 1f : _restoreTimeScale;
+            TrickyTime.Apply(restoreScale);
         }
 
         private void EnsureSpeedLines()

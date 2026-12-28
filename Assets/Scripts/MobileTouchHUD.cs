@@ -31,6 +31,13 @@ namespace TrickyLines
         private float _bannerTimer;
         private int _touchSteerDir;
         private bool _arcadePopupsActive;
+        private float _hudRefresh;
+        private int _lastSpeedMph = int.MinValue;
+        private int _lastRank = int.MinValue;
+        private int _lastScore = int.MinValue;
+        private int _lastCombo = int.MinValue;
+        private int _lastLit = int.MinValue;
+        private bool _lastUberReady;
 
         private void Start()
         {
@@ -63,35 +70,57 @@ namespace TrickyLines
 
             player.touchSteerInput = _touchSteerDir;
 
-            if (speedText != null)
+            _hudRefresh += Time.unscaledDeltaTime;
+            bool refreshText = _hudRefresh >= 0.1f;
+            if (refreshText) _hudRefresh = 0f;
+
+            if (refreshText && speedText != null)
             {
-                speedText.text = $"{Mathf.RoundToInt(player.CurrentSpeedMph)} MPH";
+                int mph = Mathf.RoundToInt(player.CurrentSpeedMph);
+                if (mph != _lastSpeedMph)
+                {
+                    _lastSpeedMph = mph;
+                    speedText.text = mph + " MPH";
+                }
             }
 
-            if (placeText != null)
+            if (refreshText && placeText != null)
             {
                 int rank = PackRivalAI.ComputePlayerRank(player.DistanceDownSlope);
-                string suffix = rank == 1 ? "ST" : (rank == 2 ? "ND" : (rank == 3 ? "RD" : "TH"));
-                placeText.text = $"{rank}{suffix} / {PackRivalAI.ActiveRivals.Count + 1}";
+                if (rank != _lastRank)
+                {
+                    _lastRank = rank;
+                    string suffix = rank == 1 ? "ST" : (rank == 2 ? "ND" : (rank == 3 ? "RD" : "TH"));
+                    placeText.text = rank + suffix + " / " + (PackRivalAI.ActiveRivals.Count + 1);
+                }
             }
 
-            if (scoreText != null)
+            if (refreshText && scoreText != null)
             {
-                scoreText.text = $"{player.TotalScore:N0}  x{player.ComboMultiplier}";
+                if (player.TotalScore != _lastScore || player.ComboMultiplier != _lastCombo)
+                {
+                    _lastScore = player.TotalScore;
+                    _lastCombo = player.ComboMultiplier;
+                    scoreText.text = player.TotalScore.ToString("N0") + "  x" + player.ComboMultiplier;
+                }
             }
 
             if (uberSystem != null)
             {
                 if (trickyFillImage != null) trickyFillImage.fillAmount = uberSystem.MeterNormalized;
-                if (trickyLettersText != null)
+                if (refreshText && trickyLettersText != null)
                 {
-                    const string word = "TRICKY";
                     int lit = uberSystem.FilledSegments;
-                    trickyLettersText.text = lit >= 6 ? "★ TRICKY READY! ★" : word.Substring(0, Mathf.Clamp(lit, 0, 6)).PadRight(6, '·');
+                    if (lit != _lastLit)
+                    {
+                        _lastLit = lit;
+                        trickyLettersText.text = lit >= 6 ? "★ TRICKY READY! ★" : TrickyLetters(lit);
+                    }
                 }
-                if (uberButton != null)
+                if (uberButton != null && uberSystem.IsUberReady != _lastUberReady)
                 {
-                    uberButton.interactable = uberSystem.IsUberReady;
+                    _lastUberReady = uberSystem.IsUberReady;
+                    uberButton.interactable = _lastUberReady;
                 }
                 if (uberButtonBg != null)
                 {
@@ -142,6 +171,15 @@ namespace TrickyLines
         {
             if (trickBannerText != null) trickBannerText.text = msg;
             _bannerTimer = duration;
+        }
+
+        private static string TrickyLetters(int lit)
+        {
+            const string word = "TRICKY";
+            char[] chars = { '·', '·', '·', '·', '·', '·' };
+            int count = Mathf.Clamp(lit, 0, 6);
+            for (int i = 0; i < count; i++) chars[i] = word[i];
+            return new string(chars);
         }
 
         // Touch Button Callbacks

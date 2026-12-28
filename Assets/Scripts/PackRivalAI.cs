@@ -29,6 +29,7 @@ namespace TrickyLines
         private float _laneTimer;
         private float _personalBias;
         private float _visualSteerX;
+        private Animator _cachedAnimator;
 
         private void OnEnable()
         {
@@ -100,7 +101,8 @@ namespace TrickyLines
                     8f * Time.deltaTime);
             }
 
-            Animator animator = visualRoot.GetComponentInChildren<Animator>();
+            if (_cachedAnimator == null) _cachedAnimator = visualRoot.GetComponentInChildren<Animator>();
+            Animator animator = _cachedAnimator;
             Transform model = animator != null ? animator.transform : visualRoot;
             if (animator != null && animator.runtimeAnimatorController != null
                 && animator.HasState(0, Animator.StringToHash(JettAnimatorBridge.CarveFlow))
@@ -116,9 +118,16 @@ namespace TrickyLines
 
         private void BindVisualRoot()
         {
-            if (visualRoot != null) return;
-            Transform found = transform.Find("VisualRoot");
-            if (found != null) visualRoot = found;
+            if (visualRoot == null)
+            {
+                Transform found = transform.Find("VisualRoot");
+                if (found != null) visualRoot = found;
+            }
+
+            if (visualRoot != null && _cachedAnimator == null)
+            {
+                _cachedAnimator = visualRoot.GetComponentInChildren<Animator>();
+            }
         }
 
         private void OnTriggerEnter(Collider other)

@@ -89,8 +89,7 @@ namespace TrickyLines
             OnUberStarted?.Invoke(trickName);
 
             // Enter 0.35x dramatic slow-mo + swing-around camera zoom
-            Time.timeScale = uberSlowMoScale;
-            Time.fixedDeltaTime = 0.02f * Time.timeScale;
+            TrickyTime.Apply(uberSlowMoScale);
 
             if (cameraRig != null)
             {
@@ -114,8 +113,7 @@ namespace TrickyLines
             }
 
             // Restore normal time & camera
-            Time.timeScale = 1f;
-            Time.fixedDeltaTime = 0.02f;
+            TrickyTime.RestoreGameplay();
 
             if (vis != null) vis.localRotation = Quaternion.identity;
             if (cameraRig != null) cameraRig.SetUberOrbitMode(false);
@@ -134,8 +132,7 @@ namespace TrickyLines
         private void OnDestroy()
         {
             // Safety reset in case scene reloads mid-Uber
-            Time.timeScale = 1f;
-            Time.fixedDeltaTime = 0.02f;
+            TrickyTime.RestoreGameplay();
         }
     }
 }
