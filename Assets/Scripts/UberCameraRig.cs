@@ -14,8 +14,8 @@ namespace TrickyLines
         public Vector3 lookAheadOffset = new Vector3(0f, 1.2f, 8.5f);
         public float followSmooth = 8f;
         public float uberOrbitSpeed = 145f;
-        public float uberOrbitRadius = 4.2f;
-        public float uberHeight = 2.1f;
+        public float uberOrbitRadius = 3.2f;
+        public float uberHeight = 1.7f;
 
         private bool _uberOrbit;
         private float _orbitAngle;
@@ -45,6 +45,18 @@ namespace TrickyLines
         {
             _uberOrbit = active;
             _orbitAngle = 180f;
+            if (active) SnapCloseToRider();
+        }
+
+        public void SnapCloseToRider()
+        {
+            EnsureTarget();
+            if (target == null) return;
+            Vector3 close = target.position + new Vector3(0f, uberHeight, -uberOrbitRadius);
+            transform.position = close;
+            transform.LookAt(target.position + Vector3.up * 1.1f);
+            _followVelocity = Vector3.zero;
+            _hasSnapped = true;
         }
 
         /// <summary>

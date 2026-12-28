@@ -128,7 +128,7 @@ namespace TrickyLines
                     ? Mathf.Lerp(0.42f, 1.22f, t / 0.18f)
                     : Mathf.Lerp(1.22f, 1.0f, Mathf.Clamp01((t - 0.18f) / 0.22f));
                 _pool[i].rect.localScale = new Vector3(punch, punch, 1f);
-                _pool[i].rect.anchoredPosition = _pool[i].origin + new Vector2(0f, t * 86f);
+                _pool[i].rect.anchoredPosition = _pool[i].origin + new Vector2(0f, t * 48f);
                 _pool[i].group.alpha = t < 0.62f ? 1f : 1f - ((t - 0.62f) / 0.38f);
 
                 if (t >= 1f)
@@ -244,7 +244,7 @@ namespace TrickyLines
             _pool[index].active = true;
             _pool[index].age = 0f;
             _pool[index].duration = Mathf.Max(0.55f, duration);
-            _pool[index].origin = new Vector2(0f, 118f - index * 10f);
+            _pool[index].origin = new Vector2(-80f, 36f - index * 10f);
             _pool[index].text.text = message;
             _pool[index].text.color = color;
             _pool[index].group.alpha = 1f;
@@ -296,7 +296,7 @@ namespace TrickyLines
                 RectTransform rt = go.AddComponent<RectTransform>();
                 rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
                 rt.sizeDelta = new Vector2(1100f, 92f);
-                rt.anchoredPosition = new Vector2(0f, 118f);
+                rt.anchoredPosition = new Vector2(-80f, 36f);
 
                 CanvasGroup group = go.AddComponent<CanvasGroup>();
                 group.blocksRaycasts = false;
@@ -322,7 +322,7 @@ namespace TrickyLines
                     rect = rt,
                     text = text,
                     group = group,
-                    origin = new Vector2(0f, 118f)
+                    origin = new Vector2(-80f, 36f)
                 };
             }
 
@@ -331,7 +331,7 @@ namespace TrickyLines
             _comboRect = comboObj.AddComponent<RectTransform>();
             _comboRect.anchorMin = _comboRect.anchorMax = _comboRect.pivot = new Vector2(0.5f, 0.5f);
             _comboRect.sizeDelta = new Vector2(520f, 54f);
-            _comboRect.anchoredPosition = new Vector2(0f, 52f);
+            _comboRect.anchoredPosition = new Vector2(-80f, -8f);
             _comboText = comboObj.AddComponent<Text>();
             _comboText.font = _font;
             _comboText.fontSize = 34;

@@ -70,7 +70,7 @@ namespace TrickyLines
             if (player != null)
             {
                 Animator animator = player.GetComponentInChildren<Animator>();
-                SampleRider("Jett", animator, player.transform);
+                SampleRider("Jett", animator, player.transform, player);
             }
 
             for (int i = 0; i < PackRivalAI.ActiveRivals.Count; i++)
@@ -78,57 +78,101 @@ namespace TrickyLines
                 PackRivalAI rival = PackRivalAI.ActiveRivals[i];
                 if (rival == null) continue;
                 Animator posed = rival.GetComponentInChildren<Animator>();
-                SampleRider(rival.rivalName, posed, rival.transform);
+                SampleRider(rival.rivalName, posed, rival.transform, null);
             }
         }
 
         public static void SampleRider(string who, Animator animator, Transform riderRoot)
+        {
+            SampleRider(who, animator, riderRoot, null);
+        }
+
+        public static void SampleRider(string who, Animator animator, Transform riderRoot, SnowboardController player)
         {
             if (animator == null || !animator.isHuman) return;
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             if (hips == null) return;
 
             Transform board = FindBoardTransform(riderRoot);
-            Vector3 boardForward = BoardForward(riderRoot, animator);
-            Vector3 hipsRight = hips.right;
-            Vector3 hipsForward = hips.forward;
-            if (board != null)
-            {
-                // Project onto the board deck so a flip or spin does not change
-                // the stance angles. The board and rider rotate together.
-                Vector3 deck = board.up;
-                boardForward = Vector3.ProjectOnPlane(boardForward, deck);
-                hipsRight = Vector3.ProjectOnPlane(hipsRight, deck);
-                hipsForward = Vector3.ProjectOnPlane(hipsForward, deck);
-            }
-            else
-            {
-                boardForward.y = 0f;
-                hipsRight.y = 0f;
-                hipsForward.y = 0f;
-            }
-
-            if (boardForward.sqrMagnitude < 0.0004f || hipsRight.sqrMagnitude < 0.0004f || hipsForward.sqrMagnitude < 0.0004f)
+            Vector3 boardNose = BoardNoseAxis(riderRoot, animator, board);
+            Vector3 boardUp = board != null ? board.up : Vector3.up;
+            if (boardNose.sqrMagnitude < 0.0004f || hips.right.sqrMagnitude < 0.0004f || hips.forward.sqrMagnitude < 0.0004f)
             {
                 return;
             }
 
-            boardForward.Normalize();
-            hipsRight.Normalize();
-            hipsForward.Normalize();
+            boardNose.Normalize();
+            if (boardUp.sqrMagnitude < 0.0004f) boardUp = Vector3.up;
+            boardUp.Normalize();
 
-            float rightVsBoard = Mathf.Abs(Vector3.Angle(hipsRight, boardForward));
-            if (rightVsBoard > 90f) rightVsBoard = 180f - rightVsBoard;
-            float forwardVsBoard = Mathf.Abs(Vector3.Angle(hipsForward, boardForward));
-            if (forwardVsBoard > 90f) forwardVsBoard = 180f - forwardVsBoard;
+            // Signed full 3D angles against the board nose. A sideways stance
+            // keeps hips.right near 0 and hips.forward near +/-90.
+            float rightVsBoard = Vector3.SignedAngle(boardNose, hips.right, boardUp);
+            float forwardVsBoard = Vector3.SignedAngle(boardNose, hips.forward, boardUp);
 
-            bool rightOk = rightVsBoard <= 25f;
-            bool forwardOk = forwardVsBoard >= 70f && forwardVsBoard <= 110f;
-            string line = (rightOk && forwardOk ? "PASS" : "WARNING")
+            bool rightOk = Mathf.Abs(rightVsBoard) <= 25f;
+            bool forwardOk = Mathf.Abs(Mathf.Abs(forwardVsBoard) - 90f) <= 20f;
+            string phase;
+            string trick;
+            DescribePhase(player, out phase, out trick);
+            bool deliberate = phase == "grab" || phase == "uber" || phase == "wipeout";
+            string verdict = deliberate ? "INFO" : (rightOk && forwardOk ? "PASS" : "WARNING");
+            string line = verdict
                 + " stance " + who
+                + " phase=" + phase
+                + " trick=" + trick
                 + " hipsRightVsBoard=" + rightVsBoard.ToString("0.0")
                 + " hipsForwardVsBoard=" + forwardVsBoard.ToString("0.0");
             Append(line);
+        }
+
+        private static void DescribePhase(SnowboardController player, out string phase, out string trick)
+        {
+            phase = "ground";
+            trick = "ride";
+            if (player == null) return;
+
+            if (player.IsWipingOut)
+            {
+                phase = "wipeout";
+                trick = "wipeout";
+                return;
+            }
+            if (player.ActiveUberPose >= 0)
+            {
+                phase = "uber";
+                trick = "uber";
+                return;
+            }
+            if (player.GrabHeld || player.GrabPoseBlend > 0.2f)
+            {
+                phase = "grab";
+                trick = string.IsNullOrEmpty(player.GrabName) ? "grab" : player.GrabName;
+                return;
+            }
+            if (player.IsFlipping)
+            {
+                phase = "flip";
+                trick = player.AirPitchAccum >= 0f ? "frontflip" : "backflip";
+                return;
+            }
+            if (player.IsSpinning)
+            {
+                phase = "spin";
+                trick = "spin" + Mathf.RoundToInt(Mathf.Abs(player.AirYawAccum));
+                return;
+            }
+            if (!player.IsGrounded)
+            {
+                phase = "air";
+                trick = "air";
+                return;
+            }
+            if (Mathf.Abs(player.CarveYawDegrees) > 4f || Mathf.Abs(player.CarveBankDegrees) > 4f)
+            {
+                phase = "carve";
+                trick = "carve";
+            }
         }
 
         private static Transform FindBoardTransform(Transform riderRoot)
@@ -157,17 +201,16 @@ namespace TrickyLines
             return board;
         }
 
-        private static Vector3 BoardForward(Transform riderRoot, Animator animator)
+        private static Vector3 BoardNoseAxis(Transform riderRoot, Animator animator, Transform board)
         {
-            Transform board = FindBoardTransform(riderRoot);
             if (board != null)
             {
                 Renderer renderer = board.GetComponent<Renderer>();
-                Vector3 size = renderer != null ? renderer.bounds.size : Vector3.one;
-                Vector3 axis = board.forward;
-                if (size.x >= size.y && size.x >= size.z) axis = board.right;
-                else if (size.z >= size.x && size.z >= size.y) axis = board.forward;
-                axis.y = 0f;
+                Vector3 size = renderer != null ? renderer.localBounds.size : Vector3.one;
+                Vector3 localAxis = Vector3.forward;
+                if (size.x >= size.y && size.x >= size.z) localAxis = Vector3.right;
+                else if (size.y >= size.x && size.y >= size.z) localAxis = Vector3.up;
+                Vector3 axis = board.TransformDirection(localAxis);
                 if (axis.sqrMagnitude > 0.0004f) return axis;
             }
             if (riderRoot != null) return riderRoot.forward;

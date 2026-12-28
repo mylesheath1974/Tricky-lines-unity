@@ -68,7 +68,7 @@ namespace TrickyLines
         public float spin720Seconds = 1.05f;
         public float grabBlendIn = 0.12f;
         public float grabBlendOut = 0.15f;
-        public float grabReleaseGrace = 0.10f;
+        public float grabReleaseGrace = 0.20f;
 
         [Header("Landing")]
         public float landAssistSeconds = 0.20f;

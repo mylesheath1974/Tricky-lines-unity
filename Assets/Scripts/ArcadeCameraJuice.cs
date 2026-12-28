@@ -380,22 +380,21 @@ namespace TrickyLines
 
             float mph = controller.CurrentSpeedMph;
             float target = Mathf.InverseLerp(speedLineStartMph, speedLineFullMph, mph);
-            bool uberBoost = uberSystem != null && (uberSystem.IsUberActive || uberSystem.HasInfiniteBoost);
-            if (uberBoost) target = Mathf.Max(target, 0.72f + 0.28f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 10f)));
-            else if (controller.IsBoosting) target = Mathf.Max(target, 0.92f);
+            bool uberBoost = uberSystem != null && uberSystem.IsUberActive;
+            if (uberBoost) target = Mathf.Max(target, 0.28f);
+            else target = 0f;
 
             _speedLineAlpha = Mathf.MoveTowards(_speedLineAlpha, target, Time.unscaledDeltaTime * 3.4f);
 
-            float spin = uberBoost ? 18f : 6f;
-            float stretch = 1f + _speedLineAlpha * 0.35f;
+            float spin = uberBoost ? 10f : 6f;
+            float stretch = 1f + _speedLineAlpha * 0.18f;
             for (int i = 0; i < _speedLineImages.Length; i++)
             {
                 Image img = _speedLineImages[i];
                 Color c = img.color;
                 float edge = 0.55f + 0.45f * ((i % 2 == 0) ? 1f : 0.7f);
-                c.a = _speedLineAlpha * (controller.IsBoosting ? 0.42f : 0.16f) * edge;
-                if (uberBoost) c = Color.Lerp(c, new Color(1f, 0.45f, 0.9f, c.a), 0.45f);
-                else if (controller.IsBoosting) c = Color.Lerp(c, new Color(1f, 0.82f, 0.25f, c.a), 0.55f);
+                c.a = _speedLineAlpha * 0.10f * edge;
+                if (uberBoost) c = Color.Lerp(c, new Color(1f, 0.45f, 0.9f, c.a), 0.35f);
                 img.color = c;
 
                 RectTransform rt = _speedLines[i];

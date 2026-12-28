@@ -437,10 +437,12 @@ namespace TrickyLines.Editor
                 AssetDatabase.CreateAsset(rendererData, UrpRendererPath);
             }
 
+#if !UNITY_6000_0_OR_NEWER
             if (rendererData.shaders == null)
             {
                 rendererData.shaders = new UniversalRendererData.ShaderResources();
             }
+#endif
 
             PostProcessData postProcessData = LoadDefaultPostProcessData();
             if (postProcessData != null)
@@ -454,10 +456,12 @@ namespace TrickyLines.Editor
             {
                 ResourceReloader.TryReloadAllNullIn(rendererData.postProcessData, UrpPackagePath);
             }
+#if !UNITY_6000_0_OR_NEWER
             if (rendererData.shaders == null || rendererData.shaders.blitPS == null)
             {
                 Debug.LogWarning("[Tricky Lines] URP renderer shaders did not reload. Confirm com.unity.render-pipelines.universal 14.0.11 is imported.");
             }
+#endif
             if (rendererData.postProcessData == null)
             {
                 Debug.LogWarning("[Tricky Lines] URP PostProcessData was not found. Tonemapping and bloom will not run until it is assigned.");
