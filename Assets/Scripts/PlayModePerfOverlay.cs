@@ -82,8 +82,8 @@ namespace TrickyLines
             }
 
             QualitySettings.vSyncCount = 0;
-            QualitySettings.shadows = ShadowQuality.HardOnly;
-            QualitySettings.shadowResolution = ShadowResolution.Medium;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
+            QualitySettings.shadowResolution = UnityEngine.ShadowResolution.Medium;
             QualitySettings.shadowCascades = 2;
             QualitySettings.shadowDistance = 55f;
             QualitySettings.antiAliasing = 2;

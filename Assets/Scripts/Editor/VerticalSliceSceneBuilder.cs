@@ -216,7 +216,7 @@ namespace TrickyLines.Editor
         {
             QualitySettings.shadowDistance = 55f;
             QualitySettings.shadowCascades = 2;
-            QualitySettings.shadows = ShadowQuality.HardOnly;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
             QualitySettings.antiAliasing = 2;
             UniversalRenderPipelineAsset urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
             if (urp == null) return;
@@ -580,8 +580,8 @@ namespace TrickyLines.Editor
 
             QualitySettings.SetQualityLevel(chosen, true);
             QualitySettings.vSyncCount = 0;
-            QualitySettings.shadows = ShadowQuality.HardOnly;
-            QualitySettings.shadowResolution = ShadowResolution.Medium;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
+            QualitySettings.shadowResolution = UnityEngine.ShadowResolution.Medium;
             QualitySettings.shadowCascades = 2;
             QualitySettings.shadowDistance = 55f;
             QualitySettings.antiAliasing = 2;
