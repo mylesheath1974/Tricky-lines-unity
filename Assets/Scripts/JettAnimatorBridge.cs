@@ -1533,8 +1533,9 @@ namespace TrickyLines
             {
                 ResetRideModelRotation(model);
                 ApplyAthleticRidePose(animator, travelForward);
-                PinBoardUnderFeet(animator, model);
+                ResetBoardDownhill(model, travelForward);
                 AlignBoardBindings(animator, model, travelForward);
+                PlantBootsOnBoard(animator, model);
                 return;
             }
 
@@ -1553,7 +1554,18 @@ namespace TrickyLines
                 RiderBaseLocalRotation[id] = baseLocal;
             }
             model.localRotation = baseLocal;
+
+            Vector3 baseLocalPosition;
+            if (!RiderBaseLocalPosition.TryGetValue(id, out baseLocalPosition))
+            {
+                baseLocalPosition = model.localPosition;
+                RiderBaseLocalPosition[id] = baseLocalPosition;
+            }
+            model.localPosition = baseLocalPosition;
         }
+
+        private static readonly System.Collections.Generic.Dictionary<int, Vector3> RiderBaseLocalPosition =
+            new System.Collections.Generic.Dictionary<int, Vector3>();
 
         private static bool ShouldUseAthleticRidePose(Animator animator)
         {
@@ -1584,12 +1596,14 @@ namespace TrickyLines
                 for (int i = 0; i < pose.muscles.Length; i++) pose.muscles[i] = 0f;
                 SetMuscle(pose, "Spine Front-Back", 0.25f);
                 SetMuscle(pose, "Chest Front-Back", 0.10f);
-                SetMuscle(pose, "Left Upper Leg Front-Back", 0.16f);
-                SetMuscle(pose, "Right Upper Leg Front-Back", 0.16f);
-                SetMuscle(pose, "Left Lower Leg Stretch", -0.28f);
-                SetMuscle(pose, "Right Lower Leg Stretch", -0.28f);
-                SetMuscle(pose, "Left Foot Up-Down", 0f);
-                SetMuscle(pose, "Right Foot Up-Down", 0f);
+                SetMuscle(pose, "Left Upper Leg Front-Back", 0.15f);
+                SetMuscle(pose, "Right Upper Leg Front-Back", 0.15f);
+                SetMuscle(pose, "Left Upper Leg In-Out", -0.30f);
+                SetMuscle(pose, "Right Upper Leg In-Out", -0.30f);
+                SetMuscle(pose, "Left Lower Leg Stretch", 0.65f);
+                SetMuscle(pose, "Right Lower Leg Stretch", 0.65f);
+                SetMuscle(pose, "Left Foot Up-Down", 0.05f);
+                SetMuscle(pose, "Right Foot Up-Down", 0.05f);
                 SetMuscle(pose, "Left Arm Down-Up", -0.42f);
                 SetMuscle(pose, "Right Arm Down-Up", -0.42f);
                 SetMuscle(pose, "Left Arm Front-Back", 0.38f);
@@ -1610,7 +1624,7 @@ namespace TrickyLines
             Vector3 face = (across + travelForward * 0.25f).normalized;
             Quaternion worldFace = Quaternion.LookRotation(face, Vector3.up);
             pose.bodyRotation = Quaternion.Inverse(animator.transform.rotation) * worldFace;
-            pose.bodyPosition.y -= 0.04f;
+            pose.bodyPosition = new Vector3(0f, 0.90f, 0f);
 
             handler.SetHumanPose(ref pose);
             handler.Dispose();
@@ -1917,6 +1931,30 @@ namespace TrickyLines
                 board.Rotate(0f, 180f, 0f, Space.World);
                 PinBoardUnderFeet(animator, model);
             }
+        }
+
+        private static void ResetBoardDownhill(Transform model, Vector3 travelForward)
+        {
+            Transform board = FindBoard(model);
+            if (board == null) return;
+            OrientBoard(board, travelForward, Vector3.up);
+        }
+
+        private static void PlantBootsOnBoard(Animator animator, Transform model)
+        {
+            Transform board = FindBoard(model);
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (board == null || leftFoot == null || rightFoot == null) return;
+
+            Renderer renderer = board.GetComponent<Renderer>();
+            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
+            if (renderer == null) return;
+
+            float footY = Mathf.Min(leftFoot.position.y, rightFoot.position.y);
+            float boardTop = renderer.bounds.max.y;
+            float delta = Mathf.Clamp(boardTop - footY, -0.6f, 0.6f);
+            model.position += Vector3.up * delta;
         }
 
         private static void PinBoardUnderFeet(Animator animator, Transform model)
