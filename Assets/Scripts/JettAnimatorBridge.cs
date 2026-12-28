@@ -1739,6 +1739,7 @@ namespace TrickyLines
                 AlignBoardBindings(animator, model, travelForward);
                 PlantBootsOnBoard(animator, model);
                 ApplyRideLeanAndAirPitch(animator, model, travelForward);
+                EnforceSidewaysStance(animator, model, travelForward);
                 return;
             }
 
@@ -2254,6 +2255,60 @@ namespace TrickyLines
             board.position = boardWorld;
         }
 
+        /// <summary>
+        /// bodyRotation alone has been leaving the rider square to the hill.
+        /// Yaw the hips so hips.right runs along the board and the chest faces
+        /// the toe edge. Board and feet stay pointed along travel.
+        /// </summary>
+        private static void EnforceSidewaysStance(Animator animator, Transform model, Vector3 travelForward)
+        {
+            if (animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            Transform board = FindBoardRoot(model);
+            Vector3 boardForward = travelForward;
+            Vector3 lengthDir;
+            if (board != null && TryGetBoardLength(board, out lengthDir))
+            {
+                lengthDir.y = 0f;
+                if (lengthDir.sqrMagnitude > 0.0004f)
+                {
+                    lengthDir.Normalize();
+                    if (Vector3.Dot(lengthDir, travelForward) < 0f) lengthDir = -lengthDir;
+                    boardForward = lengthDir;
+                }
+            }
+
+            Vector3 hipsRight = hips.right;
+            hipsRight.y = 0f;
+            if (hipsRight.sqrMagnitude < 0.0004f) return;
+            hipsRight.Normalize();
+
+            float along = Vector3.SignedAngle(hipsRight, boardForward, Vector3.up);
+            float against = Vector3.SignedAngle(hipsRight, -boardForward, Vector3.up);
+            float yaw = Mathf.Abs(along) <= Mathf.Abs(against) ? along : against;
+            if (Mathf.Abs(yaw) > 0.4f)
+            {
+                hips.Rotate(0f, yaw, 0f, Space.World);
+            }
+
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            if (head != null)
+            {
+                Vector3 look = travelForward;
+                look.y = 0f;
+                Vector3 headFlat = head.forward;
+                headFlat.y = 0f;
+                if (look.sqrMagnitude > 0.0004f && headFlat.sqrMagnitude > 0.0004f)
+                {
+                    float headYaw = Vector3.SignedAngle(headFlat.normalized, look.normalized, Vector3.up);
+                    headYaw = Mathf.Clamp(headYaw, -70f, 70f);
+                    head.Rotate(0f, headYaw * 0.65f, 0f, Space.World);
+                }
+            }
+        }
+
         private static void ApplyRideLeanAndAirPitch(Animator animator, Transform model, Vector3 travelForward)
         {
             SnowboardController player = animator != null ? animator.GetComponentInParent<SnowboardController>() : null;
@@ -2445,16 +2500,21 @@ namespace TrickyLines
             }
 
             PackRivalAI[] rivals = _cachedRivals;
-            if (rivals == null) return;
-            for (int i = 0; i < rivals.Length; i++)
+            if (rivals != null)
             {
-                PackRivalAI rival = rivals[i];
-                if (rival == null) continue;
-                Animator posed = rival.GetComponentInChildren<Animator>();
-                if (posed == null) continue;
-                LastStanceFrame.Remove(posed.transform.GetInstanceID());
-                ApplySnowboardStance(posed, posed.transform, rival.transform.forward);
+                for (int i = 0; i < rivals.Length; i++)
+                {
+                    PackRivalAI rival = rivals[i];
+                    if (rival == null) continue;
+                    Animator posed = rival.GetComponentInChildren<Animator>();
+                    if (posed == null) continue;
+                    LastStanceFrame.Remove(posed.transform.GetInstanceID());
+                    ApplySnowboardStance(posed, posed.transform, rival.transform.forward);
+                    DriveDrawnSkinsFromAnimator(rival.transform, posed);
+                }
             }
+
+            TrickSelfCheck.SampleAll();
         }
 
         /// <summary>

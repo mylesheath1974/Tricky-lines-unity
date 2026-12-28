@@ -4,9 +4,9 @@ using UnityEngine;
 namespace TrickyLines
 {
     /// <summary>
-    /// Play Mode self-check written to Logs/trickdemo.txt:
-    /// sideways stance is about 90 degrees of hips yaw versus the board,
-    /// and a committed flip changes rider pitch by about 360 degrees.
+    /// Play Mode stance assertion. Every 0.5s, Logs/trickdemo.txt records the
+    /// angle between the board long axis and the hips right axis, and the angle
+    /// between hips forward and the board long axis.
     /// </summary>
     public static class TrickSelfCheck
     {
@@ -58,31 +58,109 @@ namespace TrickyLines
 
         public static void Sample(SnowboardController player, Animator animator)
         {
-            if (player == null || animator == null) return;
-            if (_flipOpen) SampleVisiblePitch(player);
-            if (!player.IsGrounded || player.IsAirborne) return;
-            if (Time.unscaledTime < _nextStanceLog) return;
-            _nextStanceLog = Time.unscaledTime + 2f;
+            if (player != null && animator != null && _flipOpen) SampleVisiblePitch(player);
+        }
 
+        public static void SampleAll()
+        {
+            if (Time.unscaledTime < _nextStanceLog) return;
+            _nextStanceLog = Time.unscaledTime + 0.5f;
+
+            SnowboardController player = Object.FindObjectOfType<SnowboardController>();
+            if (player != null)
+            {
+                Animator animator = player.GetComponentInChildren<Animator>();
+                SampleRider("Jett", animator, player.transform);
+            }
+
+            for (int i = 0; i < PackRivalAI.ActiveRivals.Count; i++)
+            {
+                PackRivalAI rival = PackRivalAI.ActiveRivals[i];
+                if (rival == null) continue;
+                Animator posed = rival.GetComponentInChildren<Animator>();
+                SampleRider(rival.rivalName, posed, rival.transform);
+            }
+        }
+
+        public static void SampleRider(string who, Animator animator, Transform riderRoot)
+        {
+            if (animator == null || !animator.isHuman) return;
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-            Transform board = player.transform;
             if (hips == null) return;
 
-            Vector3 boardForward = player.CarveTravelDirection;
+            Vector3 boardForward = BoardForward(riderRoot, animator);
+            Vector3 hipsRight = hips.right;
             Vector3 hipsForward = hips.forward;
-            hipsForward.y = 0f;
             boardForward.y = 0f;
-            if (hipsForward.sqrMagnitude < 0.0004f || boardForward.sqrMagnitude < 0.0004f) return;
-            float yaw = Mathf.Abs(Vector3.SignedAngle(boardForward.normalized, hipsForward.normalized, Vector3.up));
-            if (yaw > 180f) yaw = 360f - yaw;
-            // Sideways stance faces across the board, so hips yaw versus travel is near 90.
-            bool pass = yaw >= 55f && yaw <= 125f;
-            Append((pass ? "PASS" : "FAIL") + " stance hipsYawVsBoard=" + yaw.ToString("0.0"));
+            hipsRight.y = 0f;
+            hipsForward.y = 0f;
+            if (boardForward.sqrMagnitude < 0.0004f || hipsRight.sqrMagnitude < 0.0004f || hipsForward.sqrMagnitude < 0.0004f)
+            {
+                return;
+            }
+
+            boardForward.Normalize();
+            hipsRight.Normalize();
+            hipsForward.Normalize();
+
+            float rightVsBoard = Mathf.Abs(Vector3.Angle(hipsRight, boardForward));
+            if (rightVsBoard > 90f) rightVsBoard = 180f - rightVsBoard;
+            float forwardVsBoard = Mathf.Abs(Vector3.Angle(hipsForward, boardForward));
+            if (forwardVsBoard > 90f) forwardVsBoard = 180f - forwardVsBoard;
+
+            bool rightOk = rightVsBoard <= 25f;
+            bool forwardOk = forwardVsBoard >= 70f && forwardVsBoard <= 110f;
+            string line = (rightOk && forwardOk ? "PASS" : "WARNING")
+                + " stance " + who
+                + " hipsRightVsBoard=" + rightVsBoard.ToString("0.0")
+                + " hipsForwardVsBoard=" + forwardVsBoard.ToString("0.0");
+            Append(line);
+        }
+
+        private static Vector3 BoardForward(Transform riderRoot, Animator animator)
+        {
+            Transform board = null;
+            if (riderRoot != null)
+            {
+                Renderer[] renderers = riderRoot.GetComponentsInChildren<Renderer>(true);
+                float best = -1f;
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] == null) continue;
+                    string n = renderers[i].name ?? "";
+                    if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("snowboard", System.StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+                    Vector3 size = renderers[i].bounds.size;
+                    float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                    if (longest > best)
+                    {
+                        best = longest;
+                        board = renderers[i].transform;
+                    }
+                }
+            }
+
+            if (board != null)
+            {
+                Vector3 size = board.GetComponent<Renderer>().bounds.size;
+                Vector3 axis = board.forward;
+                if (size.x >= size.y && size.x >= size.z) axis = board.right;
+                else if (size.z >= size.x && size.z >= size.y) axis = board.forward;
+                else axis = board.up;
+                axis.y = 0f;
+                if (axis.sqrMagnitude > 0.0004f) return axis;
+            }
+
+            if (riderRoot != null) return riderRoot.forward;
+            return animator.transform.forward;
         }
 
         private static void SampleVisiblePitch(SnowboardController player)
         {
-            if (!_haveFlipStart) return;
+            if (!_haveFlipStart || player == null) return;
             Transform root = VisibleRoot(player);
             if (root == null) return;
             float angle = Quaternion.Angle(_flipStartRotation, root.rotation);

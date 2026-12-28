@@ -80,6 +80,7 @@ namespace TrickyLines
             _uber = _player != null ? _player.GetComponent<UberTrickSystem>() : null;
             if (_player == null) return;
             TrickSelfCheck.Append("demo start");
+            TrickSelfCheck.Append("demo coroutine starting");
             StartCoroutine(RunDemo());
         }
 
@@ -87,7 +88,7 @@ namespace TrickyLines
         {
             _running = true;
             _log.Length = 0;
-            _log.AppendLine("trick demo start meter=" + (_uber != null ? _uber.Meter.ToString("0") : "?"));
+            LogResult("demo", true, "meter=" + (_uber != null ? _uber.Meter.ToString("0") : "?"));
             _player.SetDemoDriving(true);
             if (_uber != null) _uber.FillMeterForSandbox();
 
@@ -289,6 +290,7 @@ namespace TrickyLines
             _log.Append(label);
             _log.Append(" ");
             _log.AppendLine(detail);
+            TrickSelfCheck.Append((pass ? "PASS " : "FAIL ") + label + " " + detail);
         }
 
         private void WriteLog()
@@ -297,7 +299,7 @@ namespace TrickyLines
             {
                 string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Logs"));
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(Path.Combine(dir, "trickdemo.txt"), _log.ToString());
+                File.AppendAllText(Path.Combine(dir, "trickdemo.txt"), "demo done\n");
             }
             catch (System.Exception)
             {
