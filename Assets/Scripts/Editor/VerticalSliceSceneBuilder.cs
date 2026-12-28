@@ -741,7 +741,6 @@ namespace TrickyLines.Editor
                 model.localScale = new Vector3(uniform, uniform, uniform);
             }
 
-            FaceModelDownhill(model, board);
             if (board != null)
             {
                 LayBoardAlongForward(board);
@@ -753,35 +752,17 @@ namespace TrickyLines.Editor
                 PlantBoardOnSnow(board, model);
             }
 
+            FacePosedRiderDownhill(model);
+
             Bounds fitted = CalculateRendererBounds(model, board);
-            Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m, planted on the snow, facing downhill.");
+            Debug.Log($"[Tricky Lines] Rider fitted to {fitted.size.y:0.00}m and planted on the snow.");
         }
 
-        private static void FaceModelDownhill(Transform model, Transform board)
+        private static void FacePosedRiderDownhill(Transform model)
         {
-            Vector3 face = EstimateFaceDirection(model, board);
-            face.y = 0f;
-            if (face.sqrMagnitude < 0.0004f) return;
-
-            Quaternion yaw = Quaternion.FromToRotation(face.normalized, Vector3.forward);
-            model.rotation = yaw * model.rotation;
-        }
-
-        private static Vector3 EstimateFaceDirection(Transform model, Transform board)
-        {
-            Transform goggles = FindNamedChild(model, "goggle");
-            if (goggles == null) return Vector3.forward;
-
-            Bounds body = CalculateRendererBounds(model, board);
-            Renderer[] goggleRenderers = goggles.GetComponentsInChildren<Renderer>(true);
-            if (goggleRenderers.Length == 0) return Vector3.forward;
-
-            Bounds goggleBounds = goggleRenderers[0].bounds;
-            for (int i = 1; i < goggleRenderers.Length; i++) goggleBounds.Encapsulate(goggleRenderers[i].bounds);
-
-            Vector3 face = goggleBounds.center - body.center;
-            face.y = 0f;
-            return face.sqrMagnitude > 0.0004f ? face.normalized : Vector3.forward;
+            if (model == null) return;
+            Animator animator = model.GetComponent<Animator>();
+            JettAnimatorBridge.ApplySnowboardStance(animator, model, Vector3.forward);
         }
 
         private static void LayBoardAlongForward(Transform board)
@@ -867,7 +848,7 @@ namespace TrickyLines.Editor
             board.position = pos;
         }
 
-        private static Bounds CalculateRendererBounds(Transform root, Transform excludeSubtree)
+        private static Bounds CalculateRendererBounds(Transform root, Transform excludeSubtree, Transform excludeAlso = null)
         {
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             Bounds bounds = new Bounds(root.position, Vector3.zero);
@@ -876,6 +857,10 @@ namespace TrickyLines.Editor
             {
                 Transform candidate = renderers[i].transform;
                 if (excludeSubtree != null && (candidate == excludeSubtree || candidate.IsChildOf(excludeSubtree)))
+                {
+                    continue;
+                }
+                if (excludeAlso != null && (candidate == excludeAlso || candidate.IsChildOf(excludeAlso)))
                 {
                     continue;
                 }
@@ -1091,12 +1076,16 @@ namespace TrickyLines.Editor
             animator.runtimeAnimatorController = animatorController;
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            // Humanoid clips can flip the posed rider after the bind-pose fit.
+            animator.Update(0f);
+            JettAnimatorBridge.ApplySnowboardStance(animator, model.transform, Vector3.forward);
 
             JettAnimatorBridge bridge = model.AddComponent<JettAnimatorBridge>();
             bridge.animator = animator;
             bridge.controller = ctrl;
             bridge.uberSystem = uber;
             bridge.shoveHandler = shove;
+            bridge.rival = visualRoot.GetComponentInParent<PackRivalAI>();
             return model;
         }
 

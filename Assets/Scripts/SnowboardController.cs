@@ -50,6 +50,24 @@ namespace TrickyLines
         public bool IsAirborne => !_isGrounded && !_isGrinding;
         public bool IsBoosting => IsBoostInputHeld() || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
         public float CurrentSteerInput => GetSteerInput();
+        public float CarveYawDegrees => _carveYawDegrees;
+        public float CarveBankDegrees => _carveBankDegrees;
+        public float AirYawAccum => _airYawAccum;
+        public float AirPitchAccum => _airPitchAccum;
+        public float AirNosePitchDegrees => _airNosePitchDegrees;
+        public Vector3 CarveTravelDirection
+        {
+            get
+            {
+                Vector3 travel = transform.forward;
+                travel.y = 0f;
+                if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
+                travel.Normalize();
+                float yaw = _carveYawDegrees;
+                if (IsAirborne) yaw += _airYawAccum;
+                return Quaternion.AngleAxis(yaw, Vector3.up) * travel;
+            }
+        }
         public float JumpChargeNormalized => Mathf.Clamp01(_jumpCharge / jumpChargeTime);
         public float GrindBalance => _grindBalance; // -1..+1
         public float DistanceDownSlope => transform.position.z;
@@ -81,7 +99,8 @@ namespace TrickyLines
         private RagdollShoveHandler _shoveHandler;
 
         private float _currentSpeed;
-        private bool _isGrounded;
+        private bool _isGrounded = true;
+        private bool _groundChecked;
         private float _coyoteTimer;
         private float _jumpCharge;
         private bool _wasJumpHeld;
@@ -89,6 +108,14 @@ namespace TrickyLines
         // Mid-air tracking
         private float _airYawAccum;
         private float _airPitchAccum;
+        private float _carveYawDegrees;
+        private float _carveBankDegrees;
+        private float _carveYawRate;
+        private float _carveBankRate;
+        private float _lateralVelocity;
+        private float _lateralVelocityRate;
+        private float _takeoffGrace;
+        private float _airNosePitchDegrees;
         private bool _isGrabbing;
         private float _grabDuration;
         private float _airTime;
@@ -118,6 +145,22 @@ namespace TrickyLines
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.mass = 75f;
             _currentSpeed = baseDownhillSpeed * 0.5f;
+            BindVisualRoot();
+        }
+
+        private void BindVisualRoot()
+        {
+            if (riderVisualRoot != null) return;
+            Transform found = transform.Find("RiderVisualRoot");
+            if (found != null) riderVisualRoot = found;
+        }
+
+        private void Start()
+        {
+            // The first Update runs before the first FixedUpdate. Until that ground
+            // check, Jett must not be treated as airborne or the bridge leaves
+            // Carve_Flow for Jump_Indy_Grab while the rivals stay in the ride clip.
+            CheckGround();
         }
 
         private void Update()
@@ -138,6 +181,9 @@ namespace TrickyLines
             if (IsAirborne) _airTime += Time.deltaTime;
             else if (_isGrounded || _isGrinding) _airTime = 0f;
 
+            if (_takeoffGrace > 0f) _takeoffGrace -= Time.deltaTime;
+            UpdateCarvePose();
+
             // Keyboard fallback shortcuts for quick Editor testing
             if (Input.GetKeyDown(KeyCode.Q)) TriggerShove(-1);
             if (Input.GetKeyDown(KeyCode.E)) TriggerShove(1);
@@ -146,6 +192,18 @@ namespace TrickyLines
             UpdateJumpAndAirInput();
             UpdateRiderVisualTilt();
             UpdateSnowFX();
+        }
+
+        private void LateUpdate()
+        {
+            // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
+            BindVisualRoot();
+            if (riderVisualRoot == null) return;
+            if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            Animator animator = riderVisualRoot.GetComponentInChildren<Animator>();
+            if (animator == null) return;
+            JettAnimatorBridge.ApplySnowboardStance(animator, animator.transform, CarveTravelDirection);
         }
 
         private void FixedUpdate()
@@ -176,11 +234,22 @@ namespace TrickyLines
 
             Vector3 vel = _rb.velocity;
             vel.z = _currentSpeed;
-            vel.x = Mathf.Lerp(vel.x, steer * carveTurnSpeed, (_isGrounded ? 10f : 3.5f) * Time.fixedDeltaTime);
+            float targetLateral = steer * carveTurnSpeed;
+            float lateralSmooth = _isGrounded ? 0.20f : 0.32f;
+            _lateralVelocity = Mathf.SmoothDamp(_lateralVelocity, targetLateral, ref _lateralVelocityRate, lateralSmooth, Mathf.Infinity, Time.fixedDeltaTime);
+            vel.x = _lateralVelocity;
 
             // Keep riders on the groomed run. Invisible berm guardrails are the hard stop.
-            if (transform.position.x < -slopeHalfWidth && vel.x < 0f) vel.x = 0f;
-            if (transform.position.x > slopeHalfWidth && vel.x > 0f) vel.x = 0f;
+            if (transform.position.x < -slopeHalfWidth && vel.x < 0f)
+            {
+                vel.x = 0f;
+                _lateralVelocity = 0f;
+            }
+            if (transform.position.x > slopeHalfWidth && vel.x > 0f)
+            {
+                vel.x = 0f;
+                _lateralVelocity = 0f;
+            }
 
             if (!_isGrounded)
             {
@@ -194,7 +263,21 @@ namespace TrickyLines
         private float GetSteerInput()
         {
             float kb = Input.GetAxisRaw("Horizontal");
+            float keys = 0f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) keys -= 1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) keys += 1f;
+            if (Mathf.Abs(keys) > 0.01f) kb = keys;
             return Mathf.Clamp(kb + touchSteerInput, -1f, 1f);
+        }
+
+        private float GetAirFlipInput()
+        {
+            float kb = Input.GetAxisRaw("Vertical");
+            float keys = 0f;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) keys += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) keys -= 1f;
+            if (Mathf.Abs(keys) > 0.01f) kb = keys;
+            return Mathf.Clamp(kb, -1f, 1f);
         }
 
         private bool IsJumpInputHeld()
@@ -209,6 +292,7 @@ namespace TrickyLines
 
         private void CheckGround()
         {
+            _groundChecked = true;
             bool prevGrounded = _isGrounded;
             Vector3 origin = transform.position + Vector3.up * 0.6f;
             _isGrounded = Physics.Raycast(origin, Vector3.down, 1.15f, ~0, QueryTriggerInteraction.Ignore);
@@ -234,7 +318,7 @@ namespace TrickyLines
         {
             bool jumpHeld = IsJumpInputHeld();
 
-            if (_isGrounded || _coyoteTimer > 0f || _isGrinding)
+            if (!_groundChecked || _isGrounded || _coyoteTimer > 0f || _isGrinding)
             {
                 if (jumpHeld)
                 {
@@ -249,15 +333,20 @@ namespace TrickyLines
             {
                 // Mid-air: spin with horizontal steer, grab while holding Jump button!
                 float steer = GetSteerInput();
-                float vInput = Input.GetAxisRaw("Vertical");
+                float vInput = GetAirFlipInput();
 
-                float yawDelta = steer * airSpinSpeed * Time.deltaTime;
-                float pitchDelta = vInput * airFlipSpeed * Time.deltaTime;
+                float yawDelta = 0f;
+                float pitchDelta = 0f;
+                if (_takeoffGrace <= 0f)
+                {
+                    yawDelta = steer * airSpinSpeed * Time.deltaTime;
+                    pitchDelta = vInput * airFlipSpeed * Time.deltaTime;
+                }
 
                 _airYawAccum += yawDelta;
                 _airPitchAccum += pitchDelta;
 
-                if (riderVisualRoot != null)
+                if (riderVisualRoot != null && !HasJettAnimator())
                 {
                     riderVisualRoot.Rotate(Vector3.up, yawDelta, Space.Self);
                     riderVisualRoot.Rotate(Vector3.right, pitchDelta, Space.Self);
@@ -304,6 +393,8 @@ namespace TrickyLines
             _grabDuration = 0f;
             _isGrabbing = false;
             _airTime = 0f;
+            _takeoffGrace = 0.12f;
+            _airNosePitchDegrees = 12f;
         }
 
         private void ResolveAirLanding()
@@ -314,7 +405,7 @@ namespace TrickyLines
             int flips = Mathf.FloorToInt((absFlip + 60f) / 360f);
 
             // Reset visual orientation smoothly back to slope alignment
-            if (riderVisualRoot != null)
+            if (riderVisualRoot != null && !HasJettAnimator())
             {
                 riderVisualRoot.localRotation = Quaternion.identity;
             }
@@ -353,6 +444,7 @@ namespace TrickyLines
             _airPitchAccum = 0f;
             _grabDuration = 0f;
             _isGrabbing = false;
+            _airNosePitchDegrees = 0f;
         }
 
         public void AwardTrick(string trickName, int basePoints, float trickyMeterGain)
@@ -482,14 +574,40 @@ namespace TrickyLines
         {
             if (riderVisualRoot == null || !_isGrounded || _isGrinding) return;
 
-            float steer = GetSteerInput();
-            float tiltScale = HasJettAnimator() ? 0.28f : 1f;
-            float targetRoll = -steer * carveTiltAngle * tiltScale;
             float crouchY = -JumpChargeNormalized * 0.25f;
+            riderVisualRoot.localPosition = Vector3.Lerp(riderVisualRoot.localPosition, new Vector3(0f, crouchY, 0f), 14f * Time.deltaTime);
 
+            // The posed rider owns carve yaw and bank. Raw visual-root rotation
+            // would fight that stance and slide the board sideways.
+            if (HasJettAnimator())
+            {
+                riderVisualRoot.localRotation = Quaternion.identity;
+                return;
+            }
+
+            float steer = GetSteerInput();
+            float targetRoll = -steer * carveTiltAngle;
             Quaternion targetRot = Quaternion.Euler(0f, steer * 16f, targetRoll);
             riderVisualRoot.localRotation = Quaternion.Slerp(riderVisualRoot.localRotation, targetRot, 12f * Time.deltaTime);
-            riderVisualRoot.localPosition = Vector3.Lerp(riderVisualRoot.localPosition, new Vector3(0f, crouchY, 0f), 14f * Time.deltaTime);
+        }
+
+        private void UpdateCarvePose()
+        {
+            float steer = GetSteerInput();
+            float targetYaw = 0f;
+            float targetBank = 0f;
+            if (_isGrounded && !_isGrinding)
+            {
+                targetYaw = steer * 34f;
+                targetBank = -steer * 22f;
+            }
+
+            _carveYawDegrees = Mathf.SmoothDamp(_carveYawDegrees, targetYaw, ref _carveYawRate, 0.14f);
+            _carveBankDegrees = Mathf.SmoothDamp(_carveBankDegrees, targetBank, ref _carveBankRate, 0.14f);
+
+            float targetNose = 0f;
+            if (IsAirborne && _rb != null && _rb.velocity.y > 0.35f) targetNose = 12f;
+            _airNosePitchDegrees = Mathf.MoveTowards(_airNosePitchDegrees, targetNose, 48f * Time.deltaTime);
         }
 
         private void UpdateSnowFX()
