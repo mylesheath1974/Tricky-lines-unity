@@ -205,8 +205,8 @@ namespace TrickyLines
             bool uberBoost = uberSystem != null && (uberSystem.IsUberActive || uberSystem.HasInfiniteBoost);
             if (uberBoost || controller.IsBoosting)
             {
-                float pulse = uberBoost ? (0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 8f)) : 0.55f;
-                target += uberFovKick * pulse;
+                float kick = uberSystem != null ? uberSystem.tuningOrDefault.boostFovKick : 6f;
+                target += Mathf.Min(6f, kick);
             }
 
             _fov = Mathf.Lerp(_fov, target, 1f - Mathf.Exp(-fovSmooth * Time.unscaledDeltaTime));

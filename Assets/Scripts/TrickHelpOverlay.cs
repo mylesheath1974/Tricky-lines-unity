@@ -1,0 +1,71 @@
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+namespace TrickyLines
+{
+    /// <summary>
+    /// H toggles the sandbox control list for carve, jump, tricks, boost, and Uber.
+    /// </summary>
+    public class TrickHelpOverlay : MonoBehaviour
+    {
+        private bool _visible;
+        private GUIStyle _style;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Bootstrap()
+        {
+            if (FindObjectOfType<TrickHelpOverlay>() != null) return;
+            GameObject go = new GameObject("TrickHelpOverlay");
+            DontDestroyOnLoad(go);
+            go.AddComponent<TrickHelpOverlay>();
+        }
+
+        private void Update()
+        {
+            if (HPressed()) _visible = !_visible;
+        }
+
+        private void OnGUI()
+        {
+            if (!_visible) return;
+            if (_style == null)
+            {
+                _style = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 16,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.UpperLeft
+                };
+                _style.normal.textColor = Color.white;
+            }
+
+            GUI.color = new Color(0f, 0f, 0f, 0.62f);
+            GUI.DrawTexture(new Rect(12f, 100f, 520f, 250f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(24f, 108f, 500f, 234f),
+                "CONTROLS  (H hides)\n" +
+                "A/D or arrows: carve on snow, spin in the air\n" +
+                "W/S or up/down: front flip / back flip in the air\n" +
+                "Space: ollie. Hold Space in the air to grab\n" +
+                "Space + Left/Right/Up/Down: Mute / Melon / Method / Stalefish\n" +
+                "Space with no direction: Indy. Tap Space again: Nose grab\n" +
+                "Shift or BOOST: spend the meter for speed\n" +
+                "E or UBER: Uber trick while the window is open\n" +
+                "Q: shove. F1: perf overlay",
+                _style);
+        }
+
+        private static bool HPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            if (Keyboard.current != null && Keyboard.current.hKey.wasPressedThisFrame) return true;
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (Input.GetKeyDown(KeyCode.H)) return true;
+#endif
+            return false;
+        }
+    }
+}

@@ -53,7 +53,16 @@ namespace TrickyLines
         public bool IsGrinding => _isGrinding;
         public bool IsGrabbing => _isGrabbing;
         public bool IsAirborne => !_isGrounded && !_isGrinding;
-        public bool IsBoosting => _boostHeld || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+        public bool IsBoosting => _uberSystem != null && _uberSystem.BoostBlend > 0.05f;
+        public bool WantsBoost => _boostHeld;
+        public float PredictedAirtime => _predictedAirtime;
+        public int GrabKind => _grabKind;
+        public float FlipProgress01 => _flipDuration <= 0.01f ? 0f : Mathf.Clamp01(_flipElapsed / _flipDuration);
+        public bool IsFlipping => _flipActive;
+        public bool IsSpinning => _spinActive;
+        public int ActiveUberPose => _uberSystem != null && _uberSystem.IsUberActive ? _uberSystem.ActiveUberIndex : -1;
+        public float UberPoseT => _uberSystem != null ? _uberSystem.UberPoseT : 0f;
+        public bool BoardDetached => ActiveUberPose >= 0;
         public float CurrentSteerInput => _steerInput;
         public float CarveYawDegrees => _carveYawDegrees;
         public float CarveBankDegrees => _carveBankDegrees;
@@ -69,7 +78,6 @@ namespace TrickyLines
                 if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
                 travel.Normalize();
                 float yaw = _carveYawDegrees;
-                if (IsAirborne) yaw += _airYawAccum;
                 return Quaternion.AngleAxis(yaw, Vector3.up) * travel;
             }
         }
@@ -128,6 +136,22 @@ namespace TrickyLines
         // Mid-air tracking
         private float _airYawAccum;
         private float _airPitchAccum;
+        private bool _spinActive;
+        private int _spinDir;
+        private float _spinTarget;
+        private float _spinElapsed;
+        private float _spinDuration;
+        private bool _flipActive;
+        private int _flipDir;
+        private float _flipTarget;
+        private float _flipElapsed;
+        private float _flipDuration;
+        private int _grabKind;
+        private float _predictedAirtime;
+        private float _gravityScale = 1f;
+        private float _uberGravityTimer;
+        private float _wipeoutTimer;
+        private bool _grabHeldAtLand;
         private float _carveYawDegrees;
         private float _carveBankDegrees;
         private float _carveYawRate;
@@ -230,7 +254,15 @@ namespace TrickyLines
             if (_shoveRightPressed) TriggerShove(1);
             if (_uberPressed && _uberSystem != null) _uberSystem.TryTriggerUberTrick();
 
+            if (_wipeoutTimer > 0f) _wipeoutTimer -= Time.deltaTime;
+            if (_uberGravityTimer > 0f)
+            {
+                _uberGravityTimer -= Time.deltaTime;
+                if (_uberGravityTimer <= 0f) _gravityScale = 1f;
+            }
+
             UpdateJumpAndAirInput();
+            UpdatePendingMeter();
             UpdateRiderVisualTilt();
             UpdateSnowFX();
         }
@@ -257,6 +289,17 @@ namespace TrickyLines
                 return;
             }
 
+            if (_wipeoutTimer > 0f)
+            {
+                _currentSpeed = Mathf.MoveTowards(_currentSpeed, 8f, 18f * Time.fixedDeltaTime);
+                Vector3 wipeVel = _rb.velocity;
+                wipeVel.z = _currentSpeed;
+                wipeVel.x = Mathf.MoveTowards(wipeVel.x, 0f, 20f * Time.fixedDeltaTime);
+                _rb.velocity = wipeVel;
+                CheckGround();
+                return;
+            }
+
             CheckGround();
             ConsumeQueuedJump();
 
@@ -267,9 +310,10 @@ namespace TrickyLines
             }
 
             float steer = _steerInput;
-            bool boosting = _boostHeld || (_uberSystem != null && _uberSystem.HasInfiniteBoost);
+            float boostMul = _uberSystem != null ? _uberSystem.CurrentBoostMultiplier() : 1f;
 
-            float targetSpeed = boosting ? boostMaxSpeed : maxCarveSpeed;
+            float targetSpeed = maxCarveSpeed * boostMul;
+            if (boostMul > 1.01f) targetSpeed = Mathf.Min(boostMaxSpeed * boostMul, targetSpeed + 8f);
             if (_raceFinished) targetSpeed = 8f;
 
             // Carving gently sheds a tiny bit of speed while building snappy lateral grip
@@ -298,7 +342,7 @@ namespace TrickyLines
             bool airborne = !_isGrounded || _jumpLockTimer > 0f;
             if (airborne)
             {
-                vel.y -= extraGravity * Time.fixedDeltaTime;
+                vel.y -= extraGravity * _gravityScale * Time.fixedDeltaTime;
                 TrySnapToNearbyRail();
             }
 
@@ -313,8 +357,8 @@ namespace TrickyLines
             _jumpPressed = ReadJumpPressed();
             _boostHeld = ReadBoostHeld();
             _shoveLeftPressed = ReadKeyDown(KeyCode.Q);
-            _shoveRightPressed = ReadKeyDown(KeyCode.E);
-            _uberPressed = ReadKeyDown(KeyCode.F);
+            _shoveRightPressed = false;
+            _uberPressed = ReadKeyDown(KeyCode.E) || ReadKeyDown(KeyCode.F);
         }
 
         private float ReadSteerInput()
@@ -465,6 +509,8 @@ namespace TrickyLines
             else
             {
                 _coyoteTimer -= Time.fixedDeltaTime;
+                UpdatePredictedAirtime();
+                AssistLandingAlignment();
             }
         }
 
@@ -503,33 +549,22 @@ namespace TrickyLines
             }
             else
             {
-                // Mid-air: spin with horizontal steer, grab while holding Jump button!
-                float steer = _steerInput;
-                float vInput = _airFlipInput;
-
-                float yawDelta = 0f;
-                float pitchDelta = 0f;
-                if (_takeoffGrace <= 0f)
+                // Mid-air: A/D spin in 180-degree steps, W/S flip once, Space holds a grab.
+                if (_takeoffGrace <= 0f && (_uberSystem == null || !_uberSystem.IsUberActive))
                 {
-                    yawDelta = steer * airSpinSpeed * Time.deltaTime;
-                    pitchDelta = vInput * airFlipSpeed * Time.deltaTime;
-                }
-
-                _airYawAccum += yawDelta;
-                _airPitchAccum += pitchDelta;
-
-                if (riderVisualRoot != null && !HasJettAnimator())
-                {
-                    riderVisualRoot.Rotate(Vector3.up, yawDelta, Space.Self);
-                    riderVisualRoot.Rotate(Vector3.right, pitchDelta, Space.Self);
+                    UpdateAirTricks();
                 }
 
                 if (jumpHeld)
                 {
                     if (!_isGrabbing)
                     {
-                        _isGrabbing = true;
-                        _activeGrabName = steer < -0.25f ? "METHOD GRAB" : (steer > 0.25f ? "TAIL GRAB" : "INDY GRAB");
+                        BeginGrab();
+                    }
+                    else if (_jumpPressed)
+                    {
+                        _grabKind = 6;
+                        _activeGrabName = "NOSE GRAB";
                         OnGrabStarted?.Invoke(_activeGrabName);
                     }
                     _grabDuration += Time.deltaTime;
@@ -537,6 +572,7 @@ namespace TrickyLines
                 else
                 {
                     _isGrabbing = false;
+                    _grabKind = 0;
                 }
             }
 
@@ -583,60 +619,92 @@ namespace TrickyLines
             _airPitchAccum = 0f;
             _grabDuration = 0f;
             _isGrabbing = false;
+            _grabKind = 0;
             _airTime = 0f;
             _takeoffGrace = 0.12f;
             _jumpLockTimer = jumpGroundIgnoreTime;
             _airNosePitchDegrees = 12f;
+            ResetTrickMotion();
         }
 
         private void ResolveAirLanding()
         {
-            float absSpin = Mathf.Abs(_airYawAccum);
-            float absFlip = Mathf.Abs(_airPitchAccum);
-            int spins = Mathf.FloorToInt((absSpin + 60f) / 180f) * 180;
-            int flips = Mathf.FloorToInt((absFlip + 60f) / 360f);
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            _grabHeldAtLand = _isGrabbing;
+            FinishOpenTricks();
 
-            // Reset visual orientation smoothly back to slope alignment
+            float yawError = AngleToNearest(_airYawAccum, 180f);
+            float flipError = AngleToNearest(_airPitchAccum, 360f);
+            bool unfinishedFlip = _flipActive || flipError > 40f;
+            int quality = 0; // 0 clean, 1 sloppy, 2 wipeout
+            if (unfinishedFlip || yawError > tuning.sloppyYaw || flipError > tuning.sloppyTilt)
+            {
+                quality = 2;
+            }
+            else if (_grabHeldAtLand || yawError > tuning.cleanYaw || flipError > tuning.cleanTilt)
+            {
+                quality = 1;
+            }
+
             if (riderVisualRoot != null && !HasJettAnimator())
             {
                 riderVisualRoot.localRotation = Quaternion.identity;
             }
 
-            bool didTrick = spins >= 180 || flips >= 1 || _grabDuration >= 0.25f;
-            if (didTrick)
+            if (_uberSystem != null && _uberSystem.IsUberActive)
             {
-                string label = "";
-                int pts = 0;
-                float trickyGain = 0f;
-
-                if (flips >= 1)
+                _uberSystem.NotifyUberLanded(quality == 0);
+                if (quality == 0)
                 {
-                    label += flips > 1 ? $"{flips}X FLIP " : "BACKFLIP ";
-                    pts += flips * 1800;
-                    trickyGain += flips * 22f;
+                    AwardTrick("UBER " + _uberSystem.ActiveUberName + "  CLEAN", 4000, 0f);
+                    _currentSpeed = Mathf.Min(boostMaxSpeed * 1.2f, _currentSpeed + 10f);
                 }
-                if (spins >= 180)
+                else
                 {
-                    label += $"{spins} ";
-                    pts += (spins / 180) * 650;
-                    trickyGain += (spins / 180) * 10f;
+                    BeginWipeout("UBER MISSED");
                 }
-                if (_grabDuration >= 0.25f)
-                {
-                    label += _activeGrabName;
-                    pts += Mathf.RoundToInt(_grabDuration * 1200f);
-                    trickyGain += Mathf.Min(20f, _grabDuration * 14f);
-                }
-
-                AwardTrick(label.Trim(), pts, trickyGain);
-                _currentSpeed = Mathf.Min(boostMaxSpeed, _currentSpeed + 5f); // Landing boost!
+                ClearAirTrickState();
+                return;
             }
 
-            _airYawAccum = 0f;
-            _airPitchAccum = 0f;
-            _grabDuration = 0f;
-            _isGrabbing = false;
-            _airNosePitchDegrees = 0f;
+            if (quality == 2)
+            {
+                BeginWipeout("WIPEOUT!");
+                ClearAirTrickState();
+                return;
+            }
+
+            string label = BuildTrickLabel();
+            float meter = ComputeAirMeter(tuning);
+            bool didTrick = meter > 0.1f || label.Length > 0;
+            if (didTrick)
+            {
+                if (quality == 0) label = (label.Length > 0 ? label + "  " : "") + "CLEAN";
+                else label = (label.Length > 0 ? label + "  " : "") + "SLOPPY";
+
+                float awarded = meter;
+                if (_uberSystem != null)
+                {
+                    awarded = _uberSystem.AwardLandedTrick(label, meter, quality == 0);
+                }
+                int pts = Mathf.RoundToInt(awarded * 100f);
+                AwardTrick(label.Trim(), pts, 0f);
+                if (quality == 1)
+                {
+                    _currentSpeed *= 1f - tuning.sloppySpeedLoss;
+                }
+                else
+                {
+                    _currentSpeed = Mathf.Min(boostMaxSpeed, _currentSpeed + 3f);
+                }
+            }
+            else if (_airTime >= 0.25f)
+            {
+                float plain = tuning.plainJumpPoints * Mathf.Clamp01(_airTime / Mathf.Max(0.2f, tuning.plainJumpAirtime));
+                if (_uberSystem != null) _uberSystem.AwardLandedTrick("OLLIE", plain, quality == 0);
+            }
+
+            ClearAirTrickState();
         }
 
         public void AwardTrick(string trickName, int basePoints, float trickyMeterGain)
@@ -827,6 +895,256 @@ namespace TrickyLines
             _hasJettAnimator = riderVisualRoot != null && riderVisualRoot.GetComponentInChildren<JettAnimatorBridge>() != null;
             _jettAnimatorCached = riderVisualRoot != null;
             return _hasJettAnimator;
+        }
+
+        private void UpdateAirTricks()
+        {
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            float dt = Time.deltaTime;
+            float steer = _steerInput;
+            float flip = _airFlipInput;
+
+            if (!_spinActive && Mathf.Abs(steer) > 0.55f)
+            {
+                _spinActive = true;
+                _spinDir = steer > 0f ? 1 : -1;
+                _spinTarget = _spinDir * 180f;
+                _spinElapsed = 0f;
+                _spinDuration = tuning.spin180Seconds;
+            }
+            else if (_spinActive && Mathf.Abs(steer) > 0.55f && Mathf.Sign(steer) == _spinDir)
+            {
+                float absTarget = Mathf.Abs(_spinTarget);
+                if (absTarget < 359f && _spinElapsed >= _spinDuration * 0.85f)
+                {
+                    _spinTarget = _spinDir * 360f;
+                    _spinDuration = tuning.spin360Seconds;
+                }
+                else if (absTarget < 539f && absTarget >= 359f && _spinElapsed >= _spinDuration * 0.85f)
+                {
+                    _spinTarget = _spinDir * 540f;
+                    _spinDuration = tuning.spin540Seconds;
+                }
+            }
+            else if (_spinActive && Mathf.Abs(steer) < 0.25f)
+            {
+                float nearest = Mathf.Round(_airYawAccum / 180f) * 180f;
+                if (Mathf.Abs(nearest) < 1f) nearest = _spinDir * 180f;
+                _spinTarget = nearest;
+            }
+
+            if (_spinActive)
+            {
+                _spinElapsed += dt;
+                float speed = Mathf.Abs(_spinTarget) / Mathf.Max(0.08f, _spinDuration);
+                _airYawAccum = Mathf.MoveTowards(_airYawAccum, _spinTarget, speed * dt);
+                if (Mathf.Abs(_airYawAccum - _spinTarget) < 0.4f && Mathf.Abs(steer) < 0.25f)
+                {
+                    _spinActive = false;
+                }
+            }
+
+            if (!_flipActive && Mathf.Abs(flip) > 0.55f)
+            {
+                _flipActive = true;
+                _flipDir = flip > 0f ? 1 : -1;
+                _flipTarget = _airPitchAccum + _flipDir * 360f;
+                _flipElapsed = 0f;
+                _flipDuration = tuning.flipSeconds;
+            }
+
+            if (_flipActive)
+            {
+                _flipElapsed += dt;
+                float speed = 360f / Mathf.Max(0.08f, _flipDuration);
+                _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, _flipTarget, speed * dt);
+                if (Mathf.Abs(_airPitchAccum - _flipTarget) < 0.4f)
+                {
+                    _flipActive = false;
+                }
+            }
+        }
+
+        private void BeginGrab()
+        {
+            _isGrabbing = true;
+            float steer = _steerInput;
+            float flip = _airFlipInput;
+            if (flip > 0.45f)
+            {
+                _grabKind = 4;
+                _activeGrabName = "METHOD GRAB";
+            }
+            else if (flip < -0.45f)
+            {
+                _grabKind = 5;
+                _activeGrabName = "STALEFISH GRAB";
+            }
+            else if (steer < -0.35f)
+            {
+                _grabKind = 2;
+                _activeGrabName = "MUTE GRAB";
+            }
+            else if (steer > 0.35f)
+            {
+                _grabKind = 3;
+                _activeGrabName = "MELON GRAB";
+            }
+            else
+            {
+                _grabKind = 1;
+                _activeGrabName = "INDY GRAB";
+            }
+            OnGrabStarted?.Invoke(_activeGrabName);
+        }
+
+        private void FinishOpenTricks()
+        {
+            if (_spinActive)
+            {
+                _spinTarget = Mathf.Round(_airYawAccum / 180f) * 180f;
+                _airYawAccum = _spinTarget;
+                _spinActive = false;
+            }
+            if (_flipActive)
+            {
+                // Leave unfinished flips unfinished so landing can wipe out.
+            }
+        }
+
+        private void ResetTrickMotion()
+        {
+            _spinActive = false;
+            _flipActive = false;
+            _spinTarget = 0f;
+            _flipTarget = 0f;
+            _spinElapsed = 0f;
+            _flipElapsed = 0f;
+        }
+
+        private void ClearAirTrickState()
+        {
+            _airYawAccum = 0f;
+            _airPitchAccum = 0f;
+            _grabDuration = 0f;
+            _isGrabbing = false;
+            _grabKind = 0;
+            _airNosePitchDegrees = 0f;
+            ResetTrickMotion();
+            if (_uberSystem != null) _uberSystem.SetPendingMeter(0f);
+        }
+
+        private string BuildTrickLabel()
+        {
+            string label = "";
+            int spins = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
+            int flips = Mathf.RoundToInt(Mathf.Abs(_airPitchAccum) / 360f);
+            if (flips >= 1) label += (_airPitchAccum >= 0f ? "FRONT FLIP " : "BACK FLIP ");
+            if (spins >= 180) label += spins + " ";
+            if (_grabDuration >= 0.2f) label += _activeGrabName;
+            return label.Trim();
+        }
+
+        private float ComputeAirMeter(TrickTuning tuning)
+        {
+            float meter = 0f;
+            int spins = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
+            int flips = Mathf.RoundToInt(Mathf.Abs(_airPitchAccum) / 360f);
+            if (flips >= 1) meter += tuning.flipPoints * flips;
+            if (spins >= 540) meter += tuning.spin540Points;
+            else if (spins >= 360) meter += tuning.spin360Points;
+            else if (spins >= 180) meter += tuning.spin180Points;
+
+            if (_grabDuration >= 0.2f)
+            {
+                bool hard = _grabKind == 5 || _grabKind == 6;
+                float bas = hard ? tuning.grabHardBase : tuning.grabBasicBase;
+                float max = hard ? tuning.grabHardMax : tuning.grabBasicMax;
+                meter += Mathf.Min(max, bas + _grabDuration * tuning.grabHoldPerSecond);
+            }
+
+            if (meter < 0.1f && _airTime >= 0.25f)
+            {
+                meter = tuning.plainJumpPoints * Mathf.Clamp01(_airTime / Mathf.Max(0.2f, tuning.plainJumpAirtime));
+            }
+
+            return Mathf.Min(tuning.basicJumpCap, meter);
+        }
+
+        private void UpdatePendingMeter()
+        {
+            if (_uberSystem == null) return;
+            if (!IsAirborne)
+            {
+                _uberSystem.SetPendingMeter(0f);
+                return;
+            }
+            _uberSystem.SetPendingMeter(ComputeAirMeter(_uberSystem.tuningOrDefault));
+        }
+
+        private void UpdatePredictedAirtime()
+        {
+            _predictedAirtime = 0.4f;
+            if (_rb == null) return;
+            float height = Mathf.Max(0.05f, transform.position.y);
+            float vy = _rb.velocity.y;
+            float g = 9.81f + extraGravity * _gravityScale;
+            // Solve y + vy t - 0.5 g t^2 = 0
+            float disc = vy * vy + 2f * g * height;
+            if (disc > 0f)
+            {
+                _predictedAirtime = (vy + Mathf.Sqrt(disc)) / Mathf.Max(0.1f, g);
+            }
+        }
+
+        private void AssistLandingAlignment()
+        {
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            if (_predictedAirtime > tuning.landAssistSeconds) return;
+            if (_isGrabbing)
+            {
+                _isGrabbing = false;
+                _grabKind = 0;
+            }
+
+            float yawTarget = Mathf.Round(_airYawAccum / 180f) * 180f;
+            float pitchTarget = Mathf.Round(_airPitchAccum / 360f) * 360f;
+            _airYawAccum = Mathf.MoveTowards(_airYawAccum, yawTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
+            if (!_flipActive)
+            {
+                _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, pitchTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
+            }
+        }
+
+        private static float AngleToNearest(float degrees, float step)
+        {
+            float nearest = Mathf.Round(degrees / step) * step;
+            return Mathf.Abs(degrees - nearest);
+        }
+
+        private void BeginWipeout(string message)
+        {
+            _wipeoutTimer = (_uberSystem != null ? _uberSystem.tuningOrDefault.wipeoutRecoverSeconds : 1.2f);
+            if (_uberSystem != null) _uberSystem.NotifyWipeout();
+            OnWipeout?.Invoke(message);
+        }
+
+        public void BeginUberAir(float gravityScale, float seconds)
+        {
+            _gravityScale = Mathf.Clamp(gravityScale, 0.2f, 1f);
+            _uberGravityTimer = seconds;
+            _isGrabbing = false;
+            _grabKind = 0;
+        }
+
+        public void EndUberAir(bool landedClean)
+        {
+            _gravityScale = 1f;
+            _uberGravityTimer = 0f;
+            if (landedClean)
+            {
+                _currentSpeed = Mathf.Min(boostMaxSpeed * 1.25f, _currentSpeed + 12f);
+            }
         }
 
         private void OnTriggerEnter(Collider other)

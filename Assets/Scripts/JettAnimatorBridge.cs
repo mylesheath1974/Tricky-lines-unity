@@ -1825,6 +1825,10 @@ namespace TrickyLines
                 SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
                 SetMuscle(pose, "Head Turn Left-Right", -0.55f);
                 SetMuscle(pose, "Head Nod Down-Up", grabbing ? -0.22f : -0.08f);
+                if (player != null && airborne)
+                {
+                    ApplyTrickMuscles(pose, player);
+                }
             }
 
             // bodyRotation is in the animator root's space. Keep it upright and
@@ -2264,13 +2268,118 @@ namespace TrickyLines
 
             if (!player.IsAirborne) return;
 
+            float yaw = player.AirYawAccum;
+            if (Mathf.Abs(yaw) > 0.05f)
+            {
+                RotateRiderAndBoard(model, board, feetMid, Vector3.up, yaw);
+            }
+
             Vector3 across = Vector3.Cross(Vector3.up, travel);
             if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
             across.Normalize();
             float pitch = player.AirNosePitchDegrees + player.AirPitchAccum;
             if (Mathf.Abs(pitch) > 0.05f)
             {
+                // Front/back flips rotate around the rider's lateral axis, not a sideways roll.
                 RotateRiderAndBoard(model, board, feetMid, across, -pitch);
+            }
+
+            if (player.BoardDetached && board != null)
+            {
+                float t = player.UberPoseT;
+                board.position += Vector3.up * Mathf.Lerp(0.15f, 0.85f, t) + travel * 0.35f;
+                board.Rotate(Vector3.up, 220f * t, Space.World);
+            }
+            else if (player.IsGrabbing && board != null)
+            {
+                board.position += Vector3.up * 0.18f;
+            }
+        }
+
+        private static void ApplyTrickMuscles(HumanPose pose, SnowboardController player)
+        {
+            if (player.ActiveUberPose >= 0)
+            {
+                float t = player.UberPoseT;
+                if (player.ActiveUberPose == 1)
+                {
+                    SetMuscle(pose, "Left Arm Front-Back", 0.85f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.85f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Left Upper Leg Front-Back", 0.05f);
+                    SetMuscle(pose, "Right Upper Leg Front-Back", 0.05f);
+                    SetMuscle(pose, "Spine Front-Back", -0.15f);
+                }
+                else if (player.ActiveUberPose == 2)
+                {
+                    SetMuscle(pose, "Left Arm Down-Up", -0.9f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.7f);
+                    SetMuscle(pose, "Spine Front-Back", 0.55f);
+                    SetMuscle(pose, "Left Upper Leg Front-Back", 0.7f);
+                    SetMuscle(pose, "Right Upper Leg Front-Back", -0.2f);
+                }
+                else
+                {
+                    SetMuscle(pose, "Left Arm Down-Up", 0.8f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.2f);
+                    SetMuscle(pose, "Left Forearm Stretch", 0.2f);
+                    SetMuscle(pose, "Spine Front-Back", 0.2f + 0.2f * t);
+                }
+                return;
+            }
+
+            if (player.IsFlipping)
+            {
+                float tuck = Mathf.Sin(player.FlipProgress01 * Mathf.PI);
+                SetMuscle(pose, "Left Upper Leg Front-Back", 0.35f + 0.45f * tuck);
+                SetMuscle(pose, "Right Upper Leg Front-Back", 0.35f + 0.45f * tuck);
+                SetMuscle(pose, "Left Lower Leg Stretch", 0.25f + 0.45f * tuck);
+                SetMuscle(pose, "Right Lower Leg Stretch", 0.25f + 0.45f * tuck);
+                SetMuscle(pose, "Spine Front-Back", 0.25f + 0.35f * tuck);
+            }
+
+            if (!player.IsGrabbing) return;
+            SetMuscle(pose, "Left Lower Leg Stretch", 0.55f);
+            SetMuscle(pose, "Right Lower Leg Stretch", 0.55f);
+            SetMuscle(pose, "Left Upper Leg Front-Back", 0.55f);
+            SetMuscle(pose, "Right Upper Leg Front-Back", 0.55f);
+            switch (player.GrabKind)
+            {
+                case 2: // Mute
+                    SetMuscle(pose, "Left Arm Down-Up", -0.85f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.55f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Spine Left-Right", 0.25f);
+                    break;
+                case 3: // Melon
+                    SetMuscle(pose, "Left Arm Down-Up", -0.7f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.45f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.2f);
+                    break;
+                case 4: // Method
+                    SetMuscle(pose, "Left Arm Down-Up", -0.8f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.55f);
+                    SetMuscle(pose, "Spine Front-Back", -0.35f);
+                    SetMuscle(pose, "Chest Front-Back", -0.2f);
+                    break;
+                case 5: // Stalefish
+                    SetMuscle(pose, "Right Arm Down-Up", -0.85f);
+                    SetMuscle(pose, "Right Arm Front-Back", -0.55f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Spine Twist Left-Right", 0.3f);
+                    break;
+                case 6: // Nose
+                    SetMuscle(pose, "Left Arm Front-Back", 0.75f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.65f);
+                    SetMuscle(pose, "Right Upper Leg Front-Back", 0.15f);
+                    SetMuscle(pose, "Spine Front-Back", 0.4f);
+                    break;
+                default: // Indy
+                    SetMuscle(pose, "Right Arm Down-Up", -0.85f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.5f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.2f);
+                    break;
             }
         }
 

@@ -24,12 +24,6 @@ namespace TrickyLines
 
         public static void RestoreAfterOverride(UberTrickSystem uberSystem)
         {
-            if (uberSystem != null && uberSystem.IsUberActive)
-            {
-                Apply(uberSystem.uberSlowMoScale);
-                return;
-            }
-
             RestoreGameplay();
         }
     }

@@ -47,6 +47,7 @@ namespace TrickyLines
                 EventSystem.current.sendNavigationEvents = false;
                 EventSystem.current.SetSelectedGameObject(null);
             }
+            EnsureBoostButton();
             if (player != null)
             {
                 player.OnTrickLanded += HandleTrickLanded;
@@ -107,7 +108,14 @@ namespace TrickyLines
 
             if (uberSystem != null)
             {
-                if (trickyFillImage != null) trickyFillImage.fillAmount = uberSystem.MeterNormalized;
+                if (trickyFillImage != null)
+                {
+                    trickyFillImage.fillAmount = uberSystem.PendingNormalized;
+                    float meter = uberSystem.MeterNormalized;
+                    if (meter >= 0.70f) trickyFillImage.color = new Color(0.95f, 0.22f, 0.18f, 0.95f);
+                    else if (meter >= 0.40f) trickyFillImage.color = new Color(1f, 0.55f, 0.12f, 0.95f);
+                    else trickyFillImage.color = new Color(0.95f, 0.86f, 0.18f, 0.95f);
+                }
                 if (refreshText && trickyLettersText != null)
                 {
                     int lit = uberSystem.FilledSegments;
@@ -186,6 +194,7 @@ namespace TrickyLines
         public void SetSteerLeft(bool held) => _touchSteerDir = held ? -1 : (_touchSteerDir == -1 ? 0 : _touchSteerDir);
         public void SetSteerRight(bool held) => _touchSteerDir = held ? 1 : (_touchSteerDir == 1 ? 0 : _touchSteerDir);
         public void SetJumpHeld(bool held) { if (player != null) player.touchJumpHeld = held; }
+        public void SetBoostHeld(bool held) { if (player != null) player.touchBoostHeld = held; }
         public void PressShoveLeft() { if (player != null) player.TriggerShove(-1); }
         public void PressShoveRight() { if (player != null) player.TriggerShove(1); }
         public void PressUberTrick() { if (uberSystem != null) uberSystem.TryTriggerUberTrick(); }
@@ -245,6 +254,7 @@ namespace TrickyLines
 
             // Bottom-Right: JUMP/GRAB, SHOVE L/R, and UBER TRICK
             MakeHoldButton(canvasObj.transform, "BtnJumpGrab", "JUMP /\nGRAB", font, new Vector2(1f, 0f), new Vector2(-54, 54), new Vector2(220, 150), new Color(0.05f, 0.65f, 0.88f, 0.82f), hud.SetJumpHeld);
+            MakeHoldButton(canvasObj.transform, "BtnBoost", "BOOST", font, new Vector2(1f, 0f), new Vector2(-54, 320), new Vector2(220, 72), new Color(0.95f, 0.55f, 0.08f, 0.86f), hud.SetBoostHeld);
             MakeClickButton(canvasObj.transform, "BtnShoveL", "SHOVE L", font, new Vector2(1f, 0f), new Vector2(-300, 54), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveLeft);
             MakeClickButton(canvasObj.transform, "BtnShoveR", "SHOVE R", font, new Vector2(1f, 0f), new Vector2(-300, 148), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveRight);
 
@@ -287,6 +297,14 @@ namespace TrickyLines
             Image img = go.AddComponent<Image>();
             img.color = color;
             return go;
+        }
+
+        private void EnsureBoostButton()
+        {
+            if (transform.Find("BtnBoost") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeHoldButton(transform, "BtnBoost", "BOOST", font, new Vector2(1f, 0f), new Vector2(-54, 320), new Vector2(220, 72), new Color(0.95f, 0.55f, 0.08f, 0.86f), SetBoostHeld);
         }
 
         private static Button MakeClickButton(Transform parent, string name, string label, Font font, Vector2 anchor, Vector2 offset, Vector2 dims, Color bg, UnityEngine.Events.UnityAction onClick)
