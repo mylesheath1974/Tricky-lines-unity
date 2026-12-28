@@ -761,6 +761,7 @@ namespace TrickyLines
         {
             Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
             Vector3 travel = rider != null ? rider.forward : Vector3.forward;
+            if (controller != null) travel = controller.CarveTravelDirection;
             Transform model = animator != null ? animator.transform : transform;
             RebindSkinsToPosedHips(rider != null ? rider : model, animator);
             ApplySnowboardStance(animator, model, travel);
@@ -784,7 +785,8 @@ namespace TrickyLines
             SnowboardController player = FindObjectOfType<SnowboardController>();
             if (player != null)
             {
-                PoseRiderRoot(player.transform, player.transform.forward, Application.isPlaying ? player : null);
+                Vector3 playerTravel = Application.isPlaying ? player.CarveTravelDirection : player.transform.forward;
+                PoseRiderRoot(player.transform, playerTravel, Application.isPlaying ? player : null);
             }
 
             PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
@@ -1536,6 +1538,7 @@ namespace TrickyLines
                 ResetBoardDownhill(model, travelForward);
                 AlignBoardBindings(animator, model, travelForward);
                 PlantBootsOnBoard(animator, model);
+                ApplyRideLeanAndAirPitch(animator, model, travelForward);
                 return;
             }
 
@@ -1572,8 +1575,12 @@ namespace TrickyLines
             if (animator == null || !animator.isHuman) return false;
             if (!Application.isPlaying) return true;
             if (animator.runtimeAnimatorController == null) return true;
+
+            SnowboardController player = animator.GetComponentInParent<SnowboardController>();
+            if (player != null && player.IsAirborne) return true;
+
             AnimatorStateInfo info = animator.GetCurrentAnimatorStateInfo(0);
-            return info.IsName(CarveFlow) || info.IsName(IdleLounge);
+            return info.IsName(CarveFlow) || info.IsName(IdleLounge) || info.IsName(JumpIndyGrab);
         }
 
         /// <summary>
@@ -1591,28 +1598,42 @@ namespace TrickyLines
             HumanPoseHandler handler = new HumanPoseHandler(animator.avatar, animator.transform);
             HumanPose pose = new HumanPose();
             handler.GetHumanPose(ref pose);
+            SnowboardController player = animator.GetComponentInParent<SnowboardController>();
+            bool airborne = player != null && player.IsAirborne;
+            bool grabbing = airborne && player.IsGrabbing;
+            float carve = 0f;
+            float carveSign = 0f;
+            if (player != null && !airborne)
+            {
+                carve = Mathf.Clamp01(Mathf.Abs(player.CarveYawDegrees / 34f));
+                carveSign = Mathf.Clamp(player.CarveYawDegrees / 34f, -1f, 1f);
+            }
+
             if (pose.muscles != null)
             {
                 for (int i = 0; i < pose.muscles.Length; i++) pose.muscles[i] = 0f;
-                SetMuscle(pose, "Spine Front-Back", 0.25f);
-                SetMuscle(pose, "Chest Front-Back", 0.10f);
-                SetMuscle(pose, "Left Upper Leg Front-Back", 0.15f);
-                SetMuscle(pose, "Right Upper Leg Front-Back", 0.15f);
+                float knee = airborne ? 0.28f : Mathf.Lerp(0.65f, 0.42f, carve);
+                float legTuck = airborne ? 0.48f : Mathf.Lerp(0.15f, 0.32f, carve);
+                SetMuscle(pose, "Spine Front-Back", airborne ? 0.38f : 0.25f + carve * 0.10f);
+                SetMuscle(pose, "Chest Front-Back", airborne ? 0.16f : 0.10f);
+                SetMuscle(pose, "Spine Left-Right", -carveSign * 0.12f);
+                SetMuscle(pose, "Left Upper Leg Front-Back", legTuck);
+                SetMuscle(pose, "Right Upper Leg Front-Back", legTuck);
                 SetMuscle(pose, "Left Upper Leg In-Out", -0.55f);
                 SetMuscle(pose, "Right Upper Leg In-Out", -0.55f);
-                SetMuscle(pose, "Left Lower Leg Stretch", 0.65f);
-                SetMuscle(pose, "Right Lower Leg Stretch", 0.65f);
+                SetMuscle(pose, "Left Lower Leg Stretch", knee);
+                SetMuscle(pose, "Right Lower Leg Stretch", knee);
                 SetMuscle(pose, "Left Foot Up-Down", 0.05f);
                 SetMuscle(pose, "Right Foot Up-Down", 0.05f);
-                SetMuscle(pose, "Left Arm Down-Up", -0.45f);
-                SetMuscle(pose, "Right Arm Down-Up", -0.45f);
-                SetMuscle(pose, "Left Arm Front-Back", 0.08f);
+                SetMuscle(pose, "Left Arm Down-Up", grabbing ? -0.72f : -0.45f);
+                SetMuscle(pose, "Right Arm Down-Up", airborne ? -0.38f : -0.45f);
+                SetMuscle(pose, "Left Arm Front-Back", grabbing ? 0.42f : 0.08f);
                 SetMuscle(pose, "Right Arm Front-Back", -0.08f);
-                SetMuscle(pose, "Left Forearm Stretch", 0.60f);
+                SetMuscle(pose, "Left Forearm Stretch", grabbing ? 0.28f : 0.60f);
                 SetMuscle(pose, "Right Forearm Stretch", 0.60f);
                 SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
                 SetMuscle(pose, "Head Turn Left-Right", -0.55f);
-                SetMuscle(pose, "Head Nod Down-Up", -0.08f);
+                SetMuscle(pose, "Head Nod Down-Up", grabbing ? -0.22f : -0.08f);
             }
 
             // bodyRotation is in the animator root's space. Keep it upright and
@@ -1992,6 +2013,49 @@ namespace TrickyLines
             board.position = boardWorld;
         }
 
+        private static void ApplyRideLeanAndAirPitch(Animator animator, Transform model, Vector3 travelForward)
+        {
+            SnowboardController player = animator != null ? animator.GetComponentInParent<SnowboardController>() : null;
+            if (player == null || model == null) return;
+
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (leftFoot == null || rightFoot == null) return;
+
+            Vector3 feetMid = (leftFoot.position + rightFoot.position) * 0.5f;
+            Vector3 travel = travelForward;
+            travel.y = 0f;
+            if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
+            travel.Normalize();
+
+            Transform board = FindBoardRoot(model);
+            float bank = player.IsAirborne ? 0f : player.CarveBankDegrees;
+            if (Mathf.Abs(bank) > 0.05f)
+            {
+                RotateRiderAndBoard(model, board, feetMid, travel, bank);
+            }
+
+            if (!player.IsAirborne) return;
+
+            Vector3 across = Vector3.Cross(Vector3.up, travel);
+            if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
+            across.Normalize();
+            float pitch = player.AirNosePitchDegrees + player.AirPitchAccum;
+            if (Mathf.Abs(pitch) > 0.05f)
+            {
+                RotateRiderAndBoard(model, board, feetMid, across, -pitch);
+            }
+        }
+
+        private static void RotateRiderAndBoard(Transform model, Transform board, Vector3 pivot, Vector3 axis, float degrees)
+        {
+            model.RotateAround(pivot, axis, degrees);
+            if (board != null && board != model && !board.IsChildOf(model))
+            {
+                board.RotateAround(pivot, axis, degrees);
+            }
+        }
+
         private static bool TryBoardWorldBounds(Transform board, out Bounds bounds)
         {
             bounds = new Bounds();
@@ -2300,9 +2364,11 @@ namespace TrickyLines
             // runs in Start, before the first LateUpdate. Do not treat the start
             // line as a jump: Jump_Indy_Grab opens on the same camera-facing
             // straddle as Idle_Lounge, and the rivals never take this branch.
-            if (!controller.IsGrounded)
+            // Keep the clean HumanPose ride stance in the air. Jump_Indy_Grab
+            // twists the rider sideways, so the ollie is posed instead.
+            if (!controller.IsGrounded && !controller.IsGrinding)
             {
-                return FirstAvailable(JumpIndyGrab, CarveFlow, IdleLounge);
+                return FirstAvailable(CarveFlow, IdleLounge);
             }
 
             // Stay in the ride clip at the start line, including 0 MPH. Idle_Lounge
