@@ -223,7 +223,7 @@ namespace TrickyLines
         private void ApplyBigAirAndShake()
         {
             bool orbit = cameraRig != null && cameraRig.UberOrbitActive;
-            bool bigAir = !orbit && controller.IsAirborne && _airTimer > 0.28f;
+            bool bigAir = !orbit && controller.IsAirborne && _airTimer > 0.08f;
             float airTarget = bigAir ? 1f : 0f;
             _airBlend = Mathf.MoveTowards(_airBlend, airTarget, bigAirSmooth * Time.unscaledDeltaTime);
 
@@ -256,10 +256,11 @@ namespace TrickyLines
             if (back.sqrMagnitude < 0.0001f) back = Vector3.back;
             back.Normalize();
 
-            float pull = Mathf.Min(bigAirPullBack, 0.2f) * _airBlend;
-            float lift = Mathf.Min(bigAirLift, 0.12f) * _airBlend;
+            // Airborne: about 40% closer and a little lower so the trick reads.
+            float closer = 5.8f * 0.40f * _airBlend;
+            float lift = -0.45f * _airBlend;
             float pitch = Mathf.Min(bigAirTilt, 1.0f) * _airBlend;
-            cameraRig.SetJuice(back * pull + Vector3.up * lift + _shakeOffset, pitch);
+            cameraRig.SetJuice(-back * closer + Vector3.up * lift + _shakeOffset, pitch);
         }
 
         private void HandleLanded(float airTime)

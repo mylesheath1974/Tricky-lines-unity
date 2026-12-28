@@ -446,6 +446,20 @@ namespace TrickyLines
             if (jumpPressed) _demoJumpPressed = true;
         }
 
+        public void DemoRespawnIfNeeded()
+        {
+            if (!_raceFinished && transform.position.z < 980f) return;
+            _raceFinished = false;
+            Vector3 pos = transform.position;
+            pos.x = 0f;
+            pos.y = 0.4f;
+            pos.z = 24f;
+            transform.position = pos;
+            if (_rb != null) _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
+            _currentSpeed = baseDownhillSpeed;
+            _isGrounded = true;
+        }
+
         public void SetDemoUberPressed()
         {
             _demoDriving = true;
@@ -692,6 +706,12 @@ namespace TrickyLines
                         _activeGrabName = "NOSE GRAB";
                         OnGrabStarted?.Invoke(_activeGrabName);
                     }
+                    else if (_grabKind != 6)
+                    {
+                        // Direction can arrive after the grab starts. Keep the
+                        // named grab matched to the held steer or flip.
+                        SelectGrabFromInput();
+                    }
                     _grabDuration += Time.deltaTime;
                 }
                 else
@@ -760,6 +780,12 @@ namespace TrickyLines
             _grabHeldAtLand = _isGrabbing;
             FinishOpenTricks();
 
+            int landedSpin = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
+            if (landedSpin >= 180)
+            {
+                TrickSelfCheck.Append("PASS SPIN deg=" + landedSpin);
+            }
+
             float yawError = AngleToNearest(_airYawAccum, 180f);
             float flipError = AngleToNearest(_airPitchAccum, 360f);
             bool badFlipRelease = !_flipCommitted && !_flipHeldThrough && (_flipActive || flipError > tuning.sloppyTilt);
@@ -782,7 +808,7 @@ namespace TrickyLines
 
             if (_uberSystem != null && _uberSystem.IsUberActive)
             {
-                _uberSystem.NotifyUberLanded(quality == 0);
+                _uberSystem.NotifyUberLanded(quality < 2);
                 if (quality == 0)
                 {
                     AwardTrick("UBER " + _uberSystem.ActiveUberName + "  CLEAN", 4000, 0f);
@@ -989,7 +1015,7 @@ namespace TrickyLines
             if (_isGrounded && !_isGrinding)
             {
                 targetYaw = steer * 34f;
-                targetBank = -steer * 22f;
+                targetBank = -steer * 26f;
             }
 
             float dt = Time.deltaTime;
@@ -1178,34 +1204,46 @@ namespace TrickyLines
         private void BeginGrab()
         {
             _isGrabbing = true;
+            SelectGrabFromInput();
+            OnGrabStarted?.Invoke(_activeGrabName);
+        }
+
+        private void SelectGrabFromInput()
+        {
             float steer = _steerInput;
             float flip = _airFlipInput;
+            int kind = 1;
+            string name = "INDY GRAB";
             if (flip > 0.45f)
             {
-                _grabKind = 4;
-                _activeGrabName = "METHOD GRAB";
+                kind = 4;
+                name = "METHOD GRAB";
             }
             else if (flip < -0.45f)
             {
-                _grabKind = 5;
-                _activeGrabName = "STALEFISH GRAB";
+                kind = 5;
+                name = "STALEFISH GRAB";
             }
             else if (steer < -0.35f)
             {
-                _grabKind = 2;
-                _activeGrabName = "MUTE GRAB";
+                kind = 2;
+                name = "MUTE GRAB";
             }
             else if (steer > 0.35f)
             {
-                _grabKind = 3;
-                _activeGrabName = "MELON GRAB";
+                kind = 3;
+                name = "MELON GRAB";
             }
-            else
-            {
-                _grabKind = 1;
-                _activeGrabName = "INDY GRAB";
-            }
-            OnGrabStarted?.Invoke(_activeGrabName);
+
+            if (kind == _grabKind && _isGrabbing) return;
+            _grabKind = kind;
+            _activeGrabName = name;
+            if (_grabDuration > 0.02f) OnGrabStarted?.Invoke(_activeGrabName);
+        }
+
+        public string GrabName
+        {
+            get { return string.IsNullOrEmpty(_activeGrabName) ? "INDY" : _activeGrabName.Replace(" GRAB", ""); }
         }
 
         private void FinishOpenTricks()

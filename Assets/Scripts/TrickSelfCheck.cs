@@ -88,12 +88,25 @@ namespace TrickyLines
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             if (hips == null) return;
 
+            Transform board = FindBoardTransform(riderRoot);
             Vector3 boardForward = BoardForward(riderRoot, animator);
             Vector3 hipsRight = hips.right;
             Vector3 hipsForward = hips.forward;
-            boardForward.y = 0f;
-            hipsRight.y = 0f;
-            hipsForward.y = 0f;
+            if (board != null)
+            {
+                // Measure in the board frame so a flip or spin does not look
+                // like a broken stance just because the whole rider pitched.
+                boardForward = board.InverseTransformDirection(boardForward);
+                hipsRight = board.InverseTransformDirection(hipsRight);
+                hipsForward = board.InverseTransformDirection(hipsForward);
+            }
+            else
+            {
+                boardForward.y = 0f;
+                hipsRight.y = 0f;
+                hipsForward.y = 0f;
+            }
+
             if (boardForward.sqrMagnitude < 0.0004f || hipsRight.sqrMagnitude < 0.0004f || hipsForward.sqrMagnitude < 0.0004f)
             {
                 return;
@@ -117,45 +130,47 @@ namespace TrickyLines
             Append(line);
         }
 
-        private static Vector3 BoardForward(Transform riderRoot, Animator animator)
+        private static Transform FindBoardTransform(Transform riderRoot)
         {
+            if (riderRoot == null) return null;
+            Renderer[] renderers = riderRoot.GetComponentsInChildren<Renderer>(true);
             Transform board = null;
-            if (riderRoot != null)
+            float best = -1f;
+            for (int i = 0; i < renderers.Length; i++)
             {
-                Renderer[] renderers = riderRoot.GetComponentsInChildren<Renderer>(true);
-                float best = -1f;
-                for (int i = 0; i < renderers.Length; i++)
+                if (renderers[i] == null) continue;
+                string n = renderers[i].name ?? "";
+                if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0
+                    && n.IndexOf("snowboard", System.StringComparison.OrdinalIgnoreCase) < 0)
                 {
-                    if (renderers[i] == null) continue;
-                    string n = renderers[i].name ?? "";
-                    if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0
-                        && n.IndexOf("snowboard", System.StringComparison.OrdinalIgnoreCase) < 0)
-                    {
-                        continue;
-                    }
-                    Vector3 size = renderers[i].bounds.size;
-                    float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
-                    if (longest > best)
-                    {
-                        best = longest;
-                        board = renderers[i].transform;
-                    }
+                    continue;
+                }
+                Vector3 size = renderers[i].bounds.size;
+                float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+                if (longest > best)
+                {
+                    best = longest;
+                    board = renderers[i].transform;
                 }
             }
+            return board;
+        }
 
+        private static Vector3 BoardForward(Transform riderRoot, Animator animator)
+        {
+            Transform board = FindBoardTransform(riderRoot);
             if (board != null)
             {
-                Vector3 size = board.GetComponent<Renderer>().bounds.size;
+                Renderer renderer = board.GetComponent<Renderer>();
+                Vector3 size = renderer != null ? renderer.bounds.size : Vector3.one;
                 Vector3 axis = board.forward;
                 if (size.x >= size.y && size.x >= size.z) axis = board.right;
                 else if (size.z >= size.x && size.z >= size.y) axis = board.forward;
-                else axis = board.up;
                 axis.y = 0f;
                 if (axis.sqrMagnitude > 0.0004f) return axis;
             }
-
             if (riderRoot != null) return riderRoot.forward;
-            return animator.transform.forward;
+            return animator != null ? animator.transform.forward : Vector3.forward;
         }
 
         private static void SampleVisiblePitch(SnowboardController player)

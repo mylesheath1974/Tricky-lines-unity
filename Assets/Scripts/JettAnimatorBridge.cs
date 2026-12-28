@@ -2462,7 +2462,15 @@ namespace TrickyLines
 
         public static float LastGrabHandDistance = -1f;
         private static bool _grabDistanceLogged;
-        private static readonly MaterialPropertyBlock BoardGlowBlock = new MaterialPropertyBlock();
+        private static MaterialPropertyBlock _boardGlowBlock;
+        private static MaterialPropertyBlock BoardGlowBlock
+        {
+            get
+            {
+                if (_boardGlowBlock == null) _boardGlowBlock = new MaterialPropertyBlock();
+                return _boardGlowBlock;
+            }
+        }
 
         public static void ResetGrabDistanceLog()
         {
@@ -2585,8 +2593,10 @@ namespace TrickyLines
                 AimBone(upper, hand, target, blend);
             }
 
-            board.position += Vector3.up * (0.28f * blend) - travel * (0.06f * blend);
-            board.Rotate(travel, (player.GrabKind == 4 ? -18f : 12f) * blend, Space.World);
+            float lift = player.GrabKind == 4 ? 0.55f : 0.32f;
+            float back = player.GrabKind == 4 ? 0.22f : 0.06f;
+            board.position += Vector3.up * (lift * blend) - travel * (back * blend);
+            board.Rotate(travel, (player.GrabKind == 4 ? -22f : 12f) * blend, Space.World);
         }
 
         private static void AimBone(Transform bone, Transform hand, Vector3 target, float blend)
@@ -2619,8 +2629,8 @@ namespace TrickyLines
                 if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
                 string path = System.IO.Path.Combine(dir, "trickdemo.txt");
                 string line = (LastGrabHandDistance < 0.25f ? "PASS" : "FAIL")
-                    + " grab handToBoard=" + LastGrabHandDistance.ToString("0.000")
-                    + " kind=" + player.GrabKind;
+                    + " grab kind=" + player.GrabName
+                    + " handToBoard=" + LastGrabHandDistance.ToString("0.000");
                 System.IO.File.AppendAllText(path, line + "\n");
             }
             catch (System.Exception)

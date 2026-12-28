@@ -18,10 +18,23 @@ namespace TrickyLines
             go.AddComponent<PlayerTrickPosePass>();
         }
 
+        private bool _loggedException;
+
         private void LateUpdate()
         {
             FrameTimingProbe.Begin(FrameTimingProbe.GrabPosePass);
-            JettAnimatorBridge.ApplyFinalPlayerTrickPose();
+            try
+            {
+                JettAnimatorBridge.ApplyFinalPlayerTrickPose();
+            }
+            catch (System.Exception ex)
+            {
+                if (!_loggedException)
+                {
+                    _loggedException = true;
+                    TrickSelfCheck.Append("EXCEPTION " + ex.GetType().Name + " " + ex.Message);
+                }
+            }
             FrameTimingProbe.End(FrameTimingProbe.GrabPosePass);
         }
     }
