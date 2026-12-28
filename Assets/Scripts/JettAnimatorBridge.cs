@@ -1598,18 +1598,18 @@ namespace TrickyLines
                 SetMuscle(pose, "Chest Front-Back", 0.10f);
                 SetMuscle(pose, "Left Upper Leg Front-Back", 0.15f);
                 SetMuscle(pose, "Right Upper Leg Front-Back", 0.15f);
-                SetMuscle(pose, "Left Upper Leg In-Out", -0.30f);
-                SetMuscle(pose, "Right Upper Leg In-Out", -0.30f);
+                SetMuscle(pose, "Left Upper Leg In-Out", -0.55f);
+                SetMuscle(pose, "Right Upper Leg In-Out", -0.55f);
                 SetMuscle(pose, "Left Lower Leg Stretch", 0.65f);
                 SetMuscle(pose, "Right Lower Leg Stretch", 0.65f);
                 SetMuscle(pose, "Left Foot Up-Down", 0.05f);
                 SetMuscle(pose, "Right Foot Up-Down", 0.05f);
-                SetMuscle(pose, "Left Arm Down-Up", -0.42f);
-                SetMuscle(pose, "Right Arm Down-Up", -0.42f);
+                SetMuscle(pose, "Left Arm Down-Up", -0.30f);
+                SetMuscle(pose, "Right Arm Down-Up", -0.30f);
                 SetMuscle(pose, "Left Arm Front-Back", 0.38f);
                 SetMuscle(pose, "Right Arm Front-Back", -0.38f);
-                SetMuscle(pose, "Left Forearm Stretch", -0.20f);
-                SetMuscle(pose, "Right Forearm Stretch", -0.20f);
+                SetMuscle(pose, "Left Forearm Stretch", 0.60f);
+                SetMuscle(pose, "Right Forearm Stretch", 0.60f);
                 SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
                 SetMuscle(pose, "Head Turn Left-Right", -0.55f);
                 SetMuscle(pose, "Head Nod Down-Up", -0.08f);
@@ -1929,7 +1929,6 @@ namespace TrickyLines
             {
                 // World Y only. The board stays flat and pointed downhill.
                 board.Rotate(0f, 180f, 0f, Space.World);
-                PinBoardUnderFeet(animator, model);
             }
         }
 
@@ -1937,6 +1936,7 @@ namespace TrickyLines
         {
             Transform board = FindBoard(model);
             if (board == null) return;
+            board.localPosition = new Vector3(0f, 0.04f, 0f);
             OrientBoard(board, travelForward, Vector3.up);
         }
 
@@ -1947,14 +1947,17 @@ namespace TrickyLines
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
             if (board == null || leftFoot == null || rightFoot == null) return;
 
+            Vector3 feetMid = (leftFoot.position + rightFoot.position) * 0.5f;
+            Vector3 target = board.position + Vector3.up * 0.08f;
             Renderer renderer = board.GetComponent<Renderer>();
             if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
-            if (renderer == null) return;
+            if (renderer != null) target.y = renderer.bounds.max.y;
 
-            float footY = Mathf.Min(leftFoot.position.y, rightFoot.position.y);
-            float boardTop = renderer.bounds.max.y;
-            float delta = Mathf.Clamp(boardTop - footY, -0.6f, 0.6f);
-            model.position += Vector3.up * delta;
+            Vector3 delta = target - feetMid;
+            delta.x = Mathf.Clamp(delta.x, -0.8f, 0.8f);
+            delta.y = Mathf.Clamp(delta.y, -0.8f, 0.8f);
+            delta.z = Mathf.Clamp(delta.z, -0.8f, 0.8f);
+            model.position += delta;
         }
 
         private static void PinBoardUnderFeet(Animator animator, Transform model)
