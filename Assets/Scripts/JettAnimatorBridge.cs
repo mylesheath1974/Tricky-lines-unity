@@ -953,7 +953,10 @@ namespace TrickyLines
                 PrepareAnimator(posed);
                 if (Application.isPlaying && ShouldHoldRideClip(posed, player, riderRoot))
                 {
+                    // animator.Update writes the clip over the bones. The stance
+                    // pass must run again afterward or the rider stays in the clip.
                     HoldCarveFlow(posed);
+                    LastStanceFrame.Remove(posed.transform.GetInstanceID());
                 }
             }
 
@@ -1798,7 +1801,7 @@ namespace TrickyLines
             handler.GetHumanPose(ref pose);
             SnowboardController player = animator.GetComponentInParent<SnowboardController>();
             bool airborne = player != null && player.IsAirborne;
-            bool grabbing = airborne && player.GrabPoseBlend > 0.05f;
+            bool grabbing = airborne && player.IsGrabbing;
             float carve = 0f;
             float carveSign = 0f;
             if (player != null && !airborne)
@@ -2284,10 +2287,11 @@ namespace TrickyLines
             Vector3 across = Vector3.Cross(Vector3.up, travel);
             if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
             across.Normalize();
-            float pitch = player.AirNosePitchDegrees + player.AirPitchAccum;
+            // Nose-up only here. The full flip is applied as the last visible
+            // rotation so a later stance rebuild cannot cancel it mid-air.
+            float pitch = player.AirNosePitchDegrees;
             if (Mathf.Abs(pitch) > 0.05f)
             {
-                // Front/back flips rotate around the rider's lateral axis, not a sideways roll.
                 RotateRiderAndBoard(model, board, feetMid, across, -pitch);
             }
 
@@ -2412,37 +2416,74 @@ namespace TrickyLines
         }
 
         /// <summary>
-        /// Last write of the frame. Re-applies the air grab after stance and
-        /// animator holds, then reaches the grabbing hand onto the board edge.
+        /// Last write of the frame. Rebuilds the 238b54d sideways ride stance,
+        /// then layers grab and flip on top. Does not replace the stance.
         /// </summary>
         public static void ApplyFinalPlayerTrickPose()
         {
             if (!Application.isPlaying) return;
             CacheRiderRefs();
+
             SnowboardController player = _cachedPlayer;
-            if (player == null) return;
-
-            Animator animator = player.GetComponentInChildren<Animator>();
-            if (animator == null || !animator.isHuman) return;
-
-            ApplyBoostBoardGlow(player, animator);
-
-            bool airPose = player.IsAirborne || player.GrabPoseBlend > 0.02f || player.IsFlipping;
-            if (!airPose) return;
-
-            Transform model = animator.transform;
-            int stanceId = model.GetInstanceID();
-            LastStanceFrame.Remove(stanceId);
-            ApplyAthleticRidePose(animator, player.CarveTravelDirection);
-            ApplyRideLeanAndAirPitch(animator, model, player.CarveTravelDirection);
-
-            if (player.GrabPoseBlend > 0.2f)
+            if (player != null)
             {
-                ReachGrabHandToBoard(animator, model, player);
-                LogGrabDistanceOnce(animator, model, player);
+                Animator animator = player.GetComponentInChildren<Animator>();
+                if (animator != null && animator.isHuman)
+                {
+                    ApplyBoostBoardGlow(player, animator);
+                    LastStanceFrame.Remove(animator.transform.GetInstanceID());
+                    ApplySnowboardStance(animator, animator.transform, player.CarveTravelDirection);
+                    ApplyVisibleFlip(player, animator);
+                    if (player.GrabPoseBlend > 0.2f)
+                    {
+                        ReachGrabHandToBoard(animator, animator.transform, player);
+                        LogGrabDistanceOnce(animator, animator.transform, player);
+                    }
+                    DriveDrawnSkinsFromAnimator(player.transform, animator);
+                    TrickSelfCheck.Sample(player, animator);
+                }
             }
 
-            DriveDrawnSkinsFromAnimator(player.transform, animator);
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals == null) return;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                PackRivalAI rival = rivals[i];
+                if (rival == null) continue;
+                Animator posed = rival.GetComponentInChildren<Animator>();
+                if (posed == null) continue;
+                LastStanceFrame.Remove(posed.transform.GetInstanceID());
+                ApplySnowboardStance(posed, posed.transform, rival.transform.forward);
+            }
+        }
+
+        /// <summary>
+        /// Rotate the visible rider and board around the board's lateral axis.
+        /// Applied after stance so a later alignment pass cannot leave the flip unseen.
+        /// </summary>
+        private static void ApplyVisibleFlip(SnowboardController player, Animator animator)
+        {
+            if (player == null || animator == null || !player.IsAirborne) return;
+            float pitch = player.AirPitchAccum;
+            if (Mathf.Abs(pitch) < 0.05f) return;
+
+            Transform model = animator.transform;
+            Transform board = FindBoardRoot(model);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            Vector3 pivot = model.position + Vector3.up * 0.9f;
+            if (leftFoot != null && rightFoot != null) pivot = (leftFoot.position + rightFoot.position) * 0.5f;
+
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 lateral = Vector3.Cross(Vector3.up, travel);
+            if (lateral.sqrMagnitude < 0.0004f) lateral = Vector3.right;
+            lateral.Normalize();
+
+            // Stance already applied nose pitch. Add the accumulated flip on the same axis.
+            float already = player.AirNosePitchDegrees;
+            float extra = pitch;
+            if (Mathf.Abs(extra) < 0.05f) return;
+            RotateRiderAndBoard(model, board, pivot, lateral, -extra);
         }
 
         private static void ReachGrabHandToBoard(Animator animator, Transform model, SnowboardController player)

@@ -15,6 +15,7 @@ namespace TrickyLines
     public class AutopilotTrickDemo : MonoBehaviour
     {
         public static bool RequestedFromMenu;
+        public const string RequestFlagName = "rundemo.flag";
 
         private SnowboardController _player;
         private UberTrickSystem _uber;
@@ -39,7 +40,7 @@ namespace TrickyLines
         private void Update()
         {
             if (_running) return;
-            if (RequestedFromMenu || TPressed())
+            if (RequestedFromMenu || ConsumeRequestFlag() || TPressed())
             {
                 RequestedFromMenu = false;
                 StartDemo();
@@ -48,6 +49,12 @@ namespace TrickyLines
 
         private void OnGUI()
         {
+            Event ev = Event.current;
+            if (!_running && ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.T)
+            {
+                StartDemo();
+            }
+
             if (!_running || string.IsNullOrEmpty(_label)) return;
             if (_style == null)
             {
@@ -72,6 +79,7 @@ namespace TrickyLines
             _player = FindObjectOfType<SnowboardController>();
             _uber = _player != null ? _player.GetComponent<UberTrickSystem>() : null;
             if (_player == null) return;
+            TrickSelfCheck.Append("demo start");
             StartCoroutine(RunDemo());
         }
 
@@ -296,10 +304,39 @@ namespace TrickyLines
             }
         }
 
+        private static bool ConsumeRequestFlag()
+        {
+            try
+            {
+                string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs", RequestFlagName));
+                if (!System.IO.File.Exists(path)) return false;
+                System.IO.File.Delete(path);
+                return true;
+            }
+            catch (System.Exception)
+            {
+                return false;
+            }
+        }
+
+        public static void WriteRequestFlag()
+        {
+            try
+            {
+                string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs"));
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, RequestFlagName), "1");
+            }
+            catch (System.Exception)
+            {
+            }
+        }
+
         private static bool TPressed()
         {
 #if ENABLE_INPUT_SYSTEM
-            if (Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame) return true;
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && (keyboard.tKey.wasPressedThisFrame || keyboard[Key.T].wasPressedThisFrame)) return true;
 #endif
 #if ENABLE_LEGACY_INPUT_MANAGER
             if (Input.GetKeyDown(KeyCode.T)) return true;

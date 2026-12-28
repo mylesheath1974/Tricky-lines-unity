@@ -12,6 +12,7 @@ namespace TrickyLines.Editor
             if (!EditorApplication.isPlaying)
             {
                 AutopilotTrickDemo.RequestedFromMenu = true;
+                AutopilotTrickDemo.WriteRequestFlag();
                 EditorApplication.isPlaying = true;
                 return;
             }

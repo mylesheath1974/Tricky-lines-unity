@@ -181,6 +181,7 @@ namespace TrickyLines
         private float _jumpReleasedAgo = 99f;
         private KickerLaunch _pendingKicker;
         private bool _flipHeldThrough;
+        private bool _flipCommitted;
         private bool _demoUberPressed;
         private readonly Collider[] _railHits = new Collider[8];
 
@@ -411,10 +412,10 @@ namespace TrickyLines
                 }
             }
 
-            if (Mathf.Abs(_airFlipInput) > 0.55f)
+            if (Mathf.Abs(_airFlipInput) > 0.55f || FlipTapped())
             {
-                _flipBuffer = 0.22f;
-                _flipBufferDir = _airFlipInput > 0f ? 1 : -1;
+                _flipBuffer = 0.28f;
+                _flipBufferDir = FlipTappedDir() != 0 ? FlipTappedDir() : (_airFlipInput > 0f ? 1 : -1);
             }
             else if (_flipBuffer > 0f)
             {
@@ -459,6 +460,18 @@ namespace TrickyLines
             if (ReadKey(KeyCode.D) || ReadKey(KeyCode.RightArrow)) keys += 1f;
             if (Mathf.Abs(keys) > 0.01f) kb = keys;
             return Mathf.Clamp(kb + touchSteerInput, -1f, 1f);
+        }
+
+        private bool FlipTapped()
+        {
+            return ReadKeyDown(KeyCode.W) || ReadKeyDown(KeyCode.S) || ReadKeyDown(KeyCode.UpArrow) || ReadKeyDown(KeyCode.DownArrow);
+        }
+
+        private int FlipTappedDir()
+        {
+            if (ReadKeyDown(KeyCode.W) || ReadKeyDown(KeyCode.UpArrow)) return 1;
+            if (ReadKeyDown(KeyCode.S) || ReadKeyDown(KeyCode.DownArrow)) return -1;
+            return 0;
         }
 
         private float ReadAirFlipInput()
@@ -544,6 +557,7 @@ namespace TrickyLines
                 case KeyCode.D: mapped = Key.D; break;
                 case KeyCode.W: mapped = Key.W; break;
                 case KeyCode.S: mapped = Key.S; break;
+                case KeyCode.T: mapped = Key.T; break;
                 case KeyCode.Q: mapped = Key.Q; break;
                 case KeyCode.E: mapped = Key.E; break;
                 case KeyCode.F: mapped = Key.F; break;
@@ -748,7 +762,8 @@ namespace TrickyLines
 
             float yawError = AngleToNearest(_airYawAccum, 180f);
             float flipError = AngleToNearest(_airPitchAccum, 360f);
-            bool badFlipRelease = !_flipHeldThrough && (_flipActive || flipError > tuning.sloppyTilt);
+            bool badFlipRelease = !_flipCommitted && !_flipHeldThrough && (_flipActive || flipError > tuning.sloppyTilt);
+            if (_flipCommitted && flipError < 40f) badFlipRelease = false;
             int quality = 0; // 0 clean, 1 sloppy, 2 wipeout
             // Wipeout only for a grab still held at touchdown, or a flip released mid-rotation.
             if (_grabHeldAtLand || badFlipRelease || yawError > tuning.sloppyYaw)
@@ -1070,40 +1085,45 @@ namespace TrickyLines
             bool flipBuffered = _flipBuffer > 0f;
             if (!_flipActive && (flipHeld || flipBuffered))
             {
+                // A tap commits a full 360. The rider does not need to keep holding.
                 _flipActive = true;
                 _flipDir = flipHeld ? (flip > 0f ? 1 : -1) : _flipBufferDir;
                 if (_flipDir == 0) _flipDir = 1;
-                _flipTarget = _airPitchAccum + _flipDir * 360f;
+                _flipTarget = _flipDir * 360f;
+                if (Mathf.Abs(_airPitchAccum) > 1f) _flipTarget = _airPitchAccum + _flipDir * 360f;
                 _flipElapsed = 0f;
-                float air = _predictedAirtime > 0.2f ? _predictedAirtime : 1.1f;
-                _flipDuration = Mathf.Clamp(air * 0.55f, 0.42f, tuning.flipSeconds);
+                float air = _predictedAirtime > 0.2f ? _predictedAirtime : Mathf.Max(0.7f, _airTime + 0.45f);
+                _flipDuration = Mathf.Clamp(air * 0.62f, 0.38f, Mathf.Max(0.42f, air - 0.12f));
                 _flipHeldThrough = true;
+                _flipCommitted = true;
                 _flipBuffer = 0f;
+                TrickSelfCheck.BeginFlip(this);
             }
 
             if (_flipActive)
             {
-                if (!flipHeld) _flipHeldThrough = false;
                 _flipElapsed += dt;
                 float remain = Mathf.Abs(_flipTarget - _airPitchAccum);
                 float speed = 360f / Mathf.Max(0.08f, _flipDuration);
-                // Held flips finish before touchdown, including a second rotation on big air.
-                if (flipHeld && _predictedAirtime > 0.05f && _predictedAirtime < _flipDuration)
+                if (_predictedAirtime > 0.05f && remain > 1f)
                 {
-                    speed = Mathf.Max(speed, remain / Mathf.Max(0.08f, _predictedAirtime * 0.72f));
+                    speed = Mathf.Max(speed, remain / Mathf.Max(0.08f, _predictedAirtime * 0.78f));
                 }
                 _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, _flipTarget, speed * dt);
+                TrickSelfCheck.SampleFlip(this);
                 if (Mathf.Abs(_airPitchAccum - _flipTarget) < 0.4f)
                 {
-                    if (flipHeld && _predictedAirtime > 0.85f)
+                    bool bigAir = (_airTime + _predictedAirtime) >= 2.5f || _predictedAirtime >= 1.3f;
+                    if (flipHeld && bigAir && _predictedAirtime > 0.7f)
                     {
                         _flipTarget += _flipDir * 360f;
                         _flipElapsed = 0f;
-                        _flipDuration = Mathf.Clamp(_predictedAirtime * 0.5f, 0.42f, tuning.flipSeconds);
+                        _flipDuration = Mathf.Clamp(_predictedAirtime * 0.55f, 0.38f, 0.85f);
                     }
                     else
                     {
                         _flipActive = false;
+                        _flipHeldThrough = true;
                     }
                 }
             }
@@ -1196,11 +1216,13 @@ namespace TrickyLines
                 _airYawAccum = _spinTarget;
                 _spinActive = false;
             }
-            if (_flipActive && _flipHeldThrough)
+            if (_flipCommitted || (_flipActive && _flipHeldThrough))
             {
-                _airPitchAccum = Mathf.Round(_airPitchAccum / 360f) * 360f;
-                if (Mathf.Abs(_airPitchAccum) < 1f) _airPitchAccum = _flipDir * 360f;
+                float nearest = Mathf.Round(_airPitchAccum / 360f) * 360f;
+                if (Mathf.Abs(nearest) < 1f) nearest = _flipDir * 360f;
+                _airPitchAccum = nearest;
                 _flipActive = false;
+                TrickSelfCheck.EndFlip(this);
             }
         }
 
@@ -1222,6 +1244,7 @@ namespace TrickyLines
             _isGrabbing = false;
             _grabKind = 0;
             _airNosePitchDegrees = 0f;
+            _flipCommitted = false;
             ResetTrickMotion();
             if (_uberSystem != null) _uberSystem.SetPendingMeter(0f);
         }
