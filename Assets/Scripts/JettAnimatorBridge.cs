@@ -1584,19 +1584,15 @@ namespace TrickyLines
                 if (face.sqrMagnitude > 0.0004f)
                 {
                     face.Normalize();
-                    Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-                    if (across.sqrMagnitude > 0.0004f)
+                    // Chest faces downhill and slightly right. The previous
+                    // check kept the opposite side, so every rider faced the
+                    // chase camera. Feet along the board still leave two
+                    // facings, 180 apart. Flip when the chest faces the
+                    // camera instead of downhill.
+                    if (Vector3.Dot(face, travelForward) < 0f)
                     {
-                        // Chest faces downhill and slightly right. The previous
-                        // check kept the opposite side, so every rider faced the
-                        // chase camera. Feet along the board still leave two
-                        // facings, 180 apart. Flip when the chest faces the
-                        // camera instead of downhill.
-                        if (Vector3.Dot(face, travelForward) < 0f)
-                        {
-                            model.Rotate(0f, 180f, 0f, Space.World);
-                            appliedYaw += 180f;
-                        }
+                        model.Rotate(0f, 180f, 0f, Space.World);
+                        appliedYaw += 180f;
                     }
                 }
             }
