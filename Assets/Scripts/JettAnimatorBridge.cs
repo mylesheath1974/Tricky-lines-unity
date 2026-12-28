@@ -216,9 +216,10 @@ namespace TrickyLines
             Vector3 chest;
             if (TryGetChestForward(animator, model, out chest)) chestDot = Vector3.Dot(chest, travel);
             Vector3 face;
-            if (TryGetDrawnFaceDirection(animator, model, out face) && face.sqrMagnitude > 0.0004f)
+            if (TryGetStanceForward(animator, model, out face) && face.sqrMagnitude > 0.0004f)
             {
-                faceDot = Vector3.Dot(face.normalized, travel);
+                face.y = 0f;
+                if (face.sqrMagnitude > 0.0004f) faceDot = Vector3.Dot(face.normalized, travel);
             }
             bool cameraSeesFace = faceDot < -0.15f;
 
@@ -1210,6 +1211,8 @@ namespace TrickyLines
                 + " rightFootFromHips=" + BoneFromHips(rightFoot, hips)
                 + " headFromHips=" + BoneFromHips(head, hips)
                 + " skinVsAnim=" + SkinAnimatorGap(body, animator).ToString("0.000")
+                + " faceForward=" + StanceForwardText(animator, riderRoot)
+                + " faceDownhill=" + StanceDownhill(animator, riderRoot).ToString("0.00")
                 + " bakeHash=" + bakeHash
                 + " camDist=" + camDist.ToString("0.00")
                 + " fov=" + (cam != null ? cam.fieldOfView.ToString("0.0") : "none")
@@ -1274,6 +1277,28 @@ namespace TrickyLines
                 + " localVerts=" + localVerts
                 + " hipVerts=" + hipVerts);
             Debug.Log("[TrickySkinDetail] frame=" + Time.frameCount + " " + who + " bones=" + bones);
+        }
+
+        private static string StanceForwardText(Animator animator, Transform riderRoot)
+        {
+            Vector3 face;
+            Transform model = animator != null ? animator.transform : riderRoot;
+            if (!TryGetStanceForward(animator, model, out face)) return "none";
+            face.y = 0f;
+            if (face.sqrMagnitude < 0.0004f) return "none";
+            return face.normalized.ToString("F2");
+        }
+
+        private static float StanceDownhill(Animator animator, Transform riderRoot)
+        {
+            Vector3 face;
+            Transform model = animator != null ? animator.transform : riderRoot;
+            if (riderRoot == null || !TryGetStanceForward(animator, model, out face)) return 0f;
+            face.y = 0f;
+            Vector3 travel = riderRoot.forward;
+            travel.y = 0f;
+            if (face.sqrMagnitude < 0.0004f || travel.sqrMagnitude < 0.0004f) return 0f;
+            return Vector3.Dot(face.normalized, travel.normalized);
         }
 
         private static Transform DrawnBone(SkinnedMeshRenderer body, Animator animator, HumanBodyBones bone, string boneName)
@@ -1496,22 +1521,64 @@ namespace TrickyLines
             model.localRotation = baseLocal;
 
             Vector3 face;
-            if (!TryGetPosedFaceDirection(animator, model, out face) &&
-                !TryGetChestForward(animator, model, out face))
-            {
-                return;
-            }
+            if (!TryGetStanceForward(animator, model, out face)) return;
 
             face.y = 0f;
             if (face.sqrMagnitude < 0.0004f) return;
             face.Normalize();
 
-            // Face down the hill. The chase camera sits behind the rider and sees the back.
-            float yaw = Vector3.SignedAngle(face, travelForward, Vector3.up);
-            if (Mathf.Abs(yaw) > 1f)
+            // The ride crouch faces across the board. Keep that side, and yaw the
+            // whole rider so the chest stays about 30 degrees off downhill. The
+            // chase camera sits 5.8 m behind Jett, so a wider angle still shows
+            // the outer lane's face. 30 degrees keeps forward.z above 0.5 and
+            // turns every start-line lane away from that camera.
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) return;
+            across.Normalize();
+            float side = Vector3.Dot(face, across) >= 0f ? 1f : -1f;
+            float stanceRadians = 30f * Mathf.Deg2Rad;
+            Vector3 target = travelForward * Mathf.Cos(stanceRadians) + across * side * Mathf.Sin(stanceRadians);
+            float yaw = Vector3.SignedAngle(face, target, Vector3.up);
+            if (Mathf.Abs(yaw) > 0.5f)
             {
                 model.Rotate(0f, yaw, 0f, Space.World);
             }
+        }
+
+        /// <summary>
+        /// Front of the crouched rider. The hand midpoint sits in front of the
+        /// chest, so it corrects a shoulder cross product that points backward.
+        /// </summary>
+        public static bool TryGetStanceForward(Animator animator, Transform model, out Vector3 face)
+        {
+            face = Vector3.forward;
+            Transform hips = Bone(animator, model, HumanBodyBones.Hips, "hips");
+            Transform leftHand = Bone(animator, model, HumanBodyBones.LeftHand, "lefthand");
+            Transform rightHand = Bone(animator, model, HumanBodyBones.RightHand, "righthand");
+            Vector3 hands = Vector3.zero;
+            bool haveHands = false;
+            if (hips != null && leftHand != null && rightHand != null)
+            {
+                hands = (leftHand.position + rightHand.position) * 0.5f - hips.position;
+                hands.y = 0f;
+                haveHands = hands.sqrMagnitude > 0.0004f;
+                if (haveHands) hands.Normalize();
+            }
+
+            Vector3 chest;
+            bool haveChest = TryGetChestForward(animator, model, out chest);
+            if (haveChest && haveHands && Vector3.Dot(chest, hands) < 0f) chest = -chest;
+            if (haveChest)
+            {
+                face = chest;
+                return true;
+            }
+            if (haveHands)
+            {
+                face = hands;
+                return true;
+            }
+            return TryGetDrawnFaceDirection(animator, model, out face);
         }
 
         private static void AlignBoardDownhill(Transform model, Vector3 travelForward)
