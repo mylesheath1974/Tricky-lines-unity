@@ -1804,7 +1804,8 @@ namespace TrickyLines
         /// </summary>
         private static void AttachBoardToFeet(Animator animator, Transform model, Vector3 travelForward)
         {
-            Transform board = FindBoard(model);
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
             if (board == null) return;
 
             Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
@@ -1829,25 +1830,24 @@ namespace TrickyLines
                 AlignBoardDownhill(model, travelForward);
             }
 
-            Bounds localBounds;
-            if (!TryBoardLocalBounds(board, out localBounds)) return;
+            Bounds worldBounds;
+            if (!TryBoardWorldBounds(board, out worldBounds)) return;
 
             Vector3 mid = (leftFoot.position + rightFoot.position) * 0.5f;
             float scale = Mathf.Max(0.01f, model.lossyScale.y);
             // Foot bones sit at the ankle. Drop the deck to the sole.
             float soleDrop = 0.08f * scale;
-            Vector3 targetCenter = mid - up * (soleDrop + BoardHalfThickness(board, localBounds, up));
-
-            Vector3 currentCenter = board.TransformPoint(localBounds.center);
-            board.position += targetCenter - currentCenter;
+            float halfThickness = Vector3.Dot(worldBounds.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+            Vector3 targetCenter = mid - up * (soleDrop + halfThickness);
+            board.position += targetCenter - worldBounds.center;
         }
 
         private static bool OrientBoard(Transform board, Vector3 length, Vector3 up)
         {
-            Bounds localBounds;
-            if (!TryBoardLocalBounds(board, out localBounds)) return false;
+            Renderer renderer = BoardRenderer(board);
+            if (renderer == null) return false;
 
-            Vector3 size = localBounds.size;
+            Vector3 size = renderer.localBounds.size;
             int lengthAxis = 0;
             int thinAxis = 0;
             float longest = -1f;
@@ -1870,46 +1870,23 @@ namespace TrickyLines
 
             Vector3 lengthLocal = AxisVector(lengthAxis);
             Vector3 thinLocal = AxisVector(thinAxis);
+            if (renderer.transform != board)
+            {
+                lengthLocal = board.InverseTransformDirection(renderer.transform.TransformDirection(lengthLocal));
+                thinLocal = board.InverseTransformDirection(renderer.transform.TransformDirection(thinLocal));
+            }
+            if (lengthLocal.sqrMagnitude < 0.0001f || thinLocal.sqrMagnitude < 0.0001f) return false;
+            lengthLocal.Normalize();
+            thinLocal.Normalize();
+
             Quaternion localBasis = Quaternion.LookRotation(lengthLocal, thinLocal);
             board.rotation = Quaternion.LookRotation(length, up) * Quaternion.Inverse(localBasis);
-            if (Vector3.Dot(board.TransformDirection(thinLocal), up) < 0f)
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            if (Vector3.Dot(thinWorld, up) < 0f)
             {
                 board.Rotate(length, 180f, Space.World);
             }
             return true;
-        }
-
-        private static float BoardHalfThickness(Transform board, Bounds localBounds, Vector3 up)
-        {
-            Vector3 extents = localBounds.extents;
-            Vector3 center = localBounds.center;
-            float minD = float.MaxValue;
-            float maxD = float.MinValue;
-            for (int x = -1; x <= 1; x += 2)
-            {
-                for (int y = -1; y <= 1; y += 2)
-                {
-                    for (int z = -1; z <= 1; z += 2)
-                    {
-                        Vector3 corner = board.TransformPoint(center + new Vector3(extents.x * x, extents.y * y, extents.z * z));
-                        float d = Vector3.Dot(corner, up);
-                        minD = Mathf.Min(minD, d);
-                        maxD = Mathf.Max(maxD, d);
-                    }
-                }
-            }
-            return Mathf.Max(0.005f, (maxD - minD) * 0.5f);
-        }
-
-        private static bool TryBoardLocalBounds(Transform board, out Bounds bounds)
-        {
-            bounds = new Bounds(Vector3.zero, Vector3.zero);
-            Renderer renderer = BoardRenderer(board);
-            if (renderer == null) return false;
-
-            // localBounds stays on the renderer and does not read mesh vertex data.
-            bounds = renderer.localBounds;
-            return bounds.size.sqrMagnitude > 0.0000001f;
         }
 
         private static Renderer BoardRenderer(Transform board)
@@ -1926,7 +1903,7 @@ namespace TrickyLines
         /// </summary>
         private static void AlignBoardBindings(Animator animator, Transform model, Vector3 travelForward)
         {
-            Transform board = FindRideBoard(model);
+            Transform board = FindBoardRoot(model);
             if (board == null) return;
 
             Vector3 toe = ToeEdgeDirection(animator, model, travelForward);
@@ -1941,7 +1918,7 @@ namespace TrickyLines
 
         private static void ResetBoardDownhill(Transform model, Vector3 travelForward)
         {
-            Transform board = FindRideBoard(model);
+            Transform board = FindBoardRoot(model);
             if (board == null) return;
             board.localPosition = new Vector3(0f, 0.04f, 0f);
             OrientBoard(board, travelForward, Vector3.up);
@@ -1953,6 +1930,23 @@ namespace TrickyLines
             Transform board = FindBoard(model);
             if (board == null && model.parent != null) board = FindBoard(model.parent);
             return board;
+        }
+
+        private static Transform FindBoardRoot(Transform model)
+        {
+            Transform board = FindRideBoard(model);
+            if (board == null) return null;
+
+            Transform root = board;
+            while (root.parent != null)
+            {
+                string parentName = root.parent.name ?? "";
+                bool parentIsBoard = parentName.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0
+                    || parentName.IndexOf("snowboard", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!parentIsBoard) break;
+                root = root.parent;
+            }
+            return root;
         }
 
         private static Transform FindRiderRoot(Transform model)
@@ -1972,7 +1966,7 @@ namespace TrickyLines
 
         private static void PlantBootsOnBoard(Animator animator, Transform model)
         {
-            Transform board = FindRideBoard(model);
+            Transform board = FindBoardRoot(model);
             Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
             if (board == null || leftFoot == null || rightFoot == null) return;
@@ -1991,7 +1985,11 @@ namespace TrickyLines
             if (!TryBoardWorldBounds(board, out boardBounds)) return;
             float footY = Mathf.Min(leftFoot.position.y, rightFoot.position.y);
             float lift = Mathf.Clamp(boardBounds.max.y - footY, -2f, 2f);
+            // The board may be parented under the rider model. Keep the deck on
+            // the snow while the boots rise onto the top of the board.
+            Vector3 boardWorld = board.position;
             model.position += Vector3.up * lift;
+            board.position = boardWorld;
         }
 
         private static bool TryBoardWorldBounds(Transform board, out Bounds bounds)
@@ -2034,12 +2032,11 @@ namespace TrickyLines
             Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
             if (board == null || leftFoot == null || rightFoot == null) return;
 
-            Bounds localBounds;
-            if (!TryBoardLocalBounds(board, out localBounds)) return;
+            Bounds worldBounds;
+            if (!TryBoardWorldBounds(board, out worldBounds)) return;
 
             Vector3 mid = (leftFoot.position + rightFoot.position) * 0.5f;
-            Vector3 current = board.TransformPoint(localBounds.center);
-            Vector3 delta = mid - current;
+            Vector3 delta = mid - worldBounds.center;
             delta.y = 0f;
             board.position += delta;
         }
