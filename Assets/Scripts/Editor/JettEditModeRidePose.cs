@@ -18,6 +18,9 @@ namespace TrickyLines.Editor
 
         private static void Tick()
         {
+            if (EditorApplication.timeSinceStartup < _nextPoseTick) return;
+            _nextPoseTick = EditorApplication.timeSinceStartup + 0.1;
+
             if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying)
             {
                 if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
@@ -51,6 +54,7 @@ namespace TrickyLines.Editor
         }
 
         private static double _nextSkinLog;
+        private static double _nextPoseTick;
 
         private static void PoseRoot(Transform riderRoot)
         {

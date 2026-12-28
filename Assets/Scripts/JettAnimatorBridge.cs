@@ -1893,15 +1893,29 @@ namespace TrickyLines
             LastStanceFrame.Remove(animator.transform.GetInstanceID());
         }
 
+        private static Dictionary<string, int> _muscleIndex;
+
+        private static Dictionary<string, int> MuscleIndex
+        {
+            get
+            {
+                if (_muscleIndex != null) return _muscleIndex;
+                _muscleIndex = new Dictionary<string, int>(HumanTrait.MuscleCount);
+                string[] names = HumanTrait.MuscleName;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    if (!_muscleIndex.ContainsKey(names[i])) _muscleIndex.Add(names[i], i);
+                }
+                return _muscleIndex;
+            }
+        }
+
         private static void SetMuscle(HumanPose pose, string muscleName, float value)
         {
-            if (pose.muscles == null) return;
-            for (int i = 0; i < HumanTrait.MuscleCount; i++)
-            {
-                if (HumanTrait.MuscleName[i] != muscleName) continue;
-                if (i < pose.muscles.Length) pose.muscles[i] = value;
-                return;
-            }
+            if (pose.muscles == null || string.IsNullOrEmpty(muscleName)) return;
+            int index;
+            if (!MuscleIndex.TryGetValue(muscleName, out index)) return;
+            if (index >= 0 && index < pose.muscles.Length) pose.muscles[index] = value;
         }
 
         private static readonly System.Collections.Generic.Dictionary<int, Quaternion> RiderBaseLocalRotation =
@@ -2461,6 +2475,7 @@ namespace TrickyLines
         }
 
         public static float LastGrabHandDistance = -1f;
+        public static int LastAppliedGrabKind;
         private static bool _grabDistanceLogged;
         private static MaterialPropertyBlock _boardGlowBlock;
         private static MaterialPropertyBlock BoardGlowBlock
@@ -2569,22 +2584,9 @@ namespace TrickyLines
             Transform upper = animator.GetBoneTransform(upperBone);
             if (hand == null || lower == null || upper == null) return;
 
-            Bounds bounds;
-            if (!TryBoardWorldBounds(board, out bounds)) return;
-
-            Vector3 target = bounds.center;
+            Vector3 target;
+            if (!TryGrabTarget(board, player, out target)) return;
             Vector3 travel = player.CarveTravelDirection;
-            Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
-            switch (player.GrabKind)
-            {
-                case 2: target += -right * bounds.extents.x * 0.15f + travel * 0.12f; break; // Mute toe
-                case 3: target += right * bounds.extents.x * 0.35f; break; // Melon heel
-                case 4: target += right * bounds.extents.x * 0.4f - travel * 0.05f; break; // Method
-                case 5: target += right * bounds.extents.x * 0.4f - travel * 0.18f; break; // Stalefish
-                case 6: target += travel * bounds.extents.z * 0.85f; break; // Nose
-                default: target += -right * bounds.extents.x * 0.2f - travel * 0.05f; break; // Indy
-            }
-            target.y = bounds.max.y;
 
             float blend = player.GrabPoseBlend;
             for (int i = 0; i < 4; i++)
@@ -2597,6 +2599,28 @@ namespace TrickyLines
             float back = player.GrabKind == 4 ? 0.22f : 0.06f;
             board.position += Vector3.up * (lift * blend) - travel * (back * blend);
             board.Rotate(travel, (player.GrabKind == 4 ? -22f : 12f) * blend, Space.World);
+        }
+
+        private static bool TryGrabTarget(Transform board, SnowboardController player, out Vector3 target)
+        {
+            target = Vector3.zero;
+            Bounds bounds;
+            if (!TryBoardWorldBounds(board, out bounds)) return false;
+
+            target = bounds.center;
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
+            switch (player.GrabKind)
+            {
+                case 2: target += -right * bounds.extents.x * 0.85f + travel * 0.18f; break; // Mute front toe
+                case 3: target += right * bounds.extents.x * 0.85f + travel * 0.22f; break; // Melon front heel
+                case 4: target += right * bounds.extents.x * 0.85f - travel * 0.05f; break; // Method heel
+                case 5: target += right * bounds.extents.x * 0.85f - travel * 0.28f; break; // Stalefish back heel
+                case 6: target += travel * Mathf.Max(bounds.extents.x, bounds.extents.z) * 0.9f; break; // Nose
+                default: target += -right * bounds.extents.x * 0.85f; break; // Indy back toe
+            }
+            target.y = bounds.max.y;
+            return true;
         }
 
         private static void AimBone(Transform bone, Transform hand, Vector3 target, float blend)
@@ -2617,10 +2641,10 @@ namespace TrickyLines
             if (board == null) board = FindBoard(model);
             if (hand == null || board == null) return;
 
-            Bounds bounds;
-            if (!TryBoardWorldBounds(board, out bounds)) return;
-            Vector3 closest = bounds.ClosestPoint(hand.position);
-            LastGrabHandDistance = Vector3.Distance(hand.position, closest);
+            Vector3 target;
+            if (!TryGrabTarget(board, player, out target)) return;
+            LastGrabHandDistance = Vector3.Distance(hand.position, target);
+            LastAppliedGrabKind = player.GrabKind;
             _grabDistanceLogged = true;
 
             try

@@ -161,6 +161,7 @@ namespace TrickyLines
         private bool _demoJumpHeld;
         private bool _demoBoostHeld;
         private bool _demoJumpPressed;
+        private bool _demoJumpHeldPrev;
         private float _flipBuffer;
         private int _flipBufferDir;
         private bool _jumpHeldPrev;
@@ -402,8 +403,12 @@ namespace TrickyLines
             {
                 _steerInput = Mathf.Clamp(_demoSteer, -1f, 1f);
                 _airFlipInput = Mathf.Clamp(_demoFlip, -1f, 1f);
-                _jumpPressed = _demoJumpHeld && !_jumpHeld;
+                // Edge-detect against the previous demo hold, not the keyboard.
+                // Comparing with the keyboard made every held demo frame look
+                // like a fresh Space press, which switched every grab to Nose.
+                _jumpPressed = _demoJumpHeld && !_demoJumpHeldPrev;
                 _jumpHeld = _demoJumpHeld;
+                _demoJumpHeldPrev = _demoJumpHeld;
                 _boostHeld = _demoBoostHeld;
                 if (_demoJumpPressed)
                 {
@@ -448,12 +453,33 @@ namespace TrickyLines
 
         public void DemoRespawnIfNeeded()
         {
-            if (!_raceFinished && transform.position.z < 980f) return;
+            if (!_raceFinished && transform.position.z < 980f && transform.position.y > -2f) return;
+            DemoRespawnBeforeKicker();
+        }
+
+        public void DemoRespawnBeforeKicker()
+        {
+            bool finished = _raceFinished;
             _raceFinished = false;
+            float z = transform.position.z;
+            float spawnZ = AlpineDaylight.KickerZ[0] - 36f;
+            if (!finished && z < 980f)
+            {
+                for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
+                {
+                    float approach = AlpineDaylight.KickerZ[i] - 36f;
+                    if (approach > z + 8f)
+                    {
+                        spawnZ = approach;
+                        break;
+                    }
+                }
+            }
+
             Vector3 pos = transform.position;
             pos.x = 0f;
             pos.y = 0.4f;
-            pos.z = 24f;
+            pos.z = spawnZ;
             transform.position = pos;
             if (_rb != null) _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
             _currentSpeed = baseDownhillSpeed;
@@ -1061,6 +1087,13 @@ namespace TrickyLines
             float dt = Time.deltaTime;
             float steer = _steerInput;
             float flip = _airFlipInput;
+            // A held grab owns the direction keys. They choose the grab and
+            // must not also start a spin or a flip.
+            if (_isGrabbing)
+            {
+                steer = 0f;
+                flip = 0f;
+            }
 
             if (!_spinActive && Mathf.Abs(steer) > 0.55f)
             {

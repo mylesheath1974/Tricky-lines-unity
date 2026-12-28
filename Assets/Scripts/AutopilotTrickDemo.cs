@@ -22,6 +22,8 @@ namespace TrickyLines
         private bool _running;
         private bool _slowMo;
         private bool _trickSlowMo;
+        private int _passes;
+        private int _fails;
         private string _label = "";
         private GUIStyle _style;
         private readonly StringBuilder _log = new StringBuilder(1024);
@@ -137,6 +139,7 @@ namespace TrickyLines
 
             _label = "DEMO DONE";
             _player.SetDemoDriving(false);
+            TrickSelfCheck.Append("DEMO DONE pass=" + _passes + " fail=" + _fails);
             WriteLog();
             yield return Pause(1.6f);
             _label = "";
@@ -147,9 +150,16 @@ namespace TrickyLines
         {
             _label = label;
             KeepOnCourse();
-            if (_uber != null && _uber.Meter < 20f) _uber.FillMeterForSandbox();
-            yield return WaitGrounded(1.2f);
+            if (_uber != null) _uber.FillMeterForSandbox();
+            yield return WaitGrounded(2.5f);
             _sawBoost = false;
+            float waited = Time.time + 0.6f;
+            while (Time.time < waited && !_player.IsBoosting)
+            {
+                _player.SetDemoInput(0f, 0f, false, true, false);
+                if (_player.IsBoosting) _sawBoost = true;
+                yield return null;
+            }
             _boostStartSpeed = _player.CurrentSpeedMph;
             float end = Time.time + seconds;
             while (Time.time < end)
@@ -169,9 +179,12 @@ namespace TrickyLines
         {
             _label = label;
             if (_uber != null) _uber.FillMeterForSandbox();
-            KeepOnCourse();
+            RespawnForTrick();
             if (_uber != null) _uber.FillMeterForSandbox();
+            yield return WaitGrounded(1.5f);
             yield return LaunchFromNextKicker();
+            yield return WaitAirborne(1.5f);
+            yield return Shot(label.Replace(" ", ""));
             _sawUber = false;
             int lettersBefore = _uber != null ? _uber.TrickyLetters : 0;
             _player.SetDemoUberPressed();
@@ -189,7 +202,7 @@ namespace TrickyLines
             }
             yield return WaitGrounded(5f);
             int lettersAfter = _uber != null ? _uber.TrickyLetters : 0;
-            bool pass = _sawUber && _player.IsGrounded && lettersAfter > lettersBefore;
+            bool pass = _sawUber && _player.IsGrounded && lettersAfter == lettersBefore + 1;
             LogResult(label, pass, "uberStarted=" + _sawUber + " letters=" + lettersAfter);
         }
 
@@ -197,7 +210,7 @@ namespace TrickyLines
         {
             _label = label;
             _trickSlowMo = true;
-            KeepOnCourse();
+            RespawnForTrick();
             yield return WaitGrounded(0.5f);
             bool wiped = false;
             _player.OnWipeout += HandleWipe;
@@ -207,9 +220,16 @@ namespace TrickyLines
             float airWait = Time.time + 0.8f;
             while (Time.time < airWait && !_player.IsAirborne) yield return null;
 
+            yield return WaitAirborne(1.5f);
+            bool shot = false;
             while (_player.IsAirborne && _player.PredictedAirtime > 0.12f)
             {
                 _player.SetDemoInput(0f, flip, false, false, false);
+                if (!shot && Mathf.Abs(_player.AirPitchAccum) > 150f)
+                {
+                    shot = true;
+                    yield return Shot(label.Replace(" ", ""));
+                }
                 yield return null;
             }
             _player.SetDemoInput(0f, 0f, false, false, false);
@@ -226,19 +246,14 @@ namespace TrickyLines
         {
             _label = label;
             _trickSlowMo = true;
+            RespawnForTrick();
             yield return WaitGrounded(0.5f);
-            KeepOnCourse();
             bool wiped = false;
             _player.OnWipeout += HandleWipe;
             void HandleWipe(string _) { wiped = true; }
 
             yield return LaunchFromNextKicker();
-            float airWait = Time.time + 0.8f;
-            while (Time.time < airWait && !_player.IsAirborne)
-            {
-                _player.SetDemoInput(steer, flip, true, false, false);
-                yield return null;
-            }
+            yield return WaitAirborne(1.5f);
 
             JettAnimatorBridge.ResetGrabDistanceLog();
             float holdUntil = Time.time + 0.85f;
@@ -247,7 +262,8 @@ namespace TrickyLines
                 _player.SetDemoInput(steer, flip, true, false, false);
                 yield return null;
             }
-            string kind = _player.GrabName;
+            string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
+            yield return Shot(label.Replace(" ", ""));
             _player.SetDemoInput(steer, flip, false, false, false);
             yield return WaitGrounded(1.4f);
             _player.OnWipeout -= HandleWipe;
@@ -256,8 +272,8 @@ namespace TrickyLines
             float dist = JettAnimatorBridge.LastGrabHandDistance;
             bool posePass = dist >= 0f && dist < 0.35f;
             bool pass = posePass && !wiped && kind != "INDY" || (label.StartsWith("INDY") && posePass && !wiped);
-            if (label.StartsWith("INDY")) pass = posePass && !wiped;
-            else pass = posePass && !wiped && kind != "INDY";
+            string requested = label.Replace(" GRAB", "");
+            pass = posePass && !wiped && kind == requested;
             LogResult(label, pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000") + " wipeout=" + wiped);
         }
 
@@ -265,10 +281,10 @@ namespace TrickyLines
         {
             _label = "NOSE GRAB";
             _trickSlowMo = true;
+            RespawnForTrick();
             yield return WaitGrounded(0.4f);
             yield return LaunchFromNextKicker();
-            float airWait = Time.time + 0.8f;
-            while (Time.time < airWait && !_player.IsAirborne) yield return null;
+            yield return WaitAirborne(1.5f);
             _player.SetDemoInput(0f, 0f, true, false, false);
             yield return null;
             _player.SetDemoInput(0f, 0f, false, false, false);
@@ -284,42 +300,50 @@ namespace TrickyLines
             yield return WaitGrounded(1.6f);
             _trickSlowMo = false;
             float dist = JettAnimatorBridge.LastGrabHandDistance;
-            bool pass = _player.GrabKind == 6 || dist >= 0f;
-            LogResult("NOSE GRAB", pass && dist < 0.45f, "kind=" + _player.GrabName + " handToBoard=" + dist.ToString("0.000"));
+            string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
+            yield return Shot("NOSEGRAB");
+            bool pass = kind == "NOSE" && dist >= 0f && dist < 0.25f;
+            LogResult("NOSE GRAB", pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000"));
         }
 
         private IEnumerator SpinPass(string label, float steer, int degrees)
         {
             _label = label;
             _trickSlowMo = true;
+            RespawnForTrick();
             yield return WaitGrounded(0.4f);
-            KeepOnCourse();
             yield return LaunchFromNextKicker();
-            float airWait = Time.time + 0.6f;
-            while (Time.time < airWait && !_player.IsAirborne) yield return null;
+            yield return WaitAirborne(1.5f);
             float peak = 0f;
+            bool shot = false;
             while (_player.IsAirborne)
             {
                 _player.SetDemoInput(steer, 0f, false, false, false);
                 peak = Mathf.Max(peak, Mathf.Abs(_player.AirYawAccum));
+                if (!shot && peak > degrees * 0.45f)
+                {
+                    shot = true;
+                    yield return Shot(label.Replace(" ", ""));
+                }
                 yield return null;
             }
             _player.SetDemoInput(0f, 0f, false, false, false);
             yield return WaitGrounded(1.2f);
             _trickSlowMo = false;
-            bool pass = peak >= degrees - 40f;
-            LogResult(label, pass, "deg=" + Mathf.RoundToInt(peak));
+            int shown = Mathf.RoundToInt(peak);
+            bool pass = peak >= degrees - 25f;
+            LogResult(label, pass, "deg=" + shown);
+            TrickSelfCheck.Append((pass ? "PASS" : "FAIL") + " SPIN deg=" + shown);
         }
 
         private IEnumerator ComboPass(string label, float steer, float flip, int spinDegrees)
         {
             _label = label;
             _trickSlowMo = true;
+            RespawnForTrick();
             yield return WaitGrounded(0.4f);
-            KeepOnCourse();
             yield return LaunchFromNextKicker();
-            float airWait = Time.time + 0.6f;
-            while (Time.time < airWait && !_player.IsAirborne) yield return null;
+            yield return WaitAirborne(1.5f);
             JettAnimatorBridge.ResetGrabDistanceLog();
             float peak = 0f;
             while (_player.IsAirborne && _player.PredictedAirtime > 0.15f)
@@ -332,8 +356,10 @@ namespace TrickyLines
             yield return WaitGrounded(1.6f);
             _trickSlowMo = false;
             float dist = JettAnimatorBridge.LastGrabHandDistance;
-            bool pass = dist >= 0f && dist < 0.4f && (spinDegrees <= 0 || peak >= spinDegrees - 50f);
-            LogResult(label, pass, "kind=" + _player.GrabName + " deg=" + Mathf.RoundToInt(peak) + " handToBoard=" + dist.ToString("0.000"));
+            string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
+            yield return Shot(label.Replace(" ", ""));
+            bool pass = dist >= 0f && dist < 0.25f && kind != "NONE" && kind != "NOSE" && (spinDegrees <= 0 || peak >= spinDegrees - 25f);
+            LogResult(label, pass, "kind=" + kind + " deg=" + Mathf.RoundToInt(peak) + " handToBoard=" + dist.ToString("0.000"));
         }
 
         private IEnumerator CarvePass(string label, float steer)
@@ -351,11 +377,59 @@ namespace TrickyLines
             _player.SetDemoInput(0f, 0f, false, false, false);
             bool pass = maxRoll >= 15f && maxRoll <= 35f;
             LogResult(label, pass, "maxRoll=" + maxRoll.ToString("0.0"));
+            yield return Shot(label.Replace(" ", ""));
+        }
+
+        private static string GrabKindName(int kind)
+        {
+            switch (kind)
+            {
+                case 2: return "MUTE";
+                case 3: return "MELON";
+                case 4: return "METHOD";
+                case 5: return "STALEFISH";
+                case 6: return "NOSE";
+                case 1: return "INDY";
+                default: return "NONE";
+            }
         }
 
         private void KeepOnCourse()
         {
             if (_player != null) _player.DemoRespawnIfNeeded();
+        }
+
+        private void RespawnForTrick()
+        {
+            if (_player == null) return;
+            _player.DemoRespawnBeforeKicker();
+            UberCameraRig rig = FindObjectOfType<UberCameraRig>();
+            if (rig != null)
+            {
+                rig.target = _player.transform;
+                rig.SnapToChase();
+            }
+        }
+
+        private IEnumerator WaitAirborne(float timeout)
+        {
+            float end = Time.unscaledTime + timeout;
+            while (Time.unscaledTime < end && _player != null && !_player.IsAirborne) yield return null;
+        }
+
+        private IEnumerator Shot(string step)
+        {
+            yield return new WaitForEndOfFrame();
+            try
+            {
+                string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Logs", "tricks"));
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                ScreenCapture.CaptureScreenshot(Path.Combine(dir, step + ".png"));
+            }
+            catch (System.Exception)
+            {
+            }
+            yield return null;
         }
 
         private void ApplySlowMo()
@@ -438,6 +512,8 @@ namespace TrickyLines
 
         private void LogResult(string label, bool pass, string detail)
         {
+            if (pass) _passes++;
+            else _fails++;
             _log.Append(pass ? "PASS " : "FAIL ");
             _log.Append(label);
             _log.Append(" ");

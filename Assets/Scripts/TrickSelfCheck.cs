@@ -94,11 +94,12 @@ namespace TrickyLines
             Vector3 hipsForward = hips.forward;
             if (board != null)
             {
-                // Measure in the board frame so a flip or spin does not look
-                // like a broken stance just because the whole rider pitched.
-                boardForward = board.InverseTransformDirection(boardForward);
-                hipsRight = board.InverseTransformDirection(hipsRight);
-                hipsForward = board.InverseTransformDirection(hipsForward);
+                // Project onto the board deck so a flip or spin does not change
+                // the stance angles. The board and rider rotate together.
+                Vector3 deck = board.up;
+                boardForward = Vector3.ProjectOnPlane(boardForward, deck);
+                hipsRight = Vector3.ProjectOnPlane(hipsRight, deck);
+                hipsForward = Vector3.ProjectOnPlane(hipsForward, deck);
             }
             else
             {
