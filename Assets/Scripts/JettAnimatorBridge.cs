@@ -1529,12 +1529,30 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            if (ShouldUseAthleticRidePose(animator)) ApplyAthleticRidePose(animator);
+            if (ShouldUseAthleticRidePose(animator))
+            {
+                ResetRideModelRotation(model);
+                ApplyAthleticRidePose(animator, travelForward);
+                PinBoardUnderFeet(animator, model);
+                AlignBoardBindings(animator, model, travelForward);
+                return;
+            }
+
             TurnRiderVisualDownhill(animator, model, travelForward);
             AlignBoardDownhill(model, travelForward);
             AttachBoardToFeet(animator, model, travelForward);
-            AlignBoardBindings(animator, model, travelForward);
-            if (ShouldUseAthleticRidePose(animator)) AimRideHeadAndArms(animator, travelForward);
+        }
+
+        private static void ResetRideModelRotation(Transform model)
+        {
+            int id = model.GetInstanceID();
+            Quaternion baseLocal;
+            if (!RiderBaseLocalRotation.TryGetValue(id, out baseLocal))
+            {
+                baseLocal = model.localRotation;
+                RiderBaseLocalRotation[id] = baseLocal;
+            }
+            model.localRotation = baseLocal;
         }
 
         private static bool ShouldUseAthleticRidePose(Animator animator)
@@ -1550,9 +1568,13 @@ namespace TrickyLines
         /// Carve_Flow hunches the spine into a C-curve. The ride pose is built
         /// from the neutral humanoid rig instead: slight lean, soft knees, flat feet.
         /// </summary>
-        public static void ApplyAthleticRidePose(Animator animator)
+        public static void ApplyAthleticRidePose(Animator animator, Vector3 travelForward)
         {
             if (animator == null || !animator.isHuman || animator.avatar == null) return;
+
+            travelForward.y = 0f;
+            if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
+            travelForward.Normalize();
 
             HumanPoseHandler handler = new HumanPoseHandler(animator.avatar, animator.transform);
             HumanPose pose = new HumanPose();
@@ -1561,18 +1583,35 @@ namespace TrickyLines
             {
                 for (int i = 0; i < pose.muscles.Length; i++) pose.muscles[i] = 0f;
                 SetMuscle(pose, "Spine Front-Back", 0.25f);
-                SetMuscle(pose, "Chest Front-Back", 0.12f);
-                SetMuscle(pose, "Left Upper Leg Front-Back", 0.18f);
-                SetMuscle(pose, "Right Upper Leg Front-Back", 0.18f);
-                SetMuscle(pose, "Left Lower Leg Stretch", -0.30f);
-                SetMuscle(pose, "Right Lower Leg Stretch", -0.30f);
+                SetMuscle(pose, "Chest Front-Back", 0.10f);
+                SetMuscle(pose, "Left Upper Leg Front-Back", 0.16f);
+                SetMuscle(pose, "Right Upper Leg Front-Back", 0.16f);
+                SetMuscle(pose, "Left Lower Leg Stretch", -0.28f);
+                SetMuscle(pose, "Right Lower Leg Stretch", -0.28f);
                 SetMuscle(pose, "Left Foot Up-Down", 0f);
                 SetMuscle(pose, "Right Foot Up-Down", 0f);
-                SetMuscle(pose, "Left Arm Down-Up", -0.35f);
-                SetMuscle(pose, "Right Arm Down-Up", -0.35f);
-                SetMuscle(pose, "Left Forearm Stretch", -0.22f);
-                SetMuscle(pose, "Right Forearm Stretch", -0.22f);
+                SetMuscle(pose, "Left Arm Down-Up", -0.42f);
+                SetMuscle(pose, "Right Arm Down-Up", -0.42f);
+                SetMuscle(pose, "Left Arm Front-Back", 0.38f);
+                SetMuscle(pose, "Right Arm Front-Back", -0.38f);
+                SetMuscle(pose, "Left Forearm Stretch", -0.20f);
+                SetMuscle(pose, "Right Forearm Stretch", -0.20f);
+                SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
+                SetMuscle(pose, "Head Turn Left-Right", -0.55f);
+                SetMuscle(pose, "Head Nod Down-Up", -0.08f);
             }
+
+            // bodyRotation is in the animator root's space. Keep it upright and
+            // face the toe edge, angled slightly downhill. Lower the body only
+            // enough for the knee bend so the rider stays on the board.
+            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
+            if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
+            across.Normalize();
+            Vector3 face = (across + travelForward * 0.25f).normalized;
+            Quaternion worldFace = Quaternion.LookRotation(face, Vector3.up);
+            pose.bodyRotation = Quaternion.Inverse(animator.transform.rotation) * worldFace;
+            pose.bodyPosition.y -= 0.04f;
+
             handler.SetHumanPose(ref pose);
             handler.Dispose();
         }
@@ -1874,9 +1913,27 @@ namespace TrickyLines
             if (toe.sqrMagnitude < 0.0004f || !TryGetBindingToeDirection(board, out bindingToe)) return;
             if (Vector3.Dot(bindingToe, toe) < 0f)
             {
-                board.Rotate(Vector3.up, 180f, Space.World);
-                AttachBoardToFeet(animator, model, travelForward);
+                // World Y only. The board stays flat and pointed downhill.
+                board.Rotate(0f, 180f, 0f, Space.World);
+                PinBoardUnderFeet(animator, model);
             }
+        }
+
+        private static void PinBoardUnderFeet(Animator animator, Transform model)
+        {
+            Transform board = FindBoard(model);
+            Transform leftFoot = Bone(animator, model, HumanBodyBones.LeftFoot, "leftfoot");
+            Transform rightFoot = Bone(animator, model, HumanBodyBones.RightFoot, "rightfoot");
+            if (board == null || leftFoot == null || rightFoot == null) return;
+
+            Bounds localBounds;
+            if (!TryBoardLocalBounds(board, out localBounds)) return;
+
+            Vector3 mid = (leftFoot.position + rightFoot.position) * 0.5f;
+            Vector3 current = board.TransformPoint(localBounds.center);
+            Vector3 delta = mid - current;
+            delta.y = 0f;
+            board.position += delta;
         }
 
         private static Vector3 ToeEdgeDirection(Animator animator, Transform model, Vector3 travelForward)
@@ -1907,7 +1964,7 @@ namespace TrickyLines
             Renderer renderer = board.GetComponent<Renderer>();
             if (renderer == null) renderer = board.GetComponentInChildren<Renderer>(true);
             Mesh mesh = BoardMesh(board);
-            if (renderer == null || mesh == null || !mesh.isReadable) return false;
+            if (renderer == null || mesh == null) return false;
 
             int binding = -1;
             Material[] materials = renderer.sharedMaterials;
@@ -1994,52 +2051,6 @@ namespace TrickyLines
                 data.Dispose();
             }
             return verts != null && indices != null && indices.Length > 0;
-        }
-
-        private static void AimRideHeadAndArms(Animator animator, Vector3 travelForward)
-        {
-            if (animator == null || !animator.isHuman) return;
-
-            Vector3 across = Vector3.Cross(Vector3.up, travelForward);
-            if (across.sqrMagnitude < 0.0004f) return;
-            across.Normalize();
-
-            Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
-            Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
-            Transform leftHand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
-            Transform rightUpper = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
-            Transform rightLower = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
-            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
-            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
-
-            if (hips != null)
-            {
-                AimArm(leftUpper, leftLower, leftHand, hips.position + travelForward * 0.42f + across * 0.28f + Vector3.up * 0.05f);
-                AimArm(rightUpper, rightLower, rightHand, hips.position - travelForward * 0.38f + across * 0.22f + Vector3.up * 0.02f);
-            }
-
-            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
-            if (head == null) return;
-            Vector3 face;
-            if (!TryGetDrawnFaceDirection(animator, animator.transform, out face)) face = head.forward;
-            face.y = 0f;
-            if (face.sqrMagnitude < 0.0004f) return;
-            float yaw = Vector3.SignedAngle(face.normalized, travelForward, Vector3.up);
-            head.Rotate(Vector3.up, yaw, Space.World);
-        }
-
-        private static void AimArm(Transform upper, Transform lower, Transform hand, Vector3 target)
-        {
-            if (upper == null || hand == null) return;
-            Vector3 current = hand.position - upper.position;
-            Vector3 desired = target - upper.position;
-            if (current.sqrMagnitude < 0.0004f || desired.sqrMagnitude < 0.0004f) return;
-            upper.rotation = Quaternion.FromToRotation(current, desired) * upper.rotation;
-            if (lower == null) return;
-            Vector3 forearm = hand.position - lower.position;
-            Vector3 forearmDesired = target - lower.position;
-            if (forearm.sqrMagnitude < 0.0004f || forearmDesired.sqrMagnitude < 0.0004f) return;
-            lower.rotation = Quaternion.FromToRotation(forearm, forearmDesired) * lower.rotation;
         }
 
         private static Mesh BoardMesh(Transform board)
