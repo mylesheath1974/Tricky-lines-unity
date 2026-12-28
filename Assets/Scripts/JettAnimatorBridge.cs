@@ -1527,15 +1527,14 @@ namespace TrickyLines
             if (face.sqrMagnitude < 0.0004f) return;
             face.Normalize();
 
-            // The ride crouch faces across the board. Keep that side, and yaw the
-            // whole rider so the chest stays about 30 degrees off downhill. The
-            // chase camera sits 5.8 m behind Jett, so a wider angle still shows
-            // the outer lane's face. 30 degrees keeps forward.z above 0.5 and
-            // turns every start-line lane away from that camera.
+            // Every rider uses the same sideways crouch: chest across the board
+            // toward the rider's left and slightly downhill. Choosing the side
+            // from each rider's measured face let one group face the camera
+            // while the other showed its back.
             Vector3 across = Vector3.Cross(Vector3.up, travelForward);
             if (across.sqrMagnitude < 0.0004f) return;
             across.Normalize();
-            float side = Vector3.Dot(face, across) >= 0f ? 1f : -1f;
+            const float side = -1f;
             float stanceRadians = 30f * Mathf.Deg2Rad;
             Vector3 target = travelForward * Mathf.Cos(stanceRadians) + across * side * Mathf.Sin(stanceRadians);
             float yaw = Vector3.SignedAngle(face, target, Vector3.up);
@@ -1547,7 +1546,7 @@ namespace TrickyLines
 
         /// <summary>
         /// Front of the crouched rider. The hand midpoint sits in front of the
-        /// chest, so it corrects a shoulder cross product that points backward.
+        /// chest and stays consistent across the pack.
         /// </summary>
         public static bool TryGetStanceForward(Animator animator, Transform model, out Vector3 face)
         {
@@ -1565,17 +1564,19 @@ namespace TrickyLines
                 if (haveHands) hands.Normalize();
             }
 
-            Vector3 chest;
-            bool haveChest = TryGetChestForward(animator, model, out chest);
-            if (haveChest && haveHands && Vector3.Dot(chest, hands) < 0f) chest = -chest;
-            if (haveChest)
-            {
-                face = chest;
-                return true;
-            }
+            // The hand midpoint stays in front of the crouch on every rider.
+            // A shoulder cross product can point backward on one rider and
+            // forward on another, which turns those riders to opposite sides.
             if (haveHands)
             {
                 face = hands;
+                return true;
+            }
+
+            Vector3 chest;
+            if (TryGetChestForward(animator, model, out chest))
+            {
+                face = chest;
                 return true;
             }
             return TryGetDrawnFaceDirection(animator, model, out face);
