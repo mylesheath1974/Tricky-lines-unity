@@ -11,6 +11,9 @@ namespace TrickyLines
     {
         [Header("Meter")]
         public float meterMax = 100f;
+        // Sandbox only. The real mountain run will probably start at 0.
+        public float sandboxStartMeter = 50f;
+        public float boostMinMeter = 5f;
         public float plainJumpAirtime = 0.6f;
         public float plainJumpPoints = 3f;
         public float spin180Points = 6f;

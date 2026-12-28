@@ -48,6 +48,8 @@ namespace TrickyLines
                 EventSystem.current.SetSelectedGameObject(null);
             }
             EnsureBoostButton();
+            EnsureBoostLabel();
+            EnsureFillButton();
             if (player != null)
             {
                 player.OnTrickLanded += HandleTrickLanded;
@@ -56,6 +58,8 @@ namespace TrickyLines
             }
             if (uberSystem != null)
             {
+                uberSystem.OnSandboxHint += HandleSandboxHint;
+                uberSystem.OnUberReady += HandleUberReady;
                 uberSystem.OnUberStarted += name =>
                 {
                     if (!_arcadePopupsActive) ShowBanner($"UBER TRICK: {name}!", 2.2f);
@@ -110,9 +114,15 @@ namespace TrickyLines
             {
                 if (trickyFillImage != null)
                 {
-                    trickyFillImage.fillAmount = uberSystem.PendingNormalized;
+                    trickyFillImage.fillAmount = player.IsBoosting
+                        ? uberSystem.MeterNormalized
+                        : uberSystem.PendingNormalized;
                     float meter = uberSystem.MeterNormalized;
-                    if (meter >= 0.70f) trickyFillImage.color = new Color(0.95f, 0.22f, 0.18f, 0.95f);
+                    if (uberSystem.MeterFlash > 0f && Mathf.PingPong(Time.time * 10f, 1f) > 0.5f)
+                    {
+                        trickyFillImage.color = Color.white;
+                    }
+                    else if (meter >= 0.70f) trickyFillImage.color = new Color(0.95f, 0.22f, 0.18f, 0.95f);
                     else if (meter >= 0.40f) trickyFillImage.color = new Color(1f, 0.55f, 0.12f, 0.95f);
                     else trickyFillImage.color = new Color(0.95f, 0.86f, 0.18f, 0.95f);
                 }
@@ -125,10 +135,10 @@ namespace TrickyLines
                         trickyLettersText.text = lit >= 6 ? "★ TRICKY READY! ★" : TrickyLetters(lit);
                     }
                 }
-                if (uberButton != null && uberSystem.IsUberReady != _lastUberReady)
+                if (uberButton != null)
                 {
+                    uberButton.interactable = true;
                     _lastUberReady = uberSystem.IsUberReady;
-                    uberButton.interactable = _lastUberReady;
                 }
                 if (uberButtonBg != null)
                 {
@@ -175,6 +185,16 @@ namespace TrickyLines
             ShowBanner($"FINISH! #{rank}  |  {timeSec:0.0}s  |  SCORE {player.TotalScore:N0}", 10f);
         }
 
+        private void HandleSandboxHint(string msg)
+        {
+            ShowBanner(msg, 1.6f);
+        }
+
+        private void HandleUberReady()
+        {
+            ShowBanner("UBER READY  →  meter", 1.8f);
+        }
+
         private void ShowBanner(string msg, float duration)
         {
             if (trickBannerText != null) trickBannerText.text = msg;
@@ -198,6 +218,7 @@ namespace TrickyLines
         public void PressShoveLeft() { if (player != null) player.TriggerShove(-1); }
         public void PressShoveRight() { if (player != null) player.TriggerShove(1); }
         public void PressUberTrick() { if (uberSystem != null) uberSystem.TryTriggerUberTrick(); }
+        public void PressFillMeter() { if (uberSystem != null) uberSystem.FillMeterForSandbox(); }
 
         /// <summary>
         /// Builds the complete iPhone-ready HUD Canvas programmatically so the scene works out-of-the-box.
@@ -237,6 +258,7 @@ namespace TrickyLines
             hud.trickyFillImage = fillImg;
 
             hud.trickyLettersText = MakeLabel(barBgObj.transform, "TrickyLetters", "······", font, 24, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(380, 34), Color.white, TextAnchor.MiddleCenter);
+            MakeLabel(canvasObj.transform, "BoostMeterLabel", "BOOST", font, 22, new Vector2(1f, 1f), new Vector2(-36, -78), new Vector2(380, 28), new Color(1f, 0.86f, 0.2f), TextAnchor.MiddleRight);
 
             // Center-Top: Live Trick Banner
             hud.trickBannerText = MakeLabel(canvasObj.transform, "TrickBanner", "", font, 44, new Vector2(0.5f, 1f), new Vector2(0f, -155f), new Vector2(1100, 68), new Color(1f, 0.85f, 0.15f), TextAnchor.MiddleCenter);
@@ -305,6 +327,23 @@ namespace TrickyLines
             Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             MakeHoldButton(transform, "BtnBoost", "BOOST", font, new Vector2(1f, 0f), new Vector2(-54, 320), new Vector2(220, 72), new Color(0.95f, 0.55f, 0.08f, 0.86f), SetBoostHeld);
+        }
+
+        private void EnsureBoostLabel()
+        {
+            if (transform.Find("BoostMeterLabel") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeLabel(transform, "BoostMeterLabel", "BOOST", font, 22, new Vector2(1f, 1f), new Vector2(-36, -78), new Vector2(380, 28), new Color(1f, 0.86f, 0.2f), TextAnchor.MiddleRight);
+        }
+
+        private void EnsureFillButton()
+        {
+            if (!(Application.isEditor || Debug.isDebugBuild)) return;
+            if (transform.Find("BtnFillMeter") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeClickButton(transform, "BtnFillMeter", "FILL", font, new Vector2(1f, 0f), new Vector2(-300, 240), new Vector2(145, 64), new Color(0.2f, 0.75f, 0.35f, 0.88f), PressFillMeter);
         }
 
         private static Button MakeClickButton(Transform parent, string name, string label, Font font, Vector2 anchor, Vector2 offset, Vector2 dims, Color bg, UnityEngine.Events.UnityAction onClick)

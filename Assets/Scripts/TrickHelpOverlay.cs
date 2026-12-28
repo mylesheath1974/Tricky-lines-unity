@@ -42,17 +42,18 @@ namespace TrickyLines
             }
 
             GUI.color = new Color(0f, 0f, 0f, 0.62f);
-            GUI.DrawTexture(new Rect(12f, 100f, 520f, 250f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(12f, 100f, 560f, 290f), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            GUI.Label(new Rect(24f, 108f, 500f, 234f),
+            GUI.Label(new Rect(24f, 108f, 540f, 274f),
                 "CONTROLS  (H hides)\n" +
                 "A/D or arrows: carve on snow, spin in the air\n" +
                 "W/S or up/down: front flip / back flip in the air\n" +
                 "Space: ollie. Hold Space in the air to grab\n" +
                 "Space + Left/Right/Up/Down: Mute / Melon / Method / Stalefish\n" +
                 "Space with no direction: Indy. Tap Space again: Nose grab\n" +
-                "Shift or BOOST: spend the meter for speed\n" +
-                "E or UBER: Uber trick while the window is open\n" +
+                "Shift or BOOST: needs meter. Sandbox starts at 50%\n" +
+                "E or UBER: needs a full meter / open Uber window\n" +
+                "U or FILL: sandbox only, fills the meter and opens Uber\n" +
                 "Q: shove. F1: perf overlay",
                 _style);
         }

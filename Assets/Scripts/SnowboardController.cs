@@ -312,8 +312,12 @@ namespace TrickyLines
             float steer = _steerInput;
             float boostMul = _uberSystem != null ? _uberSystem.CurrentBoostMultiplier() : 1f;
 
-            float targetSpeed = maxCarveSpeed * boostMul;
-            if (boostMul > 1.01f) targetSpeed = Mathf.Min(boostMaxSpeed * boostMul, targetSpeed + 8f);
+            float targetSpeed = maxCarveSpeed;
+            if (boostMul > 1.01f)
+            {
+                // Boost has to beat carve speed so the MPH jump is obvious.
+                targetSpeed = Mathf.Max(maxCarveSpeed * boostMul, boostMaxSpeed);
+            }
             if (_raceFinished) targetSpeed = 8f;
 
             // Carving gently sheds a tiny bit of speed while building snappy lateral grip
@@ -878,7 +882,9 @@ namespace TrickyLines
                 var emission = snowSprayFX.emission;
                 bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f;
                 float carveIntensity = Mathf.Abs(_steerInput);
-                emission.rateOverTime = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
+                float spray = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
+                if (IsBoosting) spray = Mathf.Max(spray, 120f);
+                emission.rateOverTime = spray;
             }
 
             if (boostTrailFX != null)
