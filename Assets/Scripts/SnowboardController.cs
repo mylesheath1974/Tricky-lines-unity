@@ -197,6 +197,7 @@ namespace TrickyLines
         private float _grabHeldSeconds;
         private float _grabNameDelay;
         private bool _grabNameAnnounced;
+        private int _announcedGrabKind;
         private readonly Collider[] _railHits = new Collider[8];
 
         // Rail grind state
@@ -336,10 +337,10 @@ namespace TrickyLines
             if (_wipeoutTimer > 0f)
             {
                 _currentSpeed = Mathf.MoveTowards(_currentSpeed, 8f, 18f * Time.fixedDeltaTime);
-                Vector3 wipeVel = _rb.velocity;
+                Vector3 wipeVel = RiderPhysics.GetVelocity(_rb);
                 wipeVel.z = _currentSpeed;
                 wipeVel.x = Mathf.MoveTowards(wipeVel.x, 0f, 20f * Time.fixedDeltaTime);
-                _rb.velocity = wipeVel;
+                RiderPhysics.SetVelocity(_rb, wipeVel);
                 CheckGround();
                 return;
             }
@@ -368,7 +369,7 @@ namespace TrickyLines
             float carveDrag = Mathf.Abs(steer) * 2.5f;
             _currentSpeed = Mathf.MoveTowards(_currentSpeed, targetSpeed - carveDrag, acceleration * Time.fixedDeltaTime);
 
-            Vector3 vel = _rb.velocity;
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
             vel.z = _currentSpeed;
             float targetLateral = steer * carveTurnSpeed;
             float lateralSmooth = _isGrounded ? 0.20f : 0.32f;
@@ -398,7 +399,7 @@ namespace TrickyLines
                 TrySnapToNearbyRail();
             }
 
-            _rb.velocity = vel;
+            RiderPhysics.SetVelocity(_rb, vel);
         }
 
         private void SampleInput()
@@ -523,6 +524,7 @@ namespace TrickyLines
 
         private void RecoverIfOffCourse()
         {
+            if (_ragdoll != null && _ragdoll.PoseLocked) return;
             Vector3 pos = transform.position;
             bool off = pos.y < -2f || pos.z < -30f || pos.z > 1210f || Mathf.Abs(pos.x) > 30f;
             if (!off) return;
@@ -539,8 +541,11 @@ namespace TrickyLines
             {
                 _rb.position = pos;
                 _rb.rotation = Quaternion.identity;
-                _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
-                _rb.angularVelocity = Vector3.zero;
+                if (!_rb.isKinematic)
+                {
+                    RiderPhysics.SetVelocity(_rb, new Vector3(0f, 0f, baseDownhillSpeed));
+                    _rb.angularVelocity = Vector3.zero;
+                }
             }
             _currentSpeed = baseDownhillSpeed;
             _isGrounded = true;
@@ -591,14 +596,60 @@ namespace TrickyLines
 
         public RiderCrashType ClassifyCrash(bool obstacle, bool shove)
         {
-            float yaw = 0f;
+            Vector3 travel = CarveTravelDirection;
+            Vector3 boardForward = transform.forward;
+            if (riderVisualRoot != null)
+            {
+                Transform board = riderVisualRoot.Find("Board");
+                if (board == null)
+                {
+                    Renderer[] renderers = riderVisualRoot.GetComponentsInChildren<Renderer>();
+                    for (int i = 0; i < renderers.Length; i++)
+                    {
+                        if (renderers[i] != null && renderers[i].name.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            board = renderers[i].transform;
+                            break;
+                        }
+                    }
+                }
+                if (board != null) boardForward = BoardLengthDirection(board, travel);
+            }
+            float yaw = Vector3.SignedAngle(travel, boardForward, Vector3.up);
+            if (yaw > 90f) yaw -= 180f;
+            if (yaw < -90f) yaw += 180f;
+            Transform body = riderVisualRoot != null ? riderVisualRoot : transform;
+            float pitch = Vector3.SignedAngle(Vector3.up, body.up, body.right);
+            float roll = Mathf.Abs(Vector3.SignedAngle(Vector3.up, body.up, body.forward));
             if (_riderAnimator != null)
             {
-                yaw = Vector3.SignedAngle(transform.forward, CarveTravelDirection, Vector3.up);
+                Transform hips = _riderAnimator.GetBoneTransform(HumanBodyBones.Hips);
+                Transform head = _riderAnimator.GetBoneTransform(HumanBodyBones.Head);
+                if (hips != null && head != null)
+                {
+                    Vector3 torso = head.position - hips.position;
+                    pitch = Vector3.SignedAngle(Vector3.up, torso, body.right);
+                    roll = Vector3.Angle(Vector3.up, torso);
+                }
             }
-            float pitch = Vector3.SignedAngle(Vector3.up, transform.up, transform.right);
-            float roll = Mathf.Abs(Vector3.SignedAngle(Vector3.up, transform.up, transform.forward));
             return RiderRagdoll.Classify(RiderPhysics.GetVelocity(_rb), yaw, pitch, roll, obstacle, shove, IsAirborne || _airTime > 0.05f);
+        }
+
+        private static Vector3 BoardLengthDirection(Transform board, Vector3 travel)
+        {
+            Renderer renderer = board.GetComponent<Renderer>();
+            if (renderer == null) renderer = board.GetComponentInChildren<Renderer>();
+            if (renderer == null) return board.forward;
+            Vector3 size = renderer.localBounds.size;
+            int axis = 0;
+            if (Mathf.Abs(size.y) > Mathf.Abs(size.x) && Mathf.Abs(size.y) >= Mathf.Abs(size.z)) axis = 1;
+            else if (Mathf.Abs(size.z) > Mathf.Abs(size.x) && Mathf.Abs(size.z) >= Mathf.Abs(size.y)) axis = 2;
+            Vector3 local = axis == 0 ? Vector3.right : axis == 1 ? Vector3.up : Vector3.forward;
+            Vector3 world = renderer.transform.TransformDirection(local);
+            world.y = 0f;
+            if (world.sqrMagnitude < 0.0004f) return travel;
+            world.Normalize();
+            return world;
         }
 
         public void SetDemoUberPressed()
@@ -860,6 +911,8 @@ namespace TrickyLines
                         {
                             _grabKind = 6;
                             _activeGrabName = "NOSE GRAB";
+                            _grabNameAnnounced = true;
+                            _announcedGrabKind = 6;
                             OnGrabStarted?.Invoke(_activeGrabName);
                             _noseTapWindow = 0f;
                             _grabFromFreshAirPress = false;
@@ -923,9 +976,9 @@ namespace TrickyLines
             float chargeT = Mathf.Clamp01(charge / jumpChargeTime);
             float jumpImpulse = (jumpTune.ollieLaunchSpeed + jumpTune.ollieChargeBonus * chargeT) * kickerBonus;
 
-            Vector3 vel = _rb.velocity;
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
             vel.y = jumpImpulse;
-            _rb.velocity = vel;
+            RiderPhysics.SetVelocity(_rb, vel);
 
             _isGrounded = false;
             _coyoteTimer = 0f;
@@ -1057,7 +1110,7 @@ namespace TrickyLines
 
         private void TrySnapToNearbyRail()
         {
-            if (_railCooldown > 0f || _rb.velocity.y > 4f) return;
+            if (_railCooldown > 0f || RiderPhysics.GetVelocity(_rb).y > 4f) return;
 
             int hitCount = Physics.OverlapSphereNonAlloc(transform.position, railSnapRadius, _railHits);
             for (int i = 0; i < hitCount; i++)
@@ -1079,7 +1132,7 @@ namespace TrickyLines
             _grindDuration = 0f;
             OnGrindStarted?.Invoke();
             _rb.useGravity = false;
-            _rb.velocity = Vector3.zero;
+            RiderPhysics.SetVelocity(_rb, Vector3.zero);
             if (riderVisualRoot != null)
             {
                 riderVisualRoot.localRotation = HasJettAnimator()
@@ -1140,7 +1193,7 @@ namespace TrickyLines
             _activeRail = null;
             _railCooldown = 0.6f;
             _rb.useGravity = true;
-            _rb.velocity = new Vector3(0f, clean ? 5f : 1f, grindSpeed);
+            RiderPhysics.SetVelocity(_rb, new Vector3(0f, clean ? 5f : 1f, grindSpeed));
 
             if (riderVisualRoot != null) riderVisualRoot.localRotation = Quaternion.identity;
 
@@ -1202,7 +1255,7 @@ namespace TrickyLines
             _carveBankDegrees = Mathf.SmoothDamp(_carveBankDegrees, targetBank, ref _carveBankRate, 0.14f, Mathf.Infinity, dt);
 
             float targetNose = 0f;
-            if (IsAirborne && _rb != null && _rb.velocity.y > 0.35f) targetNose = 12f;
+            if (IsAirborne && _rb != null && RiderPhysics.GetVelocity(_rb).y > 0.35f) targetNose = 12f;
             _airNosePitchDegrees = Mathf.MoveTowards(_airNosePitchDegrees, targetNose, 48f * dt);
         }
 
@@ -1385,10 +1438,10 @@ namespace TrickyLines
             transform.position = pos;
             if (_rb != null) _rb.position = pos;
 
-            Vector3 vel = _rb.velocity;
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
             vel.y = launch;
             vel.z = _currentSpeed;
-            _rb.velocity = vel;
+            RiderPhysics.SetVelocity(_rb, vel);
 
             _pendingKicker = null;
             _isGrounded = false;
@@ -1418,16 +1471,22 @@ namespace TrickyLines
         {
             _isGrabbing = true;
             SelectGrabFromInput();
-            _grabNameDelay = 0.08f;
+            _grabNameDelay = 0.34f;
             _grabNameAnnounced = false;
+            _announcedGrabKind = 0;
         }
 
         private void AnnounceGrabWhenNamed()
         {
-            if (!_isGrabbing || _grabNameAnnounced) return;
+            if (!_isGrabbing) return;
             _grabNameDelay -= Time.deltaTime;
             if (_grabNameDelay > 0f) return;
+            // Neutral Indy waits until the direction window closes. A later
+            // Mute, Nose, or Method must be the name that actually shows.
+            if (_grabKind == 1 && _grabHeldSeconds < 0.34f) return;
+            if (_grabNameAnnounced && _announcedGrabKind == _grabKind) return;
             _grabNameAnnounced = true;
+            _announcedGrabKind = _grabKind;
             OnGrabStarted?.Invoke(_activeGrabName);
         }
 
@@ -1462,6 +1521,11 @@ namespace TrickyLines
             if (kind == _grabKind && _isGrabbing) return;
             _grabKind = kind;
             _activeGrabName = name;
+            if (_isGrabbing && _announcedGrabKind != kind)
+            {
+                _grabNameAnnounced = false;
+                _grabNameDelay = 0.08f;
+            }
         }
 
         private void LatchGrabDirection()
@@ -1581,7 +1645,7 @@ namespace TrickyLines
             _predictedAirtime = 0.4f;
             if (_rb == null) return;
             float height = Mathf.Max(0.05f, transform.position.y - 0.02f);
-            float vy = _rb.velocity.y;
+            float vy = RiderPhysics.GetVelocity(_rb).y;
             float g = 9.81f + extraGravity * _gravityScale;
             // Solve y + vy t - 0.5 g t^2 = 0
             float disc = vy * vy + 2f * g * height;

@@ -151,9 +151,9 @@ namespace TrickyLines
             if (other.CompareTag("Kicker") && _rb != null)
             {
                 KickerLaunch kicker = other.GetComponent<KickerLaunch>();
-                Vector3 v = _rb.velocity;
+                Vector3 v = RiderPhysics.GetVelocity(_rb);
                 v.y = kicker != null ? kicker.launchSpeed : 16f;
-                _rb.velocity = v;
+                RiderPhysics.SetVelocity(_rb, v);
                 if (kicker != null && transform.position.y < kicker.lipHeight)
                 {
                     Vector3 pos = transform.position;

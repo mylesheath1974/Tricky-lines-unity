@@ -6,7 +6,7 @@ namespace TrickyLines
     /// Smooth arcade chase camera that swings around and zooms in during 0.35x Uber Tricks.
     /// Lives in its own script file so Unity 2022.3 can serialize the Main Camera component.
     /// </summary>
-    [DefaultExecutionOrder(0)]
+    [DefaultExecutionOrder(400)]
     public class UberCameraRig : MonoBehaviour
     {
         public Transform target;
@@ -107,8 +107,8 @@ namespace TrickyLines
                 }
                 if (airborne && (ragdoll == null || !ragdoll.PoseLocked))
                 {
-                    // Stay close and look at the rider so a high ollie stays in frame.
-                    desiredPos = target.position + new Vector3(0f, 1.8f, -4.2f) + _juiceOffset * 0.35f;
+                    // Stay close and look at the rider so a spin stays centered.
+                    desiredPos = target.position + new Vector3(0f, 1.8f, -4.6f) + _juiceOffset * 0.35f;
                 }
                 if (!_hasSnapped)
                 {
@@ -127,7 +127,7 @@ namespace TrickyLines
                         Time.deltaTime);
                 }
 
-                Vector3 lookPoint = airborne ? follow + Vector3.up * 1.05f : follow + lookAheadOffset;
+                Vector3 lookPoint = airborne ? follow + Vector3.up * 0.85f : follow + lookAheadOffset;
                 if (ragdoll != null && ragdoll.PoseLocked) lookPoint = follow + Vector3.up * 0.4f;
                 transform.LookAt(lookPoint);
                 if (Mathf.Abs(_juicePitch) > 0.01f)

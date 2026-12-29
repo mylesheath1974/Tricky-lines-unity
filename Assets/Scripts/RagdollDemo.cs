@@ -61,7 +61,9 @@ namespace TrickyLines
             yield return TypedStep("OBSTACLE HIT", RiderCrashType.ObstacleHit, 0f, 0f, 0f, true, false);
             yield return TypedStep("SHOVE", RiderCrashType.Shove, 0f, 0f, 0f, false, true);
 
-            yield return RivalCrash();
+            yield return RivalCrash("Blaze");
+            yield return RivalCrash("Vex");
+            yield return RivalCrash("Torque");
             yield return ThreeCrash();
 
             Write("RAGDOLL DONE pass=" + _passes + " fail=" + _fails);
@@ -75,31 +77,47 @@ namespace TrickyLines
             if (carve) _player.SetDemoInput(1f, 0f, false, false, false);
             yield return Wait(0.35f);
             _player.SetDemoInput(0f, 0f, false, false, false);
-            RiderCrashType chosen = carve ? RiderCrashType.HeelCatch : _player.ClassifyCrash(false, false);
+            if (carve) TwistBoard(-42f);
+            RiderCrashType chosen = _player.ClassifyCrash(false, false);
             _player.ForceCrash(chosen);
-            yield return Watch(label, chosen, _player.Ragdoll);
+            yield return Watch(label, expected, _player.Ragdoll);
         }
 
         private IEnumerator TypedStep(string label, RiderCrashType expected, float yaw, float pitch, float roll, bool obstacle, bool shove)
         {
             ResetPlayer();
             yield return Wait(0.35f);
-            _player.transform.rotation = Quaternion.Euler(pitch, yaw, roll);
-            if (_player.GetComponent<Rigidbody>() != null)
+            if (expected == RiderCrashType.ShortLanding || expected == RiderCrashType.NoseDive)
             {
-                Rigidbody body = _player.GetComponent<Rigidbody>();
-                body.rotation = _player.transform.rotation;
+                _player.ExecuteJump(1.1f);
+                yield return Wait(0.35f);
             }
-            RiderCrashType chosen = RiderRagdoll.Classify(
-                new Vector3(0f, pitch < -5f ? -2f : 0f, 22f),
-                yaw,
-                pitch,
-                Mathf.Abs(roll),
-                obstacle,
-                shove,
-                expected == RiderCrashType.ShortLanding || expected == RiderCrashType.NoseDive);
-            _player.ForceCrash(chosen);
+            TwistBoard(yaw);
+            TipRider(pitch, roll);
+            RiderCrashType chosen = _player.ClassifyCrash(obstacle, shove);
+            if (shove)
+            {
+                RagdollShoveHandler handler = _player.GetComponent<RagdollShoveHandler>();
+                if (handler != null) handler.ReceiveKnockdown(new Vector3(8f, 2f, 1f));
+            }
+            else
+            {
+                _player.ForceCrash(chosen);
+            }
             yield return Watch(label, expected, _player.Ragdoll);
+        }
+
+        private void TwistBoard(float yawDegrees)
+        {
+            if (_player == null || _player.riderVisualRoot == null) return;
+            _player.riderVisualRoot.Rotate(0f, yawDegrees, 0f, Space.World);
+        }
+
+        private void TipRider(float pitch, float roll)
+        {
+            if (_player == null) return;
+            Transform body = _player.riderVisualRoot != null ? _player.riderVisualRoot : _player.transform;
+            body.rotation = Quaternion.Euler(pitch, body.eulerAngles.y, roll);
         }
 
         private IEnumerator BigAirBadLanding()
@@ -108,7 +126,9 @@ namespace TrickyLines
             yield return Wait(0.3f);
             _player.ExecuteJump(1.4f);
             yield return Wait(0.45f);
-            _player.ForceCrash(RiderCrashType.ShortLanding);
+            TipRider(-32f, 48f);
+            RiderCrashType chosen = _player.ClassifyCrash(false, false);
+            _player.ForceCrash(chosen);
             yield return Watch("BIG AIR BAD LANDING", RiderCrashType.ShortLanding, _player.Ragdoll);
         }
 
@@ -125,7 +145,8 @@ namespace TrickyLines
         {
             ResetPlayer();
             yield return Wait(0.3f);
-            _player.ForceCrash(RiderCrashType.ObstacleHit);
+            RiderCrashType chosen = _player.ClassifyCrash(true, false);
+            _player.StartRagdoll(chosen, -_player.transform.forward * 8f, 18f);
             yield return Watch("OBSTACLE HIT RUN", RiderCrashType.ObstacleHit, _player.Ragdoll);
         }
 
@@ -158,20 +179,22 @@ namespace TrickyLines
             yield return Shot("CLEANFLIP");
         }
 
-        private IEnumerator RivalCrash()
+        private IEnumerator RivalCrash(string rivalName)
         {
-            PackRivalAI rival = FirstRival();
+            PackRivalAI rival = FindRival(rivalName);
             if (rival == null)
             {
-                Log("RIVAL CRASH", false, "no rival");
+                Log(rivalName.ToUpperInvariant() + " CRASH", false, "no rival");
                 yield break;
             }
+            PlaceNearPlayer(rival.transform, rivalName == "Vex" ? -2.4f : 2.4f);
+            yield return Wait(0.2f);
             RiderRagdoll ragdoll = RiderRagdoll.Ensure(rival.gameObject);
-            ragdoll.BeginCrash(RiderCrashType.ToeCatch, Vector3.zero, 12f);
+            ragdoll.BeginCrash(RiderCrashType.ToeCatch, rival.transform.right * 3f, 14f);
             UberCameraRig rig = FindObjectOfType<UberCameraRig>();
             Transform old = rig != null ? rig.target : null;
             if (rig != null) rig.target = rival.transform;
-            yield return Watch("RIVAL CRASH", RiderCrashType.ToeCatch, ragdoll);
+            yield return Watch(rivalName.ToUpperInvariant() + " CRASH", RiderCrashType.ToeCatch, ragdoll);
             if (rig != null && old != null) rig.target = old;
         }
 
@@ -179,17 +202,40 @@ namespace TrickyLines
         {
             ResetPlayer();
             yield return Wait(0.25f);
-            _player.ForceCrash(RiderCrashType.HeelCatch);
-            int started = 1;
-            for (int i = 0; i < PackRivalAI.ActiveRivals.Count && started < 3; i++)
+            int started = 0;
+            PackRivalAI left = FindRival("Nova");
+            PackRivalAI right = FindRival("Kira");
+            if (left != null) PlaceNearPlayer(left.transform, -2.2f);
+            if (right != null) PlaceNearPlayer(right.transform, 2.2f);
+            yield return Wait(0.15f);
+            TwistBoard(-40f);
+            _player.ForceCrash(_player.ClassifyCrash(false, false));
+            started++;
+            if (left != null)
             {
-                PackRivalAI rival = PackRivalAI.ActiveRivals[i];
-                if (rival == null) continue;
-                RiderRagdoll.Ensure(rival.gameObject).BeginCrash(RiderCrashType.Shove, Vector3.right * 4f, 9f);
+                RiderRagdoll.Ensure(left.gameObject).BeginCrash(RiderCrashType.Shove, Vector3.right * 4f, 9f);
+                started++;
+            }
+            if (right != null)
+            {
+                RiderRagdoll.Ensure(right.gameObject).BeginCrash(RiderCrashType.HeelCatch, -Vector3.right * 3f, 11f);
                 started++;
             }
             yield return Watch("THREE CRASH", RiderCrashType.HeelCatch, _player.Ragdoll);
             Log("THREE CRASH COUNT", started == 3, "started=" + started);
+        }
+
+        private void PlaceNearPlayer(Transform rider, float xOffset)
+        {
+            if (rider == null || _player == null) return;
+            Vector3 pos = _player.transform.position + new Vector3(xOffset, 0f, 3.5f);
+            rider.position = pos;
+            Rigidbody body = rider.GetComponent<Rigidbody>();
+            if (body != null)
+            {
+                body.position = pos;
+                RiderPhysics.SetVelocity(body, RiderPhysics.GetVelocity(_player.GetComponent<Rigidbody>()));
+            }
         }
 
         private IEnumerator Watch(string label, RiderCrashType expected, RiderRagdoll ragdoll)
@@ -219,9 +265,13 @@ namespace TrickyLines
                 && ragdoll.MaxJointSeparation < 0.08f
                 && ragdoll.LowestBoneAboveSnow > -0.15f
                 && !ragdoll.SawNaN
-                && ragdoll.BoardToBoot < 0.55f
+                && ragdoll.BoardToBoot < 0.22f
                 && ragdoll.LastFirstFrameJump < 0.1f
-                && ragdoll.Recovered;
+                && ragdoll.PeakHeightGain < 6f
+                && ragdoll.MaxTorsoTipDegrees > 28f
+                && ragdoll.LastRecoverSeconds > 1.1f
+                && ragdoll.Recovered
+                && minFps >= 28f;
             string detail = "chosen=" + (ragdoll != null ? ragdoll.CrashType.ToString() : "none")
                 + " expected=" + expected
                 + " impact=" + (ragdoll != null ? ragdoll.PeakImpact.ToString("0.0") : "0")
@@ -234,6 +284,8 @@ namespace TrickyLines
                 + " low=" + (ragdoll != null ? ragdoll.LowestBoneAboveSnow.ToString("0.00") : "0")
                 + " board=" + (ragdoll != null ? ragdoll.BoardToBoot.ToString("0.00") : "0")
                 + " jump=" + (ragdoll != null ? ragdoll.LastFirstFrameJump.ToString("0.000") : "0")
+                + " rise=" + (ragdoll != null ? ragdoll.PeakHeightGain.ToString("0.00") : "0")
+                + " tip=" + (ragdoll != null ? ragdoll.MaxTorsoTipDegrees.ToString("0.0") : "0")
                 + " nan=" + (ragdoll != null && ragdoll.SawNaN);
             Log(label, pass, detail);
         }
@@ -251,9 +303,14 @@ namespace TrickyLines
             _player.SetDemoDriving(true);
         }
 
-        private static PackRivalAI FirstRival()
+        private static PackRivalAI FindRival(string rivalName)
         {
-            return PackRivalAI.ActiveRivals.Count > 0 ? PackRivalAI.ActiveRivals[0] : null;
+            for (int i = 0; i < PackRivalAI.ActiveRivals.Count; i++)
+            {
+                PackRivalAI rival = PackRivalAI.ActiveRivals[i];
+                if (rival != null && rival.rivalName == rivalName) return rival;
+            }
+            return null;
         }
 
         private IEnumerator Wait(float seconds)

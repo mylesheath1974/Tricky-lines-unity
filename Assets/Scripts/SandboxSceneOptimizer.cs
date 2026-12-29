@@ -73,31 +73,45 @@ namespace TrickyLines
                 if (_kickerArches[i] == null) continue;
                 GameObject go = _kickerArches[i].gameObject;
                 if (go == null) continue;
-                Transform beam = go.transform.Find("ArchBeam");
-                if (beam != null && beam.position.y < 18f)
-                {
-                    Vector3 p = beam.position;
-                    float lift = 18f - p.y;
-                    beam.position = p + Vector3.up * lift;
-                    Transform accent = go.transform.Find("ArchAccentBeam");
-                    if (accent != null) accent.position += Vector3.up * lift;
-                }
+                LiftGatePart(go.transform, "ArchBeam", 18f);
+                LiftGatePart(go.transform, "ArchAccentBeam", 18.5f);
+                LiftNamedChildren(go.transform, "ArchBrace", 17.2f);
 
                 Renderer[] renderers = go.GetComponentsInChildren<Renderer>();
                 if (_player == null || cam == null) return;
                 Vector3 rider = _player.position + Vector3.up * 1.1f;
                 Vector3 camPos = cam.transform.position;
+                Vector3 view = rider - camPos;
+                float viewLen = view.magnitude;
+                Vector3 viewDir = viewLen > 0.001f ? view / viewLen : Vector3.forward;
                 for (int r = 0; r < renderers.Length; r++)
                 {
                     Renderer renderer = renderers[r];
                     if (renderer == null) continue;
                     Vector3 closest = renderer.bounds.ClosestPoint(Vector3.Lerp(camPos, rider, 0.55f));
-                    float along = Vector3.Dot(closest - camPos, (rider - camPos).normalized);
-                    bool between = along > 0.4f && along < Vector3.Distance(camPos, rider) - 0.3f
-                        && renderer.bounds.SqrDistance(Vector3.Lerp(camPos, rider, 0.5f)) < 2.2f;
-                    renderer.enabled = !between || renderer.name.IndexOf("Pillar", System.StringComparison.Ordinal) >= 0
-                        || renderer.name.IndexOf("Post", System.StringComparison.Ordinal) >= 0;
+                    float along = Vector3.Dot(closest - camPos, viewDir);
+                    bool between = along > 0.2f && along < viewLen - 0.15f
+                        && renderer.bounds.SqrDistance(Vector3.Lerp(camPos, rider, 0.5f)) < 4.5f;
+                    renderer.enabled = !between;
                 }
+            }
+        }
+
+        private static void LiftGatePart(Transform root, string childName, float minY)
+        {
+            Transform part = root.Find(childName);
+            if (part == null || part.position.y >= minY) return;
+            part.position += Vector3.up * (minY - part.position.y);
+        }
+
+        private static void LiftNamedChildren(Transform root, string childName, float minY)
+        {
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child == null || child.name != childName) continue;
+                if (child.position.y >= minY) continue;
+                child.position += Vector3.up * (minY - child.position.y);
             }
         }
 

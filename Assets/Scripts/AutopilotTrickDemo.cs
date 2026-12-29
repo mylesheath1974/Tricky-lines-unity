@@ -227,7 +227,14 @@ namespace TrickyLines
             _label = label;
             _trickSlowMo = true;
             RespawnForTrick();
-            yield return WaitGrounded(0.5f);
+            yield return WaitGrounded(1.2f);
+            if (_player.IsAirborne || !_player.IsGrounded)
+            {
+                RespawnForTrick();
+                yield return WaitGrounded(1.2f);
+            }
+            _player.SetDemoInput(0f, 0f, false, false, false);
+            yield return Pause(0.12f);
             bool wiped = false;
             _player.OnWipeout += HandleWipe;
             void HandleWipe(string _) { wiped = true; }
@@ -246,7 +253,7 @@ namespace TrickyLines
             }
             bool shot = false;
             float peakPitch = 0f;
-            float flipUntil = Time.time + 0.16f;
+            float flipUntil = Time.time + 0.22f;
             while (_player.IsAirborne && _player.PredictedAirtime > 0.12f)
             {
                 bool holdFlip = Time.time < flipUntil;
@@ -316,14 +323,14 @@ namespace TrickyLines
             _player.OnWipeout -= HandleWipe;
             _trickSlowMo = false;
 
-            float dist = JettAnimatorBridge.LastGrabHandDistance;
+            float dist = JettAnimatorBridge.PeakGrabHandDistance;
             bool bootsOk = BootsLocked();
             bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && bootsOk
                 && !wiped && kind == requested && _player.IsGrounded
                 && peakYaw < 45f && peakPitch < 45f;
             LogResult(label, pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000")
-                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
-                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.PeakLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.PeakRightBootToBoard.ToString("0.000")
                 + " yaw=" + peakYaw.ToString("0.0") + " pitch=" + peakPitch.ToString("0.0")
                 + " grounded=" + _player.IsGrounded + " wipeout=" + wiped);
             EndStepSlowMo();
@@ -373,13 +380,13 @@ namespace TrickyLines
             yield return WaitGroundedUnscaled(8f);
             if (_player.IsGrounded) yield return Shot("NOSEGRAB_land");
             _trickSlowMo = false;
-            float dist = JettAnimatorBridge.LastGrabHandDistance;
+            float dist = JettAnimatorBridge.PeakGrabHandDistance;
             string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
             bool pass = kind == "NOSE" && dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters
                 && BootsLocked() && _player.IsGrounded && shot;
             LogResult("NOSE GRAB", pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000")
-                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
-                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.PeakLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.PeakRightBootToBoard.ToString("0.000")
                 + " grounded=" + _player.IsGrounded);
             EndStepSlowMo();
         }
@@ -486,7 +493,7 @@ namespace TrickyLines
             yield return WaitGroundedUnscaled(8f);
             if (_player.IsGrounded) yield return Shot(label.Replace(" ", "") + "_land");
             _trickSlowMo = false;
-            float dist = JettAnimatorBridge.LastGrabHandDistance;
+            float dist = JettAnimatorBridge.PeakGrabHandDistance;
             string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
             float landedPitch = _player.LastLandedPitchDegrees;
             bool rotated = spinDegrees > 0
@@ -496,8 +503,8 @@ namespace TrickyLines
                 && kind == expected && rotated && _player.IsGrounded && !_player.LastLandedWipeout;
             LogResult(label, pass, "kind=" + kind + " deg=" + Mathf.RoundToInt(spinDegrees > 0 ? peakYaw : landedPitch)
                 + " handToBoard=" + dist.ToString("0.000")
-                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
-                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.PeakLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.PeakRightBootToBoard.ToString("0.000")
                 + " grounded=" + _player.IsGrounded);
             EndStepSlowMo();
         }
@@ -610,7 +617,9 @@ namespace TrickyLines
 
         private void ApplySlowMo()
         {
+            bool crashSlow = _player != null && _player.Ragdoll != null && _player.Ragdoll.PoseLocked;
             bool want = (_slowMo || _trickSlowMo) && _player != null && _player.IsAirborne;
+            if (crashSlow) return;
             if (want) TrickyTime.Apply(0.35f);
             else if (!_slowMo && Time.timeScale < 0.99f) TrickyTime.RestoreGameplay();
         }
@@ -679,10 +688,10 @@ namespace TrickyLines
 
         private static bool BootsLocked()
         {
-            return JettAnimatorBridge.LastLeftBootToBoard >= 0f
-                && JettAnimatorBridge.LastLeftBootToBoard < JettAnimatorBridge.BootLockPassMeters
-                && JettAnimatorBridge.LastRightBootToBoard >= 0f
-                && JettAnimatorBridge.LastRightBootToBoard < JettAnimatorBridge.BootLockPassMeters;
+            return JettAnimatorBridge.PeakLeftBootToBoard >= 0f
+                && JettAnimatorBridge.PeakLeftBootToBoard < JettAnimatorBridge.BootLockPassMeters
+                && JettAnimatorBridge.PeakRightBootToBoard >= 0f
+                && JettAnimatorBridge.PeakRightBootToBoard < JettAnimatorBridge.BootLockPassMeters;
         }
 
         private IEnumerator Pause(float seconds)
