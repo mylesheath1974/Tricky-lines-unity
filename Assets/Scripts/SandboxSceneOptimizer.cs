@@ -72,6 +72,7 @@ namespace TrickyLines
             {
                 if (_kickerArches[i] == null) continue;
                 GameObject go = _kickerArches[i].gameObject;
+                if (go == null) continue;
                 Transform beam = go.transform.Find("ArchBeam");
                 if (beam != null && beam.position.y < 18f)
                 {
@@ -83,6 +84,7 @@ namespace TrickyLines
                 }
 
                 Renderer[] renderers = go.GetComponentsInChildren<Renderer>();
+                if (_player == null || cam == null) return;
                 Vector3 rider = _player.position + Vector3.up * 1.1f;
                 Vector3 camPos = cam.transform.position;
                 for (int r = 0; r < renderers.Length; r++)
