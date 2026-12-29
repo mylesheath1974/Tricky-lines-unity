@@ -45,6 +45,7 @@ namespace TrickyLines
         {
             _rb = GetComponent<Rigidbody>();
             _shoveHandler = GetComponent<RagdollShoveHandler>();
+            RiderRagdoll.Ensure(gameObject);
             BindVisualRoot();
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
@@ -78,11 +79,19 @@ namespace TrickyLines
             float dx = _targetLaneX - transform.position.x;
             float steerX = Mathf.Clamp(dx * 1.4f, -12f, 12f);
 
-            Vector3 vel = _rb.velocity;
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
             vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
             vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
-            _rb.velocity = vel;
+            RiderPhysics.SetVelocity(_rb, vel);
             _visualSteerX = steerX;
+        }
+
+        public void NotifyRagdollRecovered(float speed)
+        {
+            if (_rb == null) return;
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
+            vel.z = Mathf.Max(vel.z, speed);
+            RiderPhysics.SetVelocity(_rb, vel);
         }
 
         private void LateUpdate()

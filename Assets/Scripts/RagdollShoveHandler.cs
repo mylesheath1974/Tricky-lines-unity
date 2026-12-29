@@ -17,10 +17,11 @@ namespace TrickyLines
         public float knockdownDuration = 2.1f;
         public Transform visualRoot;
 
-        public bool IsKnockedDown => _isKnockedDown;
+        public bool IsKnockedDown => _isKnockedDown || (_ragdoll != null && _ragdoll.PoseLocked);
         public event System.Action OnKnockedDown;
 
         private Rigidbody _rb;
+        private RiderRagdoll _ragdoll;
         private float _lastShoveTime = -10f;
         private bool _isKnockedDown;
         private bool _isInvulnerable;
@@ -28,6 +29,7 @@ namespace TrickyLines
         private void Awake()
         {
             _rb = GetComponent<Rigidbody>();
+            _ragdoll = RiderRagdoll.Ensure(gameObject);
         }
 
         /// <summary>
@@ -73,39 +75,22 @@ namespace TrickyLines
 
         public void ReceiveKnockdown(Vector3 impulse)
         {
-            if (_isKnockedDown || _isInvulnerable) return;
-            StartCoroutine(KnockdownRoutine(impulse));
-        }
-
-        private IEnumerator KnockdownRoutine(Vector3 impulse)
-        {
+            if (IsKnockedDown || _isInvulnerable) return;
+            if (_ragdoll == null) _ragdoll = RiderRagdoll.Ensure(gameObject);
             _isKnockedDown = true;
             OnKnockedDown?.Invoke();
+            if (_ragdoll != null) _ragdoll.BeginCrash(RiderCrashType.Shove, impulse, impulse.magnitude);
+            StartCoroutine(ClearKnockdownWhenRecovered());
+        }
 
-            if (_rb != null)
+        private IEnumerator ClearKnockdownWhenRecovered()
+        {
+            float timeout = 5f;
+            while (timeout > 0f && _ragdoll != null && _ragdoll.PoseLocked)
             {
-                _rb.AddForce(impulse, ForceMode.VelocityChange);
-            }
-
-            float elapsed = 0f;
-            Vector3 tumbleAxis = new Vector3(1f, 0.35f, impulse.x >= 0f ? -1f : 1f).normalized;
-
-            while (elapsed < knockdownDuration)
-            {
-                elapsed += Time.deltaTime;
-                if (visualRoot != null)
-                {
-                    visualRoot.Rotate(tumbleAxis, 540f * Time.deltaTime, Space.Self);
-                }
+                timeout -= Time.deltaTime;
                 yield return null;
             }
-
-            // Clean recovery back upright with brief invulnerability
-            if (visualRoot != null)
-            {
-                visualRoot.localRotation = Quaternion.identity;
-            }
-
             _isKnockedDown = false;
             _isInvulnerable = true;
             yield return new WaitForSeconds(1.2f);

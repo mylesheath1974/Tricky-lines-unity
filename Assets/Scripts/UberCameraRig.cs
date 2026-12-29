@@ -93,10 +93,19 @@ namespace TrickyLines
             {
                 // Follow the interpolated rider transform in LateUpdate. A short
                 // SmoothDamp keeps the chase readable without physics-rate stepping.
-                Vector3 desiredPos = target.position + normalOffset + _juiceOffset;
+                Vector3 follow = target.position;
+                RiderRagdoll ragdoll = target.GetComponent<RiderRagdoll>();
+                if (ragdoll != null && ragdoll.PoseLocked && ragdoll.Pelvis != null) follow = ragdoll.Pelvis.position;
+                Vector3 desiredPos = follow + normalOffset + _juiceOffset;
                 SnowboardController rider = target.GetComponent<SnowboardController>();
                 bool airborne = rider != null && rider.IsAirborne;
-                if (airborne)
+                if (ragdoll != null && ragdoll.PoseLocked)
+                {
+                    desiredPos = follow + new Vector3(0f, 1.7f, -3.8f);
+                    if (desiredPos.y < follow.y + 0.8f) desiredPos.y = follow.y + 0.8f;
+                    if (desiredPos.y < 0.7f) desiredPos.y = 0.7f;
+                }
+                if (airborne && (ragdoll == null || !ragdoll.PoseLocked))
                 {
                     // Stay close and look at the rider so a high ollie stays in frame.
                     desiredPos = target.position + new Vector3(0f, 1.8f, -4.2f) + _juiceOffset * 0.35f;
@@ -118,7 +127,8 @@ namespace TrickyLines
                         Time.deltaTime);
                 }
 
-                Vector3 lookPoint = airborne ? target.position + Vector3.up * 1.05f : target.position + lookAheadOffset;
+                Vector3 lookPoint = airborne ? follow + Vector3.up * 1.05f : follow + lookAheadOffset;
+                if (ragdoll != null && ragdoll.PoseLocked) lookPoint = follow + Vector3.up * 0.4f;
                 transform.LookAt(lookPoint);
                 if (Mathf.Abs(_juicePitch) > 0.01f)
                 {

@@ -80,6 +80,17 @@ namespace TrickyLines
         public float sloppySpeedLoss = 0.15f;
         public float wipeoutRecoverSeconds = 1.2f;
 
+        [Header("Ragdoll")]
+        public float ragdollImpactSpeed = 11f;
+        public float ragdollBraceSeconds = 0.18f;
+        public float ragdollSmallSeconds = 1.8f;
+        public float ragdollBigSeconds = 3.2f;
+        public float ragdollSettleSpeed = 1.6f;
+        public float ragdollBlendSeconds = 0.4f;
+        public float ragdollRecoverSpeed = 16f;
+        public float ragdollSlideSlow = 5.5f;
+        public float ragdollSlowMoImpact = 14f;
+
         private static TrickTuning _runtimeDefault;
 
         public static TrickTuning RuntimeDefault

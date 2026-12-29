@@ -118,6 +118,7 @@ namespace TrickyLines
         private Rigidbody _rb;
         private UberTrickSystem _uberSystem;
         private RagdollShoveHandler _shoveHandler;
+        private RiderRagdoll _ragdoll;
         private Collider[] _ownColliders;
         private readonly RaycastHit[] _groundHits = new RaycastHit[16];
 
@@ -221,6 +222,7 @@ namespace TrickyLines
             _rb = GetComponent<Rigidbody>();
             _uberSystem = GetComponent<UberTrickSystem>();
             _shoveHandler = GetComponent<RagdollShoveHandler>();
+            _ragdoll = RiderRagdoll.Ensure(gameObject);
 
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
             _rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
@@ -313,6 +315,7 @@ namespace TrickyLines
             // Start-line idle is still 0 MPH. Pose Jett even if the bridge has not bound yet.
             BindVisualRoot();
             if (riderVisualRoot == null) return;
+            if (_ragdoll != null && _ragdoll.PoseLocked) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
             if (_riderAnimator == null) _riderAnimator = riderVisualRoot.GetComponentInChildren<Animator>();
@@ -322,6 +325,8 @@ namespace TrickyLines
 
         private void FixedUpdate()
         {
+            if (_ragdoll != null && _ragdoll.IsActive) return;
+
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown)
             {
                 _currentSpeed = Mathf.MoveTowards(_currentSpeed, 6f, 20f * Time.fixedDeltaTime);
@@ -548,7 +553,45 @@ namespace TrickyLines
             _carveBankDegrees = 0f;
             _airTime = 0f;
             if (_uberSystem != null) _uberSystem.ResetActiveUberForRespawn();
+            if (_ragdoll != null) _ragdoll.CancelAndReset();
             TrickyTime.RestoreGameplay();
+        }
+
+        public RiderRagdoll Ragdoll => _ragdoll;
+
+        public void ForceCrash(RiderCrashType type)
+        {
+            StartRagdoll(type, Vector3.zero, RiderPhysics.GetVelocity(_rb).magnitude);
+        }
+
+        public void NotifyRagdollRecovered(float speed)
+        {
+            _currentSpeed = speed;
+            _isGrounded = true;
+            _wipeoutTimer = 0f;
+            if (transform.position.y < -2f || transform.position.z > 1210f || Mathf.Abs(transform.position.x) > 30f)
+            {
+                RecoverIfOffCourse();
+            }
+        }
+
+        public void StartRagdoll(RiderCrashType type, Vector3 impulse, float impact)
+        {
+            if (_ragdoll == null) _ragdoll = RiderRagdoll.Ensure(gameObject);
+            if (_ragdoll == null || _ragdoll.IsActive) return;
+            _ragdoll.BeginCrash(type, impulse, impact);
+        }
+
+        public RiderCrashType ClassifyCrash(bool obstacle, bool shove)
+        {
+            float yaw = 0f;
+            if (_riderAnimator != null)
+            {
+                yaw = Vector3.SignedAngle(transform.forward, CarveTravelDirection, Vector3.up);
+            }
+            float pitch = Vector3.SignedAngle(Vector3.up, transform.up, transform.right);
+            float roll = Mathf.Abs(Vector3.SignedAngle(Vector3.up, transform.up, transform.forward));
+            return RiderRagdoll.Classify(RiderPhysics.GetVelocity(_rb), yaw, pitch, roll, obstacle, shove, IsAirborne || _airTime > 0.05f);
         }
 
         public void SetDemoUberPressed()
@@ -1073,6 +1116,7 @@ namespace TrickyLines
             {
                 FinishRailGrind(false);
                 OnWipeout?.Invoke("RAIL BAIL!");
+                StartRagdoll(RiderCrashType.ObstacleHit, transform.right * 2f, 8f);
                 return;
             }
 
@@ -1562,6 +1606,27 @@ namespace TrickyLines
             _wipeoutTimer = (_uberSystem != null ? _uberSystem.tuningOrDefault.wipeoutRecoverSeconds : 1.2f);
             if (_uberSystem != null) _uberSystem.NotifyWipeout();
             OnWipeout?.Invoke(message);
+            StartRagdoll(ClassifyCrash(false, false), Vector3.zero, RiderPhysics.GetVelocity(_rb).magnitude);
+        }
+
+        private void OnCollisionEnter(Collision collision)
+        {
+            if (collision == null || _ragdoll != null && _ragdoll.IsActive) return;
+            if (collision.contactCount > 0 && collision.GetContact(0).normal.y > 0.55f) return;
+            Collider hit = collision.collider;
+            if (hit == null || hit.CompareTag("SnowGround") || hit.CompareTag("Kicker")) return;
+            float speed = collision.relativeVelocity.magnitude;
+            float need = _uberSystem != null ? _uberSystem.tuningOrDefault.ragdollImpactSpeed : 11f;
+            if (speed < need) return;
+            string n = hit.name ?? "";
+            bool obstacle = n.IndexOf("Guardrail", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("Gate", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("Arch", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("Pine", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("Wall", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || n.IndexOf("Rail", System.StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!obstacle) return;
+            StartRagdoll(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.15f, speed);
         }
 
         public void BeginUberAir(float gravityScale, float seconds)

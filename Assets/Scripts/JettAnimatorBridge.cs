@@ -2511,7 +2511,12 @@ namespace TrickyLines
             SnowboardController player = _cachedPlayer;
             if (player != null)
             {
+                RiderRagdoll playerRagdoll = player.GetComponent<RiderRagdoll>();
                 Animator animator = player.GetComponentInChildren<Animator>();
+                if (playerRagdoll != null && playerRagdoll.IsActive)
+                {
+                    animator = null;
+                }
                 if (animator != null && animator.isHuman)
                 {
                     ApplyBoostBoardGlow(player, animator);
@@ -2545,6 +2550,8 @@ namespace TrickyLines
                 {
                     PackRivalAI rival = rivals[i];
                     if (rival == null) continue;
+                    RiderRagdoll rivalRagdoll = rival.GetComponent<RiderRagdoll>();
+                    if (rivalRagdoll != null && rivalRagdoll.IsActive) continue;
                     Animator posed = rival.GetComponentInChildren<Animator>();
                     if (posed == null) continue;
                     LastStanceFrame.Remove(posed.transform.GetHashCode());
