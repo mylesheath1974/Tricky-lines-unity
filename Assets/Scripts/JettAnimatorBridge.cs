@@ -2538,6 +2538,10 @@ namespace TrickyLines
                         LockBoardToBoots(animator, animator.transform, player);
                         MeasureBootLock(animator, animator.transform);
                     }
+                    else if (player.IsGrounded && player.GrabPoseBlend < 0.05f)
+                    {
+                        LogRideBootLock(animator, animator.transform);
+                    }
                     DriveDrawnSkinsFromAnimator(player.transform, animator);
                     TrickSelfCheck.Sample(player, animator);
                 }
@@ -2627,7 +2631,7 @@ namespace TrickyLines
 
         private static void TuckLegsAndFoldTorso(Animator animator, Transform hips, Transform chest, Vector3 travel, float blend)
         {
-            if (animator == null || blend <= 0.001f) return;
+            if (animator == null || !animator.isHuman || blend <= 0.001f) return;
 
             Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
             Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
@@ -2663,32 +2667,63 @@ namespace TrickyLines
         private static void LockBoardToBoots(Animator animator, Transform model, SnowboardController player)
         {
             if (animator == null || model == null || player == null || player.BoardDetached) return;
+            // Pin the deck to the soles. PlantBootsOnBoard seats ankles on the
+            // world AABB and pulls the board off a tucked grab.
             AttachBoardToFeet(animator, model, player.CarveTravelDirection);
-            PlantBootsOnBoard(animator, model);
         }
+
+        public static float LastRideLeftBootToBoard = -1f;
+        public static float LastRideRightBootToBoard = -1f;
+        private static float _nextRideBootLog;
 
         private static void MeasureBootLock(Animator animator, Transform model)
         {
+            if (animator == null || model == null) return;
             Transform board = FindBoardRoot(model);
             if (board == null) board = FindBoard(model);
             Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
             Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
             if (board == null || leftFoot == null || rightFoot == null) return;
 
-            Bounds bounds;
-            if (!TryBoardWorldBounds(board, out bounds)) return;
-            Vector3 up = board.up.sqrMagnitude > 0.0004f ? board.up.normalized : Vector3.up;
-            float scale = Mathf.Max(0.01f, model.lossyScale.y);
-            float soleDrop = 0.08f * scale;
-            LastLeftBootToBoard = SoleToBinding(leftFoot.position, soleDrop, bounds, up);
-            LastRightBootToBoard = SoleToBinding(rightFoot.position, soleDrop, bounds, up);
+            LastLeftBootToBoard = SoleToBindingLocal(board, leftFoot.position);
+            LastRightBootToBoard = SoleToBindingLocal(board, rightFoot.position);
         }
 
-        private static float SoleToBinding(Vector3 ankle, float soleDrop, Bounds bounds, Vector3 up)
+        public static void LogRideBootLock(Animator animator, Transform model)
         {
-            Vector3 sole = ankle - up * soleDrop;
-            Vector3 deck = bounds.center + up * Vector3.Dot(bounds.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
-            return Mathf.Abs(Vector3.Dot(sole - deck, up));
+            if (animator == null || model == null || Time.unscaledTime < _nextRideBootLog) return;
+            _nextRideBootLog = Time.unscaledTime + 1f;
+            MeasureBootLock(animator, model);
+            LastRideLeftBootToBoard = LastLeftBootToBoard;
+            LastRideRightBootToBoard = LastRightBootToBoard;
+            TrickSelfCheck.Append("INFO ride leftBootToBoard=" + LastRideLeftBootToBoard.ToString("0.000")
+                + " rightBootToBoard=" + LastRideRightBootToBoard.ToString("0.000"));
+        }
+
+        private static float SoleToBindingLocal(Transform board, Vector3 ankle)
+        {
+            Renderer renderer = BoardRenderer(board);
+            if (renderer == null || board == null) return 99f;
+
+            Bounds local = renderer.localBounds;
+            Vector3 size = local.size;
+            int thin = 1;
+            if (size.x <= size.y && size.x <= size.z) thin = 0;
+            else if (size.z <= size.x && size.z <= size.y) thin = 2;
+
+            Vector3 ankleLocal = board.InverseTransformPoint(ankle);
+            if (renderer.transform != board)
+            {
+                ankleLocal = renderer.transform.InverseTransformPoint(ankle);
+            }
+
+            float deck = local.center[thin];
+            float ankleAxis = ankleLocal[thin];
+            float sign = ankleAxis >= deck ? 1f : -1f;
+            deck += sign * local.extents[thin];
+            float axisScale = thin == 0 ? renderer.transform.lossyScale.x : thin == 1 ? renderer.transform.lossyScale.y : renderer.transform.lossyScale.z;
+            float sole = ankleAxis - sign * 0.02f;
+            return Mathf.Abs(sole - deck) * Mathf.Max(0.01f, Mathf.Abs(axisScale));
         }
 
         private static void SolveTwoBoneIK(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 pole, float blend)
@@ -2738,25 +2773,41 @@ namespace TrickyLines
             Bounds bounds;
             if (!TryBoardWorldBounds(board, out bounds)) return false;
 
-            target = bounds.center;
             Vector3 travel = player.CarveTravelDirection;
             Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
+            float halfWidth = 0.14f;
+            float halfLength = 0.72f;
+            Renderer renderer = BoardRenderer(board);
+            if (renderer != null)
+            {
+                Vector3 size = renderer.localBounds.size;
+                Vector3 scale = renderer.transform.lossyScale;
+                float sx = Mathf.Abs(size.x * scale.x);
+                float sy = Mathf.Abs(size.y * scale.y);
+                float sz = Mathf.Abs(size.z * scale.z);
+                halfLength = 0.5f * Mathf.Max(sx, Mathf.Max(sy, sz));
+                halfWidth = 0.5f * Mathf.Min(sx, sz);
+                if (halfWidth < 0.05f) halfWidth = 0.14f;
+            }
+
+            target = bounds.center;
             switch (player.GrabKind)
             {
-                case 2: target += -right * bounds.extents.x * 0.85f + travel * 0.18f; break; // Mute front toe
-                case 3: target += right * bounds.extents.x * 0.85f + travel * 0.22f; break; // Melon front heel
-                case 4: target += right * bounds.extents.x * 0.85f - travel * 0.05f; break; // Method heel
-                case 5: target += right * bounds.extents.x * 0.85f - travel * 0.28f; break; // Stalefish back heel
-                case 6: target += travel * Mathf.Max(bounds.extents.x, bounds.extents.z) * 0.9f; break; // Nose
-                default: target += -right * bounds.extents.x * 0.85f; break; // Indy back toe
+                case 2: target += -right * halfWidth + travel * halfLength * 0.35f; break; // Mute
+                case 3: target += right * halfWidth + travel * halfLength * 0.35f; break; // Melon
+                case 4: target += right * halfWidth - travel * halfLength * 0.15f; break; // Method
+                case 5: target += right * halfWidth - travel * halfLength * 0.45f; break; // Stalefish
+                case 6: target += travel * halfLength * 0.92f; break; // Nose
+                default: target += -right * halfWidth - travel * halfLength * 0.25f; break; // Indy
             }
-            target.y = bounds.max.y;
+            target.y = bounds.center.y;
             return true;
         }
 
         private static void LogGrabDistanceOnce(Animator animator, Transform model, SnowboardController player)
         {
             if (player.GrabPoseBlend < 0.85f) return;
+            if (!player.GrabNameSettled) return;
             if (_grabDistanceLogged && LastAppliedGrabKind == player.GrabKind) return;
             bool leftHand = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
             Transform hand = animator.GetBoneTransform(leftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
