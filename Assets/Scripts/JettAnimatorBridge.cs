@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace TrickyLines
@@ -17,6 +18,12 @@ namespace TrickyLines
         public const string UberSuperman = "Uber_Superman";
         public const string RailGrindBalance = "Rail_Grind_Balance";
         public const string ShoveCheck = "Shove_Check";
+
+        /// <summary>
+        /// Play Mode diagnostics that bake meshes, search the scene, and allocate
+        /// large log strings. Off by default so a normal ride stays smooth.
+        /// </summary>
+        public static bool VerboseDiagnostics = false;
 
         [Header("References")]
         public Animator animator;
@@ -47,6 +54,19 @@ namespace TrickyLines
         private Quaternion _lateHeadRot;
         private bool _latePoseSaved;
         private static bool _skinRebound;
+        private static bool _playModePrepared;
+        private static SnowboardController _cachedPlayer;
+        private static PackRivalAI[] _cachedRivals;
+        private static RuntimeAnimatorController _sharedController;
+        private static Avatar _sharedAvatar;
+        private static readonly Dictionary<int, HumanPoseHandler> PoseHandlers = new Dictionary<int, HumanPoseHandler>();
+        private static readonly Dictionary<int, HumanPose> CachedPoses = new Dictionary<int, HumanPose>();
+        private static readonly Dictionary<int, int> LastStanceFrame = new Dictionary<int, int>();
+        private static readonly Dictionary<int, int> LastSkinDriveFrame = new Dictionary<int, int>();
+        private static readonly Dictionary<int, Animator> CachedRiderAnimators = new Dictionary<int, Animator>();
+        private static readonly Dictionary<int, Transform> CachedBoards = new Dictionary<int, Transform>();
+        private static readonly Dictionary<int, SkinnedMeshRenderer> CachedBodySkins = new Dictionary<int, SkinnedMeshRenderer>();
+        private static readonly Dictionary<int, Renderer[]> CachedBoardRenderers = new Dictionary<int, Renderer[]>();
 
         private void Awake()
         {
@@ -66,7 +86,9 @@ namespace TrickyLines
                 ApplyEditModeRidePose();
                 return;
             }
-            if (controller != null && !_drawDiagStarted)
+            PreparePlayModeRiders();
+            if (PoserFor(animator != null ? animator.transform : transform) != null) return;
+            if (VerboseDiagnostics && controller != null && !_drawDiagStarted)
             {
                 _drawDiagStarted = true;
                 StartCoroutine(LogDrawnRiders());
@@ -86,6 +108,11 @@ namespace TrickyLines
         private void OnDisable()
         {
             Unbind();
+        }
+
+        private void OnDestroy()
+        {
+            ReleasePoseHandler(animator);
         }
 
         public void BindIfNeeded()
@@ -125,10 +152,19 @@ namespace TrickyLines
         private void HandleShoveStarted(int _)
         {
             _shoveUntil = Time.time + shoveHoldSeconds;
+            RiderPoser poser = controller != null ? RiderPoser.For(controller.transform) : null;
+            if (poser != null) { poser.OnShove(); return; }
             CrossFadeSafe(ShoveCheck);
         }
 
         private void LateUpdate()
+        {
+            FrameTimingProbe.Begin(FrameTimingProbe.JettAnimatorBridge);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.JettAnimatorBridge);
+        }
+
+        private void LateUpdateBody()
         {
             if (!Application.isPlaying)
             {
@@ -140,9 +176,20 @@ namespace TrickyLines
             BindIfNeeded();
             if (animator == null)
             {
-                ReportDiag("early-return animator=null");
+                if (VerboseDiagnostics) ReportDiag("early-return animator=null");
                 return;
             }
+
+            if (PoserFor(animator.transform) != null) return;
+
+            // A crash owns the bones. Ride stance and the shared pose pass
+            // would freeze the rider upright and fight the ragdoll.
+            if (RiderPoseLocked())
+            {
+                PoseEveryRider();
+                return;
+            }
+
             // Keep the ride clip on screen. CrossFade can leave Idle_Lounge, the
             // hands-on-hips pose, visible for the whole start and into the run.
             string desired = (controller == null && rival == null)
@@ -154,12 +201,15 @@ namespace TrickyLines
 
             if (!HasAnimator)
             {
-                ReportDiag("stance-only hasAnimator=false");
+                if (VerboseDiagnostics) ReportDiag("stance-only hasAnimator=false");
                 return;
             }
 
-            ReportDiag(null);
-            SaveLateBonePose();
+            if (VerboseDiagnostics)
+            {
+                ReportDiag(null);
+                SaveLateBonePose();
+            }
         }
 
         private void SaveLateBonePose()
@@ -181,6 +231,7 @@ namespace TrickyLines
 
         private void ReportDiag(string early)
         {
+            if (!VerboseDiagnostics) return;
             if (Time.time > _diagUntil && _diagUntil > 0f) return;
             if (_diagUntil <= 0f) _diagUntil = Time.time + 2f;
             if (controller == null && rival == null && early == null) return;
@@ -277,13 +328,15 @@ namespace TrickyLines
 
         private static RuntimeAnimatorController FindSharedController()
         {
+            if (_sharedController != null) return _sharedController;
             JettAnimatorBridge[] bridges = FindObjectsOfType<JettAnimatorBridge>();
             for (int i = 0; i < bridges.Length; i++)
             {
                 Animator other = bridges[i] != null ? bridges[i].animator : null;
                 if (other != null && other.runtimeAnimatorController != null)
                 {
-                    return other.runtimeAnimatorController;
+                    _sharedController = other.runtimeAnimatorController;
+                    return _sharedController;
                 }
             }
             return null;
@@ -291,6 +344,7 @@ namespace TrickyLines
 
         private void OnGUI()
         {
+            if (!VerboseDiagnostics) return;
             if (!Application.isPlaying) return;
             if (controller == null) return;
             if (_diagUntil > 0f && Time.time > _diagUntil) return;
@@ -542,9 +596,12 @@ namespace TrickyLines
                         if (rootMatch != null) skin.rootBone = rootMatch;
                     }
                     skin.bones = next;
-                    Debug.Log("[TrickyBones] rebound " + HierarchyPath(skin.transform)
-                        + " to animator bones count=" + rebound
-                        + " hips=" + HierarchyPath(hips));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyBones] rebound " + HierarchyPath(skin.transform)
+                            + " to animator bones count=" + rebound
+                            + " hips=" + HierarchyPath(hips));
+                    }
                 }
             }
         }
@@ -583,7 +640,10 @@ namespace TrickyLines
                 {
                     renderer.enabled = false;
                     hidden++;
-                    Debug.Log("[TrickyDraw] hid duplicate rider mesh " + HierarchyPath(renderer.transform));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] hid duplicate rider mesh " + HierarchyPath(renderer.transform));
+                    }
                     continue;
                 }
 
@@ -591,10 +651,13 @@ namespace TrickyLines
                 {
                     renderer.enabled = false;
                     hidden++;
-                    Debug.Log("[TrickyDraw] hid stray rider mesh " + HierarchyPath(renderer.transform));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] hid stray rider mesh " + HierarchyPath(renderer.transform));
+                    }
                 }
             }
-            if (hidden > 0) Debug.Log("[TrickyDraw] hid " + hidden + " unposed rider mesh(es)");
+            if (VerboseDiagnostics && hidden > 0) Debug.Log("[TrickyDraw] hid " + hidden + " unposed rider mesh(es)");
         }
 
         private static Transform RiderRoot(Transform t)
@@ -655,8 +718,11 @@ namespace TrickyLines
                     Transform rootMatch = FindNamed(posedBones, skin.rootBone.name);
                     if (rootMatch != null) skin.rootBone = rootMatch;
                     skin.bones = next;
-                    Debug.Log("[TrickyDraw] rebound " + HierarchyPath(skin.transform) + " bones=" + rebound
-                        + " rootBone=" + HierarchyPath(skin.rootBone));
+                    if (VerboseDiagnostics)
+                    {
+                        Debug.Log("[TrickyDraw] rebound " + HierarchyPath(skin.transform) + " bones=" + rebound
+                            + " rootBone=" + HierarchyPath(skin.rootBone));
+                    }
                 }
             }
         }
@@ -757,14 +823,105 @@ namespace TrickyLines
             return path;
         }
 
+        private bool RiderPoseLocked()
+        {
+            Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
+            if (rider == null) rider = transform;
+            RiderRagdoll ragdoll = rider.GetComponent<RiderRagdoll>();
+            if (ragdoll == null) ragdoll = rider.GetComponentInParent<RiderRagdoll>();
+            return ragdoll != null && ragdoll.PoseLocked;
+        }
+
+        private static bool RiderRootPoseLocked(Transform riderRoot)
+        {
+            if (riderRoot == null) return false;
+            RiderRagdoll ragdoll = riderRoot.GetComponent<RiderRagdoll>();
+            return ragdoll != null && ragdoll.PoseLocked;
+        }
+
         private void ApplyRideStance()
         {
+            if (RiderPoseLocked()) return;
             Transform rider = controller != null ? controller.transform : (rival != null ? rival.transform : transform.parent);
             Vector3 travel = rider != null ? rider.forward : Vector3.forward;
             if (controller != null) travel = controller.CarveTravelDirection;
             Transform model = animator != null ? animator.transform : transform;
-            RebindSkinsToPosedHips(rider != null ? rider : model, animator);
+            if (!Application.isPlaying)
+            {
+                RebindSkinsToPosedHips(rider != null ? rider : model, animator);
+            }
             ApplySnowboardStance(animator, model, travel);
+        }
+
+        private static void PreparePlayModeRiders()
+        {
+            if (!Application.isPlaying || _playModePrepared) return;
+            _playModePrepared = true;
+            CacheRiderRefs();
+            ShareJettMeshWithRivals();
+            RebindAllPlayModeSkins();
+            HideUnposedRiderMeshes();
+        }
+
+        private static void CacheRiderRefs()
+        {
+            if (!Application.isPlaying)
+            {
+                _cachedPlayer = FindObjectOfType<SnowboardController>();
+                _cachedRivals = FindObjectsOfType<PackRivalAI>();
+                return;
+            }
+
+            if (_cachedPlayer == null) _cachedPlayer = FindObjectOfType<SnowboardController>();
+            if (_cachedRivals == null || _cachedRivals.Length == 0)
+            {
+                _cachedRivals = FindObjectsOfType<PackRivalAI>();
+            }
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetPlayModeCaches()
+        {
+            _playModePrepared = false;
+            _skinRebound = false;
+            _cachedPlayer = null;
+            _cachedRivals = null;
+            _sharedController = null;
+            _sharedAvatar = null;
+            _posedFrame = -1;
+            LastStanceFrame.Clear();
+            LastSkinDriveFrame.Clear();
+            CachedRiderAnimators.Clear();
+            CachedBoards.Clear();
+            CachedBodySkins.Clear();
+            CachedBoardRenderers.Clear();
+            foreach (KeyValuePair<int, HumanPoseHandler> pair in PoseHandlers)
+            {
+                if (pair.Value != null) pair.Value.Dispose();
+            }
+            PoseHandlers.Clear();
+            CachedPoses.Clear();
+        }
+
+        private static void RebindAllPlayModeSkins()
+        {
+            CacheRiderRefs();
+            if (_cachedPlayer != null)
+            {
+                Animator posed = _cachedPlayer.GetComponentInChildren<Animator>();
+                if (posed != null) RebindSkinsToPosedHips(_cachedPlayer.transform, posed);
+            }
+
+            if (_cachedRivals == null) return;
+            for (int i = 0; i < _cachedRivals.Length; i++)
+            {
+                PackRivalAI rival = _cachedRivals[i];
+                if (rival == null) continue;
+                Animator posed = rival.GetComponentInChildren<Animator>();
+                if (posed != null) RebindSkinsToPosedHips(rival.transform, posed);
+            }
+
+            RebindSkinsToAnimatorBones();
         }
 
         private static int _posedFrame = -1;
@@ -782,38 +939,102 @@ namespace TrickyLines
             if (Application.isPlaying && _posedFrame == frame) return;
             _posedFrame = frame;
 
-            SnowboardController player = FindObjectOfType<SnowboardController>();
+            if (Application.isPlaying) PreparePlayModeRiders();
+            CacheRiderRefs();
+
+            SnowboardController player = _cachedPlayer;
             if (player != null)
             {
                 Vector3 playerTravel = Application.isPlaying ? player.CarveTravelDirection : player.transform.forward;
                 PoseRiderRoot(player.transform, playerTravel, Application.isPlaying ? player : null);
             }
 
-            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
-            for (int i = 0; i < rivals.Length; i++)
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals != null)
             {
-                PackRivalAI rival = rivals[i];
-                if (rival == null) continue;
-                PoseRiderRoot(rival.transform, rival.transform.forward, null);
-            }
-
-            ShareJettMeshWithRivals();
-
-            if (Time.realtimeSinceStartup >= _nextSkinLog)
-            {
-                _nextSkinLog = Time.realtimeSinceStartup + 1f;
-                if (player != null) LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
                 for (int i = 0; i < rivals.Length; i++)
                 {
-                    if (rivals[i] == null) continue;
-                    LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+                    PackRivalAI rival = rivals[i];
+                    if (rival == null) continue;
+                    PoseRiderRoot(rival.transform, rival.transform.forward, null);
                 }
             }
+
+            if (!Application.isPlaying) ShareJettMeshWithRivals();
+
+            if (!VerboseDiagnostics) return;
+            if (Time.realtimeSinceStartup < _nextSkinLog) return;
+            _nextSkinLog = Time.realtimeSinceStartup + 1f;
+            if (player != null) LogRiderFrame(player.transform, player.GetComponentInChildren<Animator>());
+            if (rivals == null) return;
+            for (int i = 0; i < rivals.Length; i++)
+            {
+                if (rivals[i] == null) continue;
+                LogRiderFrame(rivals[i].transform, rivals[i].GetComponentInChildren<Animator>());
+            }
+        }
+
+        private static RiderPoser PoserFor(Transform model)
+        {
+            if (!Application.isPlaying || model == null) return null;
+            PreparePlayModeRiders();
+            return RiderPoser.For(FindRiderRoot(model));
         }
 
         private static void PoseRiderRoot(Transform riderRoot, Vector3 travel, SnowboardController player)
         {
             if (riderRoot == null) return;
+            if (PoserFor(riderRoot) != null) return;
+            if (RiderRootPoseLocked(riderRoot)) return;
+
+            Animator posed = GetCachedRiderAnimator(riderRoot);
+            if (posed != null)
+            {
+                PrepareAnimator(posed);
+                if (Application.isPlaying && ShouldHoldRideClip(posed, player, riderRoot))
+                {
+                    // animator.Update writes the clip over the bones. The stance
+                    // pass must run again afterward or the rider stays in the clip.
+                    HoldCarveFlow(posed);
+                    LastStanceFrame.Remove(posed.transform.GetHashCode());
+                }
+            }
+
+            if (posed == null) return;
+            if (!Application.isPlaying)
+            {
+                RebindSkinsToPosedHips(riderRoot, posed);
+            }
+            ApplySnowboardStance(posed, posed.transform, travel);
+            DriveDrawnSkinsIfNeeded(riderRoot, posed);
+        }
+
+        private static void DriveDrawnSkinsIfNeeded(Transform riderRoot, Animator animator)
+        {
+            if (riderRoot == null || animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            int id = riderRoot.GetHashCode();
+            int frame = Time.frameCount;
+            int previous;
+            if (Application.isPlaying && LastSkinDriveFrame.TryGetValue(id, out previous) && previous == frame)
+            {
+                return;
+            }
+            LastSkinDriveFrame[id] = frame;
+
+            SkinnedMeshRenderer body = FindBodySkin(riderRoot);
+            if (body != null && SkinFollowsHips(body, hips)) return;
+            DriveDrawnSkinsFromAnimator(riderRoot, animator);
+        }
+
+        private static Animator GetCachedRiderAnimator(Transform riderRoot)
+        {
+            if (riderRoot == null) return null;
+            int id = riderRoot.GetHashCode();
+            Animator cached;
+            if (CachedRiderAnimators.TryGetValue(id, out cached) && cached != null) return cached;
 
             Animator[] animators = riderRoot.GetComponentsInChildren<Animator>(true);
             Animator posed = null;
@@ -823,17 +1044,10 @@ namespace TrickyLines
                 if (animator == null) continue;
                 PrepareAnimator(animator);
                 if (posed == null || animator.isHuman) posed = animator;
-
-                if (Application.isPlaying && ShouldHoldRideClip(animator, player, riderRoot))
-                {
-                    HoldCarveFlow(animator);
-                }
             }
 
-            if (posed == null) return;
-            RebindSkinsToPosedHips(riderRoot, posed);
-            ApplySnowboardStance(posed, posed.transform, travel);
-            DriveDrawnSkinsFromAnimator(riderRoot, posed);
+            if (posed != null) CachedRiderAnimators[id] = posed;
+            return posed;
         }
 
         /// <summary>
@@ -843,12 +1057,14 @@ namespace TrickyLines
         /// </summary>
         public static void ShareJettMeshWithRivals()
         {
-            SnowboardController player = FindObjectOfType<SnowboardController>();
+            CacheRiderRefs();
+            SnowboardController player = _cachedPlayer;
             if (player == null) return;
             SkinnedMeshRenderer jettBody = FindBodySkin(player.transform);
             if (jettBody == null || jettBody.sharedMesh == null) return;
 
-            PackRivalAI[] rivals = FindObjectsOfType<PackRivalAI>();
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals == null) return;
             for (int i = 0; i < rivals.Length; i++)
             {
                 if (rivals[i] == null) continue;
@@ -863,7 +1079,10 @@ namespace TrickyLines
                 if (hips != null) body.rootBone = hips;
                 body.sharedMaterials = colors;
                 body.updateWhenOffscreen = true;
-                Debug.Log("[TrickySkin] " + rivals[i].rivalName + " now uses Jett mesh " + jettBody.sharedMesh.name);
+                if (VerboseDiagnostics)
+                {
+                    Debug.Log("[TrickySkin] " + rivals[i].rivalName + " now uses Jett mesh " + jettBody.sharedMesh.name);
+                }
             }
         }
 
@@ -926,6 +1145,10 @@ namespace TrickyLines
         private static SkinnedMeshRenderer FindBodySkin(Transform root)
         {
             if (root == null) return null;
+            int id = root.GetHashCode();
+            SkinnedMeshRenderer cached;
+            if (CachedBodySkins.TryGetValue(id, out cached) && cached != null) return cached;
+
             SkinnedMeshRenderer[] skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             for (int i = 0; i < skins.Length; i++)
             {
@@ -933,6 +1156,7 @@ namespace TrickyLines
                 string n = skins[i].name ?? "";
                 if (n.IndexOf("goggle", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                CachedBodySkins[id] = skins[i];
                 return skins[i];
             }
             return null;
@@ -1007,10 +1231,15 @@ namespace TrickyLines
 
         private static Avatar FindSharedAvatar()
         {
+            if (_sharedAvatar != null) return _sharedAvatar;
             Animator[] animators = FindObjectsOfType<Animator>();
             for (int i = 0; i < animators.Length; i++)
             {
-                if (animators[i] != null && animators[i].avatar != null) return animators[i].avatar;
+                if (animators[i] != null && animators[i].avatar != null)
+                {
+                    _sharedAvatar = animators[i].avatar;
+                    return _sharedAvatar;
+                }
             }
             return null;
         }
@@ -1162,6 +1391,7 @@ namespace TrickyLines
 
         public static void LogRiderFrame(Transform riderRoot, Animator animator)
         {
+            if (!VerboseDiagnostics) return;
             if (riderRoot == null || animator == null) return;
 
             PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
@@ -1297,7 +1527,7 @@ namespace TrickyLines
         {
             if (animator == null) return "none";
             float yaw;
-            if (!RiderAppliedYaw.TryGetValue(animator.transform.GetInstanceID(), out yaw)) return "none";
+            if (!RiderAppliedYaw.TryGetValue(animator.transform.GetHashCode(), out yaw)) return "none";
             return yaw.ToString("0.0");
         }
 
@@ -1433,6 +1663,7 @@ namespace TrickyLines
 
         public static void LogDrawnSkin(Transform riderRoot, Animator animator)
         {
+            if (!VerboseDiagnostics) return;
             if (riderRoot == null || animator == null) return;
 
             PackRivalAI rival = riderRoot.GetComponent<PackRivalAI>();
@@ -1526,6 +1757,16 @@ namespace TrickyLines
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
             if (model == null) return;
+            if (PoserFor(model) != null) return;
+
+            if (Application.isPlaying)
+            {
+                int stanceId = model.GetHashCode();
+                int frame = Time.frameCount;
+                int previous;
+                if (LastStanceFrame.TryGetValue(stanceId, out previous) && previous == frame) return;
+                LastStanceFrame[stanceId] = frame;
+            }
 
             travelForward.y = 0f;
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
@@ -1539,6 +1780,8 @@ namespace TrickyLines
                 AlignBoardBindings(animator, model, travelForward);
                 PlantBootsOnBoard(animator, model);
                 ApplyRideLeanAndAirPitch(animator, model, travelForward);
+                EnforceSidewaysStance(animator, model, travelForward);
+                SeatFeetInBindings(animator, model, travelForward);
                 return;
             }
 
@@ -1549,7 +1792,7 @@ namespace TrickyLines
 
         private static void ResetRideModelRotation(Transform model)
         {
-            int id = model.GetInstanceID();
+            int id = model.GetHashCode();
             Quaternion baseLocal;
             if (!RiderBaseLocalRotation.TryGetValue(id, out baseLocal))
             {
@@ -1595,8 +1838,9 @@ namespace TrickyLines
             if (travelForward.sqrMagnitude < 0.0004f) travelForward = Vector3.forward;
             travelForward.Normalize();
 
-            HumanPoseHandler handler = new HumanPoseHandler(animator.avatar, animator.transform);
-            HumanPose pose = new HumanPose();
+            HumanPoseHandler handler = GetPoseHandler(animator);
+            if (handler == null) return;
+            HumanPose pose = GetCachedPose(animator);
             handler.GetHumanPose(ref pose);
             SnowboardController player = animator.GetComponentInParent<SnowboardController>();
             bool airborne = player != null && player.IsAirborne;
@@ -1616,7 +1860,7 @@ namespace TrickyLines
                 float legTuck = airborne ? 0.48f : Mathf.Lerp(0.15f, 0.32f, carve);
                 SetMuscle(pose, "Spine Front-Back", airborne ? 0.38f : 0.25f + carve * 0.10f);
                 SetMuscle(pose, "Chest Front-Back", airborne ? 0.16f : 0.10f);
-                SetMuscle(pose, "Spine Left-Right", -carveSign * 0.12f);
+                SetMuscle(pose, "Spine Left-Right", 0f);
                 SetMuscle(pose, "Left Upper Leg Front-Back", legTuck);
                 SetMuscle(pose, "Right Upper Leg Front-Back", legTuck);
                 SetMuscle(pose, "Left Upper Leg In-Out", -0.55f);
@@ -1634,6 +1878,10 @@ namespace TrickyLines
                 SetMuscle(pose, "Neck Turn Left-Right", -0.45f);
                 SetMuscle(pose, "Head Turn Left-Right", -0.55f);
                 SetMuscle(pose, "Head Nod Down-Up", grabbing ? -0.22f : -0.08f);
+                if (player != null && airborne)
+                {
+                    ApplyTrickMuscles(pose, player);
+                }
             }
 
             // bodyRotation is in the animator root's space. Keep it upright and
@@ -1648,18 +1896,68 @@ namespace TrickyLines
             pose.bodyPosition = new Vector3(0f, 0.90f, 0f);
 
             handler.SetHumanPose(ref pose);
-            handler.Dispose();
+            CachedPoses[animator.GetHashCode()] = pose;
+        }
+
+        private static HumanPoseHandler GetPoseHandler(Animator animator)
+        {
+            if (animator == null || animator.avatar == null) return null;
+            int id = animator.GetHashCode();
+            HumanPoseHandler handler;
+            if (PoseHandlers.TryGetValue(id, out handler) && handler != null) return handler;
+
+            handler = new HumanPoseHandler(animator.avatar, animator.transform);
+            PoseHandlers[id] = handler;
+            return handler;
+        }
+
+        private static HumanPose GetCachedPose(Animator animator)
+        {
+            int id = animator.GetHashCode();
+            HumanPose pose;
+            if (CachedPoses.TryGetValue(id, out pose)) return pose;
+            pose = new HumanPose();
+            CachedPoses[id] = pose;
+            return pose;
+        }
+
+        private static void ReleasePoseHandler(Animator animator)
+        {
+            if (animator == null) return;
+            int id = animator.GetHashCode();
+            HumanPoseHandler handler;
+            if (PoseHandlers.TryGetValue(id, out handler) && handler != null)
+            {
+                handler.Dispose();
+            }
+            PoseHandlers.Remove(id);
+            CachedPoses.Remove(id);
+            LastStanceFrame.Remove(animator.transform.GetHashCode());
+        }
+
+        private static Dictionary<string, int> _muscleIndex;
+
+        private static Dictionary<string, int> MuscleIndex
+        {
+            get
+            {
+                if (_muscleIndex != null) return _muscleIndex;
+                _muscleIndex = new Dictionary<string, int>(HumanTrait.MuscleCount);
+                string[] names = HumanTrait.MuscleName;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    if (!_muscleIndex.ContainsKey(names[i])) _muscleIndex.Add(names[i], i);
+                }
+                return _muscleIndex;
+            }
         }
 
         private static void SetMuscle(HumanPose pose, string muscleName, float value)
         {
-            if (pose.muscles == null) return;
-            for (int i = 0; i < HumanTrait.MuscleCount; i++)
-            {
-                if (HumanTrait.MuscleName[i] != muscleName) continue;
-                if (i < pose.muscles.Length) pose.muscles[i] = value;
-                return;
-            }
+            if (pose.muscles == null || string.IsNullOrEmpty(muscleName)) return;
+            int index;
+            if (!MuscleIndex.TryGetValue(muscleName, out index)) return;
+            if (index >= 0 && index < pose.muscles.Length) pose.muscles[index] = value;
         }
 
         private static readonly System.Collections.Generic.Dictionary<int, Quaternion> RiderBaseLocalRotation =
@@ -1667,7 +1965,7 @@ namespace TrickyLines
 
         private static void TurnRiderVisualDownhill(Animator animator, Transform model, Vector3 travelForward)
         {
-            int id = model.GetInstanceID();
+            int id = model.GetHashCode();
             Quaternion baseLocal;
             if (!RiderBaseLocalRotation.TryGetValue(id, out baseLocal))
             {
@@ -2013,6 +2311,60 @@ namespace TrickyLines
             board.position = boardWorld;
         }
 
+        /// <summary>
+        /// bodyRotation alone has been leaving the rider square to the hill.
+        /// Yaw the hips so hips.right runs along the board and the chest faces
+        /// the toe edge. Board and feet stay pointed along travel.
+        /// </summary>
+        private static void EnforceSidewaysStance(Animator animator, Transform model, Vector3 travelForward)
+        {
+            if (animator == null || !animator.isHuman) return;
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips == null) return;
+
+            Transform board = FindBoardRoot(model);
+            Vector3 boardForward = travelForward;
+            Vector3 lengthDir;
+            if (board != null && TryGetBoardLength(board, out lengthDir))
+            {
+                lengthDir.y = 0f;
+                if (lengthDir.sqrMagnitude > 0.0004f)
+                {
+                    lengthDir.Normalize();
+                    if (Vector3.Dot(lengthDir, travelForward) < 0f) lengthDir = -lengthDir;
+                    boardForward = lengthDir;
+                }
+            }
+
+            Vector3 hipsRight = hips.right;
+            hipsRight.y = 0f;
+            if (hipsRight.sqrMagnitude < 0.0004f) return;
+            hipsRight.Normalize();
+
+            float along = Vector3.SignedAngle(hipsRight, boardForward, Vector3.up);
+            float against = Vector3.SignedAngle(hipsRight, -boardForward, Vector3.up);
+            float yaw = Mathf.Abs(along) <= Mathf.Abs(against) ? along : against;
+            if (Mathf.Abs(yaw) > 0.4f)
+            {
+                hips.Rotate(0f, yaw, 0f, Space.World);
+            }
+
+            Transform head = animator.GetBoneTransform(HumanBodyBones.Head);
+            if (head != null)
+            {
+                Vector3 look = travelForward;
+                look.y = 0f;
+                Vector3 headFlat = head.forward;
+                headFlat.y = 0f;
+                if (look.sqrMagnitude > 0.0004f && headFlat.sqrMagnitude > 0.0004f)
+                {
+                    float headYaw = Vector3.SignedAngle(headFlat.normalized, look.normalized, Vector3.up);
+                    headYaw = Mathf.Clamp(headYaw, -70f, 70f);
+                    head.Rotate(0f, headYaw * 0.65f, 0f, Space.World);
+                }
+            }
+        }
+
         private static void ApplyRideLeanAndAirPitch(Animator animator, Transform model, Vector3 travelForward)
         {
             SnowboardController player = animator != null ? animator.GetComponentInParent<SnowboardController>() : null;
@@ -2025,25 +2377,913 @@ namespace TrickyLines
             Vector3 feetMid = (leftFoot.position + rightFoot.position) * 0.5f;
             Vector3 travel = travelForward;
             travel.y = 0f;
+            if (travel.sqrMagnitude > 0.0004f)
+            {
+                travel.Normalize();
+                // Regular stance: left foot leads a left carve, right foot leads a right carve.
+                float lead = Mathf.Clamp(player.CarveYawDegrees / 34f, -1f, 1f) * 0.045f;
+                if (!player.IsAirborne && Mathf.Abs(lead) > 0.002f)
+                {
+                    leftFoot.position += travel * -lead;
+                    rightFoot.position += travel * lead;
+                }
+            }
+            travel.y = 0f;
             if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
             travel.Normalize();
 
             Transform board = FindBoardRoot(model);
             float bank = player.IsAirborne ? 0f : player.CarveBankDegrees;
-            if (Mathf.Abs(bank) > 0.05f)
+            if (Mathf.Abs(bank) > 0.05f && board != null)
             {
-                RotateRiderAndBoard(model, board, feetMid, travel, bank);
+                // Carve turns the board and feet. The hips stay sideways.
+                board.RotateAround(feetMid, travel, bank);
+                leftFoot.RotateAround(feetMid, travel, bank);
+                rightFoot.RotateAround(feetMid, travel, bank);
             }
 
             if (!player.IsAirborne) return;
 
+            float yaw = player.AirYawAccum;
+            if (Mathf.Abs(yaw) > 0.05f)
+            {
+                RotateRiderAndBoard(model, board, feetMid, Vector3.up, yaw);
+            }
+
             Vector3 across = Vector3.Cross(Vector3.up, travel);
             if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
             across.Normalize();
-            float pitch = player.AirNosePitchDegrees + player.AirPitchAccum;
+            // Nose-up only here. The full flip is applied as the last visible
+            // rotation so a later stance rebuild cannot cancel it mid-air.
+            float pitch = player.AirNosePitchDegrees;
             if (Mathf.Abs(pitch) > 0.05f)
             {
                 RotateRiderAndBoard(model, board, feetMid, across, -pitch);
+            }
+
+            if (player.BoardDetached && board != null)
+            {
+                float t = player.UberPoseT;
+                board.position += Vector3.up * Mathf.Lerp(0.15f, 0.85f, t) + travel * 0.35f;
+                board.Rotate(Vector3.up, 220f * t, Space.World);
+            }
+        }
+
+        private static void ApplyTrickMuscles(HumanPose pose, SnowboardController player)
+        {
+            if (player.ActiveUberPose >= 0)
+            {
+                float t = player.UberPoseT;
+                if (player.ActiveUberPose == 1)
+                {
+                    SetMuscle(pose, "Left Arm Front-Back", 0.85f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.85f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.15f);
+                    SetMuscle(pose, "Left Upper Leg Front-Back", 0.05f);
+                    SetMuscle(pose, "Right Upper Leg Front-Back", 0.05f);
+                    SetMuscle(pose, "Spine Front-Back", -0.15f);
+                }
+                else if (player.ActiveUberPose == 2)
+                {
+                    SetMuscle(pose, "Left Arm Down-Up", -0.9f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.7f);
+                    SetMuscle(pose, "Spine Front-Back", 0.55f);
+                    SetMuscle(pose, "Left Upper Leg Front-Back", 0.7f);
+                    SetMuscle(pose, "Right Upper Leg Front-Back", -0.2f);
+                }
+                else
+                {
+                    SetMuscle(pose, "Left Arm Down-Up", 0.8f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.2f);
+                    SetMuscle(pose, "Left Forearm Stretch", 0.2f);
+                    SetMuscle(pose, "Spine Front-Back", 0.2f + 0.2f * t);
+                }
+                return;
+            }
+
+            if (player.IsFlipping)
+            {
+                float tuck = Mathf.Sin(player.FlipProgress01 * Mathf.PI);
+                SetMuscle(pose, "Left Upper Leg Front-Back", 0.35f + 0.45f * tuck);
+                SetMuscle(pose, "Right Upper Leg Front-Back", 0.35f + 0.45f * tuck);
+                SetMuscle(pose, "Left Lower Leg Stretch", 0.25f + 0.45f * tuck);
+                SetMuscle(pose, "Right Lower Leg Stretch", 0.25f + 0.45f * tuck);
+                SetMuscle(pose, "Spine Front-Back", 0.25f + 0.35f * tuck);
+            }
+
+            if (player.GrabPoseBlend <= 0.05f) return;
+            float g = player.GrabPoseBlend;
+            SetMuscle(pose, "Left Lower Leg Stretch", Mathf.Lerp(0.28f, -0.15f, g));
+            SetMuscle(pose, "Right Lower Leg Stretch", Mathf.Lerp(0.28f, -0.15f, g));
+            SetMuscle(pose, "Left Upper Leg Front-Back", Mathf.Lerp(0.48f, 0.95f, g));
+            SetMuscle(pose, "Right Upper Leg Front-Back", Mathf.Lerp(0.48f, 0.95f, g));
+            SetMuscle(pose, "Spine Front-Back", Mathf.Lerp(0.38f, 0.62f, g));
+            SetMuscle(pose, "Chest Front-Back", Mathf.Lerp(0.16f, 0.38f, g));
+            switch (player.GrabKind)
+            {
+                case 2: // Mute
+                    SetMuscle(pose, "Left Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.72f);
+                    SetMuscle(pose, "Left Forearm Stretch", -0.15f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.18f);
+                    SetMuscle(pose, "Right Arm Front-Back", -0.12f);
+                    SetMuscle(pose, "Spine Left-Right", 0.28f);
+                    break;
+                case 3: // Melon
+                    SetMuscle(pose, "Left Arm Down-Up", -0.92f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.62f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.12f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.18f);
+                    break;
+                case 4: // Method
+                    SetMuscle(pose, "Left Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.35f);
+                    SetMuscle(pose, "Right Arm Down-Up", -0.05f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.22f);
+                    SetMuscle(pose, "Spine Front-Back", -0.15f);
+                    SetMuscle(pose, "Chest Front-Back", -0.25f);
+                    break;
+                case 5: // Stalefish
+                    SetMuscle(pose, "Right Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Right Arm Front-Back", -0.7f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.1f);
+                    SetMuscle(pose, "Left Arm Front-Back", 0.16f);
+                    SetMuscle(pose, "Spine Twist Left-Right", 0.35f);
+                    break;
+                case 6: // Nose
+                    SetMuscle(pose, "Left Arm Front-Back", 0.9f);
+                    SetMuscle(pose, "Left Arm Down-Up", -0.85f);
+                    SetMuscle(pose, "Right Arm Down-Up", 0.4f);
+                    SetMuscle(pose, "Spine Front-Back", 0.55f);
+                    break;
+                default: // Indy
+                    SetMuscle(pose, "Right Arm Down-Up", -0.95f);
+                    SetMuscle(pose, "Right Arm Front-Back", 0.68f);
+                    SetMuscle(pose, "Right Forearm Stretch", -0.2f);
+                    SetMuscle(pose, "Left Arm Down-Up", 0.58f);
+                    SetMuscle(pose, "Left Arm Front-Back", -0.25f);
+                    break;
+            }
+        }
+
+        public const float GrabReachPassMeters = 0.12f;
+        public const float BootLockPassMeters = 0.06f;
+        public static float LastGrabHandDistance = -1f;
+        public static float LastLeftBootToBoard = -1f;
+        public static float LastRightBootToBoard = -1f;
+        public static float PeakGrabHandDistance = -1f;
+        public static float PeakLeftBootToBoard = -1f;
+        public static float PeakRightBootToBoard = -1f;
+        public static float PeakLeftBinding = -1f;
+        public static float PeakRightBinding = -1f;
+        public static float PeakHipAboveDeck = 99f;
+        public static float PeakKneeAboveDeck = 99f;
+        public static float PeakAnkleSpacing = -1f;
+        public static float PeakFootDeckAngle = -1f;
+        public static bool PeakBodyThroughBoard;
+        public static int LastAppliedGrabKind;
+        private static bool _grabDistanceLogged;
+        private static MaterialPropertyBlock _boardGlowBlock;
+        private static MaterialPropertyBlock BoardGlowBlock
+        {
+            get
+            {
+                if (_boardGlowBlock == null) _boardGlowBlock = new MaterialPropertyBlock();
+                return _boardGlowBlock;
+            }
+        }
+
+        public static void ResetGrabDistanceLog()
+        {
+            _grabDistanceLogged = false;
+            LastGrabHandDistance = -1f;
+            LastLeftBootToBoard = -1f;
+            LastRightBootToBoard = -1f;
+            PeakGrabHandDistance = -1f;
+            PeakLeftBootToBoard = -1f;
+            PeakRightBootToBoard = -1f;
+            PeakLeftBinding = -1f;
+            PeakRightBinding = -1f;
+            PeakHipAboveDeck = 99f;
+            PeakKneeAboveDeck = 99f;
+            PeakAnkleSpacing = -1f;
+            PeakFootDeckAngle = -1f;
+            PeakBodyThroughBoard = false;
+            LastAppliedGrabKind = 0;
+        }
+
+        /// <summary>
+        /// Last write of the frame. Rebuilds the 238b54d sideways ride stance,
+        /// then layers grab and flip on top. Does not replace the stance.
+        /// </summary>
+        public static void ApplyFinalPlayerTrickPose()
+        {
+            if (!Application.isPlaying) return;
+            CacheRiderRefs();
+
+            SnowboardController player = _cachedPlayer;
+            if (player != null)
+            {
+                RiderRagdoll playerRagdoll = player.GetComponent<RiderRagdoll>();
+                Animator animator = player.GetComponentInChildren<Animator>();
+                if (playerRagdoll != null && playerRagdoll.PoseLocked)
+                {
+                    animator = null;
+                }
+                RiderPoser poser = animator != null ? PoserFor(player.transform) : null;
+                if (poser != null)
+                {
+                    ApplyBoostBoardGlow(player, animator);
+                    poser.Tick();
+                    MeasurePoser(poser, player);
+                    TrickSelfCheck.Sample(player, animator);
+                    animator = null;
+                }
+                if (animator != null && animator.isHuman)
+                {
+                    ApplyBoostBoardGlow(player, animator);
+                    LastStanceFrame.Remove(animator.transform.GetHashCode());
+                    ApplySnowboardStance(animator, animator.transform, player.CarveTravelDirection);
+                    ApplyVisibleFlip(player, animator);
+                    if (player.IsAirborne || Mathf.Abs(player.CarveBankDegrees) > 0.05f)
+                    {
+                        LastStanceFrame.Remove(animator.transform.GetHashCode());
+                        EnforceSidewaysStance(animator, animator.transform, player.CarveTravelDirection);
+                    }
+                    if (player.GrabPoseBlend > 0.2f)
+                    {
+                        ReachGrabHandToBoard(animator, animator.transform, player);
+                        LogGrabDistanceOnce(animator, animator.transform, player);
+                    }
+                    else if (player.ActiveUberPose >= 0 && !player.BoardDetached)
+                    {
+                        LockBoardToBoots(animator, animator.transform, player);
+                        MeasureBootLock(animator, animator.transform);
+                    }
+                    else if (player.IsGrounded && player.GrabPoseBlend < 0.05f)
+                    {
+                        LogRideBootLock(animator, animator.transform);
+                    }
+                    DriveDrawnSkinsFromAnimator(player.transform, animator);
+                    TrickSelfCheck.Sample(player, animator);
+                }
+            }
+
+            PackRivalAI[] rivals = _cachedRivals;
+            if (rivals != null)
+            {
+                for (int i = 0; i < rivals.Length; i++)
+                {
+                    PackRivalAI rival = rivals[i];
+                    if (rival == null) continue;
+                    RiderRagdoll rivalRagdoll = rival.GetComponent<RiderRagdoll>();
+                    if (rivalRagdoll != null && rivalRagdoll.PoseLocked) continue;
+                    RiderPoser rivalPoser = PoserFor(rival.transform);
+                    if (rivalPoser != null) { rivalPoser.Tick(); continue; }
+                    Animator posed = rival.GetComponentInChildren<Animator>();
+                    if (posed == null) continue;
+                    LastStanceFrame.Remove(posed.transform.GetHashCode());
+                    ApplySnowboardStance(posed, posed.transform, rival.transform.forward);
+                    DriveDrawnSkinsFromAnimator(rival.transform, posed);
+                }
+            }
+
+            TrickSelfCheck.SampleAll();
+        }
+
+        private static float _nextPoserMeasure;
+
+        private static void MeasurePoser(RiderPoser poser, SnowboardController player)
+        {
+            if (player.IsGrounded && player.GrabPoseBlend < 0.05f)
+            {
+                if (Time.unscaledTime < _nextRideBootLog) return;
+                _nextRideBootLog = Time.unscaledTime + 1f;
+                RiderPoser.Measure g = poser.MeasureMesh();
+                LastRideLeftBootToBoard = LastLeftBootToBoard = g.gapL;
+                LastRideRightBootToBoard = LastRightBootToBoard = g.gapR;
+                TrickSelfCheck.Append((g.crossed ? "WARNING" : "INFO") + " ride leftBootToBoard=" + g.gapL.ToString("0.000")
+                    + " rightBootToBoard=" + g.gapR.ToString("0.000") + " crossed=" + g.crossed);
+                return;
+            }
+            if (player.GrabPoseBlend < 0.85f || !player.GrabNameSettled || !player.IsAirborne || poser.Switching) return;
+            if (_grabDistanceLogged && Time.unscaledTime < _nextPoserMeasure) return;
+            _nextPoserMeasure = Time.unscaledTime + 0.1f;
+
+            RiderPoser.Measure m = poser.MeasureMesh();
+            LastGrabHandDistance = m.hand;
+            LastLeftBootToBoard = m.gapL;
+            LastRightBootToBoard = m.gapR;
+            PeakGrabHandDistance = Mathf.Max(PeakGrabHandDistance, m.hand);
+            PeakLeftBootToBoard = Mathf.Max(PeakLeftBootToBoard, m.gapL);
+            PeakRightBootToBoard = Mathf.Max(PeakRightBootToBoard, m.gapR);
+            PeakLeftBinding = Mathf.Max(PeakLeftBinding, m.soleL);
+            PeakRightBinding = Mathf.Max(PeakRightBinding, m.soleR);
+            PeakHipAboveDeck = Mathf.Min(PeakHipAboveDeck, m.hip);
+            PeakKneeAboveDeck = Mathf.Min(PeakKneeAboveDeck, m.knee);
+            PeakAnkleSpacing = PeakAnkleSpacing < 0f ? m.spacing : Mathf.Min(PeakAnkleSpacing, m.spacing);
+            PeakFootDeckAngle = Mathf.Max(PeakFootDeckAngle, m.footAngle);
+            if (m.through || m.crossed) PeakBodyThroughBoard = true;
+            LastAppliedGrabKind = player.GrabKind;
+            if (_grabDistanceLogged) return;
+            _grabDistanceLogged = true;
+            bool ok = m.hand < GrabReachPassMeters && m.gapL < BootLockPassMeters && m.gapR < BootLockPassMeters;
+            TrickSelfCheck.Append((ok ? "PASS" : "FAIL") + " grab kind=" + player.GrabName
+                + " handToBoard=" + m.hand.ToString("0.000")
+                + " leftBootToBoard=" + m.gapL.ToString("0.000")
+                + " rightBootToBoard=" + m.gapR.ToString("0.000"));
+        }
+
+        /// <summary>
+        /// Rotate the visible rider and board around the board's lateral axis.
+        /// Applied after stance so a later alignment pass cannot leave the flip unseen.
+        /// </summary>
+        private static void ApplyVisibleFlip(SnowboardController player, Animator animator)
+        {
+            if (player == null || animator == null || !player.IsAirborne) return;
+            float pitch = player.AirPitchAccum;
+            if (Mathf.Abs(pitch) < 0.05f) return;
+
+            Transform model = animator.transform;
+            Transform board = FindBoardRoot(model);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            Vector3 pivot = model.position + Vector3.up * 0.9f;
+            if (leftFoot != null && rightFoot != null) pivot = (leftFoot.position + rightFoot.position) * 0.5f;
+
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 lateral = Vector3.Cross(Vector3.up, travel);
+            if (lateral.sqrMagnitude < 0.0004f) lateral = Vector3.right;
+            lateral.Normalize();
+
+            // Stance already applied nose pitch. Add the accumulated flip on the same axis.
+            float already = player.AirNosePitchDegrees;
+            float extra = pitch;
+            if (Mathf.Abs(extra) < 0.05f) return;
+            RotateRiderAndBoard(model, board, pivot, lateral, -extra);
+        }
+
+        private static void ReachGrabHandToBoard(Animator animator, Transform model, SnowboardController player)
+        {
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            if (board == null) return;
+
+            bool leftHand = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
+            HumanBodyBones handBone = leftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand;
+            HumanBodyBones lowerBone = leftHand ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm;
+            HumanBodyBones upperBone = leftHand ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm;
+            Transform hand = animator.GetBoneTransform(handBone);
+            Transform lower = animator.GetBoneTransform(lowerBone);
+            Transform upper = animator.GetBoneTransform(upperBone);
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Transform chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+            if (chest == null) chest = animator.GetBoneTransform(HumanBodyBones.Spine);
+            if (hand == null || lower == null || upper == null) return;
+
+            float blend = Mathf.Clamp01(player.GrabPoseBlend);
+            Vector3 travel = player.CarveTravelDirection;
+            TuckLegsAndFoldTorso(animator, hips, chest, travel, blend, player.GrabKind);
+            SeatFeetInBindings(animator, model, travel);
+            LockBoardToBoots(animator, model, player);
+            SeatFeetInBindings(animator, model, travel);
+
+            Vector3 target;
+            if (!TryGrabTarget(board, player, out target)) return;
+
+            Vector3 pole = (chest != null ? chest.position : upper.position)
+                + Vector3.Cross(Vector3.up, travel) * (leftHand ? -0.35f : 0.35f)
+                - travel * 0.12f;
+            // Lean the chest toward the edge so the hand can actually reach it.
+            if (chest != null && blend > 0.2f)
+            {
+                Vector3 toTarget = target - chest.position;
+                if (toTarget.sqrMagnitude > 0.0004f)
+                {
+                    chest.rotation = Quaternion.Slerp(chest.rotation, Quaternion.LookRotation(toTarget.normalized, Vector3.up), 0.35f * blend);
+                }
+            }
+            for (int pass = 0; pass < 4; pass++)
+            {
+                SolveTwoBoneIK(upper, lower, hand, target, pole, blend);
+            }
+            LockBoardToBoots(animator, model, player);
+            SeatFeetInBindings(animator, model, travel);
+            if (!TryGrabTarget(board, player, out target)) return;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                SolveTwoBoneIK(upper, lower, hand, target, pole, blend);
+            }
+            LockBoardToBoots(animator, model, player);
+            SeatFeetInBindings(animator, model, travel);
+            PoseFreeArm(animator, player, travel, blend);
+        }
+
+        private static void TuckLegsAndFoldTorso(Animator animator, Transform hips, Transform chest, Vector3 travel, float blend, int grabKind)
+        {
+            if (animator == null || !animator.isHuman || blend <= 0.001f) return;
+
+            Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightUpper = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform rightLower = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            if (leftUpper == null || leftLower == null || leftFoot == null || rightUpper == null || rightLower == null || rightFoot == null) return;
+
+            travel.y = 0f;
+            if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
+            travel.Normalize();
+
+            // Feet stay on the bindings. The knees fold up toward the chest and
+            // the hips stay above the deck. Dropping the hips put the seat through the board.
+            Vector3 leftHold = leftFoot.position;
+            Vector3 rightHold = rightFoot.position;
+            float deckY = Mathf.Min(leftHold.y, rightHold.y);
+            if (hips != null && hips.position.y < deckY + 0.28f)
+            {
+                Vector3 hip = hips.position;
+                hip.y = deckY + 0.34f;
+                hips.position = hip;
+            }
+
+            float fold = grabKind == 4 ? 28f : 16f;
+            float lean = grabKind == 4 ? -22f : 14f;
+            Vector3 axis = Vector3.Cross(Vector3.up, travel).normalized;
+            if (hips != null) hips.Rotate(axis, lean * blend, Space.World);
+            Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+            if (spine != null) spine.Rotate(axis, fold * blend, Space.World);
+            if (grabKind == 5 && hips != null) hips.Rotate(Vector3.up, -16f * blend, Space.World);
+            if (grabKind == 2 && chest != null) chest.Rotate(axis, 10f * blend, Space.World);
+
+            Vector3 chestPoint = chest != null ? chest.position : (hips != null ? hips.position + Vector3.up * 0.25f : leftHold + Vector3.up * 0.7f);
+            Vector3 leftPole = leftHold + Vector3.up * 0.42f + (chestPoint - leftHold) * 0.15f;
+            Vector3 rightPole = rightHold + Vector3.up * 0.42f + (chestPoint - rightHold) * 0.15f;
+            SolveTwoBoneIK(leftUpper, leftLower, leftFoot, leftHold, leftPole, blend);
+            SolveTwoBoneIK(rightUpper, rightLower, rightFoot, rightHold, rightPole, blend);
+        }
+
+        /// <summary>
+        /// Regular stance: left foot in the front binding, right foot in the back,
+        /// knees over their own boots. The torso stays sideways.
+        /// </summary>
+        private static void SeatFeetInBindings(Animator animator, Transform model, Vector3 travelForward)
+        {
+            if (animator == null || !animator.isHuman || model == null) return;
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightUpper = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform rightLower = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            Renderer renderer = BoardRenderer(board);
+            if (board == null || renderer == null || leftFoot == null || rightFoot == null) return;
+
+            int lengthAxis;
+            int widthAxis;
+            int thinAxis;
+            if (!TryBoardLocalAxes(renderer, out lengthAxis, out widthAxis, out thinAxis)) return;
+
+            Vector3 travel = travelForward;
+            travel.y = 0f;
+            if (travel.sqrMagnitude < 0.0004f) travel = Vector3.forward;
+            travel.Normalize();
+            Vector3 lengthWorld = renderer.transform.TransformDirection(AxisVector(lengthAxis));
+            float lengthSign = Vector3.Dot(lengthWorld, travel) >= 0f ? 1f : -1f;
+            Bounds local = renderer.localBounds;
+            float stance = Mathf.Min(0.22f, local.extents[lengthAxis] * 0.42f);
+
+            Vector3 frontLocal = local.center;
+            Vector3 backLocal = local.center;
+            frontLocal[lengthAxis] += lengthSign * stance;
+            backLocal[lengthAxis] -= lengthSign * stance;
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            float thinSign = Vector3.Dot(thinWorld, Vector3.up) >= 0f ? 1f : -1f;
+            frontLocal[thinAxis] += thinSign * local.extents[thinAxis];
+            backLocal[thinAxis] += thinSign * local.extents[thinAxis];
+
+            SnowboardController rider = animator.GetComponentInParent<SnowboardController>();
+            if (rider != null && !rider.IsAirborne)
+            {
+                float lead = Mathf.Clamp(rider.CarveYawDegrees / 34f, -1f, 1f) * 0.03f;
+                frontLocal[lengthAxis] += lengthSign * -lead;
+                backLocal[lengthAxis] += lengthSign * lead;
+            }
+
+            float scale = Mathf.Max(0.01f, model.lossyScale.y);
+            Vector3 front = renderer.transform.TransformPoint(frontLocal) + Vector3.up * (0.07f * scale);
+            Vector3 back = renderer.transform.TransformPoint(backLocal) + Vector3.up * (0.07f * scale);
+            Vector3 leftPole = front + Vector3.up * 0.28f + travel * 0.08f;
+            Vector3 rightPole = back + Vector3.up * 0.28f - travel * 0.04f;
+            SolveTwoBoneIK(leftUpper, leftLower, leftFoot, front, leftPole, 1f);
+            SolveTwoBoneIK(rightUpper, rightLower, rightFoot, back, rightPole, 1f);
+
+            Vector3 toe = Vector3.Cross(Vector3.up, travel).normalized;
+            if (toe.sqrMagnitude > 0.0004f)
+            {
+                leftFoot.rotation = Quaternion.LookRotation(toe, Vector3.up);
+                rightFoot.rotation = Quaternion.LookRotation(toe, Vector3.up);
+            }
+        }
+
+        private static void PoseFreeArm(Animator animator, SnowboardController player, Vector3 travel, float blend)
+        {
+            if (animator == null || player == null || blend < 0.2f) return;
+            bool leftGrabs = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
+            HumanBodyBones upperBone = leftGrabs ? HumanBodyBones.RightUpperArm : HumanBodyBones.LeftUpperArm;
+            HumanBodyBones lowerBone = leftGrabs ? HumanBodyBones.RightLowerArm : HumanBodyBones.LeftLowerArm;
+            HumanBodyBones handBone = leftGrabs ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand;
+            Transform upper = animator.GetBoneTransform(upperBone);
+            Transform lower = animator.GetBoneTransform(lowerBone);
+            Transform hand = animator.GetBoneTransform(handBone);
+            Transform chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+            if (upper == null || lower == null || hand == null) return;
+            Vector3 side = Vector3.Cross(Vector3.up, travel).normalized * (leftGrabs ? -1f : 1f);
+            Vector3 target = (chest != null ? chest.position : upper.position) + side * 0.28f + Vector3.down * 0.18f - travel * 0.04f;
+            SolveTwoBoneIK(upper, lower, hand, target, upper.position + side * 0.2f, blend * 0.85f);
+        }
+
+        private static void LockBoardToBoots(Animator animator, Transform model, SnowboardController player)
+        {
+            if (animator == null || model == null || player == null || player.BoardDetached) return;
+            PinBoardToSoles(animator, model, player.CarveTravelDirection);
+        }
+
+        /// <summary>
+        /// Seat the deck on both soles in board space. World AABB placement
+        /// drops the board when the rider tucks or flips.
+        /// </summary>
+        private static void PinBoardToSoles(Animator animator, Transform model, Vector3 travelForward)
+        {
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            Renderer renderer = BoardRenderer(board);
+            if (board == null || leftFoot == null || rightFoot == null || renderer == null) return;
+
+            int lengthAxis;
+            int widthAxis;
+            int thinAxis;
+            if (!TryBoardLocalAxes(renderer, out lengthAxis, out widthAxis, out thinAxis)) return;
+
+            float scale = Mathf.Max(0.01f, model.lossyScale.y);
+            Vector3 upHint = model.up.sqrMagnitude > 0.0004f ? model.up.normalized : Vector3.up;
+            Vector3 soleLeft = leftFoot.position - upHint * (0.07f * scale);
+            Vector3 soleRight = rightFoot.position - upHint * (0.07f * scale);
+            Vector3 soleMid = (soleLeft + soleRight) * 0.5f;
+
+            Vector3 length = soleRight - soleLeft;
+            length = Vector3.ProjectOnPlane(length, upHint);
+            if (length.sqrMagnitude < 0.0004f)
+            {
+                length = Vector3.ProjectOnPlane(travelForward, upHint);
+            }
+            if (length.sqrMagnitude < 0.0004f) return;
+            length.Normalize();
+            // Keep the nose toward travel when the feet already span the deck.
+            Vector3 travel = Vector3.ProjectOnPlane(travelForward, upHint);
+            if (travel.sqrMagnitude > 0.0004f && Vector3.Dot(length, travel) < 0f) length = -length;
+
+            Vector3 across = Vector3.Cross(upHint, length);
+            if (across.sqrMagnitude < 0.0004f) across = Vector3.right;
+            across.Normalize();
+            Vector3 deckUp = Vector3.Cross(length, across).normalized;
+            if (Vector3.Dot(deckUp, upHint) < 0f) deckUp = -deckUp;
+
+            if (!OrientBoard(board, length, deckUp)) return;
+
+            Bounds local = renderer.localBounds;
+            Vector3 deckLocal = local.center;
+            float thinSign = 1f;
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            if (Vector3.Dot(thinWorld, deckUp) < 0f) thinSign = -1f;
+            deckLocal[thinAxis] += thinSign * local.extents[thinAxis];
+
+            Vector3 deckWorld = renderer.transform.TransformPoint(deckLocal);
+            board.position += soleMid - deckWorld;
+
+            // Slide along the deck so each sole sits over its binding, not past the edge.
+            Vector3 leftLocal = renderer.transform.InverseTransformPoint(soleLeft);
+            Vector3 rightLocal = renderer.transform.InverseTransformPoint(soleRight);
+            float soleLength = (leftLocal[lengthAxis] + rightLocal[lengthAxis]) * 0.5f;
+            float deckLength = local.center[lengthAxis];
+            float lengthScale = AxisWorldScale(renderer.transform, lengthAxis);
+            board.position += renderer.transform.TransformDirection(AxisVector(lengthAxis)) * ((soleLength - deckLength) * lengthScale);
+        }
+
+        private static bool TryBoardLocalAxes(Renderer renderer, out int lengthAxis, out int widthAxis, out int thinAxis)
+        {
+            lengthAxis = 0;
+            widthAxis = 2;
+            thinAxis = 1;
+            if (renderer == null) return false;
+            Vector3 size = renderer.localBounds.size;
+            float[] components = { Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z) };
+            lengthAxis = 0;
+            thinAxis = 0;
+            for (int i = 1; i < 3; i++)
+            {
+                if (components[i] > components[lengthAxis]) lengthAxis = i;
+                if (components[i] < components[thinAxis]) thinAxis = i;
+            }
+            if (lengthAxis == thinAxis) return false;
+            widthAxis = 3 - lengthAxis - thinAxis;
+            return true;
+        }
+
+        private static float AxisWorldScale(Transform t, int axis)
+        {
+            Vector3 scale = t.lossyScale;
+            float value = axis == 0 ? scale.x : axis == 1 ? scale.y : scale.z;
+            return Mathf.Max(0.01f, Mathf.Abs(value));
+        }
+
+        public static float LastRideLeftBootToBoard = -1f;
+        public static float LastRideRightBootToBoard = -1f;
+        private static float _nextRideBootLog;
+
+        private static void MeasureBootLock(Animator animator, Transform model)
+        {
+            if (animator == null || model == null) return;
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            if (board == null || leftFoot == null || rightFoot == null) return;
+
+            LastLeftBootToBoard = SoleToBindingLocal(board, leftFoot, model);
+            LastRightBootToBoard = SoleToBindingLocal(board, rightFoot, model);
+        }
+
+        public static void LogRideBootLock(Animator animator, Transform model)
+        {
+            if (animator == null || model == null || Time.unscaledTime < _nextRideBootLog) return;
+            _nextRideBootLog = Time.unscaledTime + 1f;
+            MeasureBootLock(animator, model);
+            LastRideLeftBootToBoard = LastLeftBootToBoard;
+            LastRideRightBootToBoard = LastRightBootToBoard;
+            TrickSelfCheck.Append("INFO ride leftBootToBoard=" + LastRideLeftBootToBoard.ToString("0.000")
+                + " rightBootToBoard=" + LastRideRightBootToBoard.ToString("0.000"));
+        }
+
+        private static void MeasureGrabPose(Animator animator, Transform model, SnowboardController player)
+        {
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            Renderer renderer = BoardRenderer(board);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            Transform leftKnee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform rightKnee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            if (renderer == null || leftFoot == null || rightFoot == null || hips == null) return;
+
+            int lengthAxis;
+            int widthAxis;
+            int thinAxis;
+            if (!TryBoardLocalAxes(renderer, out lengthAxis, out widthAxis, out thinAxis)) return;
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 lengthWorld = renderer.transform.TransformDirection(AxisVector(lengthAxis));
+            float lengthSign = Vector3.Dot(lengthWorld, travel) >= 0f ? 1f : -1f;
+            Bounds local = renderer.localBounds;
+            float stance = Mathf.Min(0.22f, local.extents[lengthAxis] * 0.42f);
+            Vector3 frontLocal = local.center;
+            Vector3 backLocal = local.center;
+            frontLocal[lengthAxis] += lengthSign * stance;
+            backLocal[lengthAxis] -= lengthSign * stance;
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            float thinSign = Vector3.Dot(thinWorld, Vector3.up) >= 0f ? 1f : -1f;
+            frontLocal[thinAxis] += thinSign * local.extents[thinAxis];
+            backLocal[thinAxis] += thinSign * local.extents[thinAxis];
+            Vector3 front = renderer.transform.TransformPoint(frontLocal);
+            Vector3 back = renderer.transform.TransformPoint(backLocal);
+            float scale = Mathf.Max(0.01f, model.lossyScale.y);
+            Vector3 leftSole = leftFoot.position - Vector3.up * (0.07f * scale);
+            Vector3 rightSole = rightFoot.position - Vector3.up * (0.07f * scale);
+            float leftBind = Vector3.Distance(leftSole, front);
+            float rightBind = Vector3.Distance(rightSole, back);
+            PeakLeftBinding = PeakLeftBinding < 0f ? leftBind : Mathf.Max(PeakLeftBinding, leftBind);
+            PeakRightBinding = PeakRightBinding < 0f ? rightBind : Mathf.Max(PeakRightBinding, rightBind);
+
+            float deckY = (front.y + back.y) * 0.5f;
+            float hipAbove = hips.position.y - deckY;
+            float kneeAbove = 99f;
+            if (leftKnee != null) kneeAbove = Mathf.Min(kneeAbove, leftKnee.position.y - deckY);
+            if (rightKnee != null) kneeAbove = Mathf.Min(kneeAbove, rightKnee.position.y - deckY);
+            PeakHipAboveDeck = Mathf.Min(PeakHipAboveDeck, hipAbove);
+            PeakKneeAboveDeck = Mathf.Min(PeakKneeAboveDeck, kneeAbove);
+            float spacing = Vector3.Distance(leftFoot.position, rightFoot.position);
+            PeakAnkleSpacing = PeakAnkleSpacing < 0f ? spacing : Mathf.Min(PeakAnkleSpacing, spacing);
+            float footAngle = Vector3.Angle(leftFoot.up, thinWorld * thinSign);
+            footAngle = Mathf.Max(footAngle, Vector3.Angle(rightFoot.up, thinWorld * thinSign));
+            PeakFootDeckAngle = Mathf.Max(PeakFootDeckAngle, footAngle);
+            if (hipAbove < 0.12f || kneeAbove < 0.02f || hips.position.y < deckY) PeakBodyThroughBoard = true;
+        }
+
+        public static bool GrabPoseHonest()
+        {
+            return PeakLeftBinding >= 0f && PeakLeftBinding < 0.08f
+                && PeakRightBinding >= 0f && PeakRightBinding < 0.08f
+                && PeakHipAboveDeck > 0.16f
+                && PeakKneeAboveDeck > 0.04f
+                && PeakAnkleSpacing > 0.28f
+                && PeakFootDeckAngle < 55f
+                && !PeakBodyThroughBoard
+                && PeakGrabHandDistance >= 0f && PeakGrabHandDistance < GrabReachPassMeters;
+        }
+
+        private static float SoleToBindingLocal(Transform board, Transform foot, Transform model)
+        {
+            Renderer renderer = BoardRenderer(board);
+            if (renderer == null || board == null || foot == null) return 99f;
+
+            int lengthAxis;
+            int widthAxis;
+            int thinAxis;
+            if (!TryBoardLocalAxes(renderer, out lengthAxis, out widthAxis, out thinAxis)) return 99f;
+
+            float scale = model != null ? Mathf.Max(0.01f, model.lossyScale.y) : 1f;
+            Vector3 upHint = model != null && model.up.sqrMagnitude > 0.0004f ? model.up.normalized : Vector3.up;
+            Vector3 sole = foot.position - upHint * (0.07f * scale);
+
+            Bounds local = renderer.localBounds;
+            Vector3 soleLocal = renderer.transform.InverseTransformPoint(sole);
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            float thinSign = Vector3.Dot(thinWorld, upHint) >= 0f ? 1f : -1f;
+
+            Vector3 binding = local.center;
+            binding[thinAxis] += thinSign * local.extents[thinAxis];
+            binding[lengthAxis] = Mathf.Clamp(soleLocal[lengthAxis], local.min[lengthAxis], local.max[lengthAxis]);
+            binding[widthAxis] = Mathf.Clamp(soleLocal[widthAxis], local.min[widthAxis], local.max[widthAxis]);
+
+            Vector3 bindingWorld = renderer.transform.TransformPoint(binding);
+            float distance = Vector3.Distance(sole, bindingWorld);
+            // A boot under the deck is off the binding even if the thin-axis gap is small.
+            float side = (soleLocal[thinAxis] - local.center[thinAxis]) * thinSign;
+            if (side < -0.01f) distance = Mathf.Max(distance, 0.08f);
+            return distance;
+        }
+
+        private static void SolveTwoBoneIK(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 pole, float blend)
+        {
+            if (upper == null || lower == null || hand == null || blend <= 0.001f) return;
+
+            Vector3 root = upper.position;
+            float lenUpper = Vector3.Distance(root, lower.position);
+            float lenLower = Vector3.Distance(lower.position, hand.position);
+            if (lenUpper < 0.01f || lenLower < 0.01f) return;
+
+            Vector3 toTarget = target - root;
+            float dist = Mathf.Clamp(toTarget.magnitude, 0.02f, lenUpper + lenLower - 0.002f);
+            Vector3 dir = toTarget.sqrMagnitude > 0.000001f ? toTarget.normalized : upper.forward;
+
+            float cosShoulder = (lenUpper * lenUpper + dist * dist - lenLower * lenLower) / (2f * lenUpper * dist);
+            cosShoulder = Mathf.Clamp(cosShoulder, -1f, 1f);
+            float shoulderAngle = Mathf.Acos(cosShoulder) * Mathf.Rad2Deg;
+
+            Vector3 poleDir = pole - root;
+            Vector3 axis = Vector3.Cross(dir, poleDir);
+            if (axis.sqrMagnitude < 0.000001f) axis = Vector3.Cross(dir, Vector3.up);
+            if (axis.sqrMagnitude < 0.000001f) axis = Vector3.right;
+            axis.Normalize();
+
+            Vector3 elbowDir = Quaternion.AngleAxis(shoulderAngle, axis) * dir;
+            Vector3 elbow = root + elbowDir * lenUpper;
+
+            RotateBoneToward(upper, lower.position, elbow, blend);
+            RotateBoneToward(lower, hand.position, target, blend);
+            RotateBoneToward(upper, hand.position, target, blend * 0.35f);
+            RotateBoneToward(lower, hand.position, target, blend);
+        }
+
+        private static void RotateBoneToward(Transform bone, Vector3 currentEnd, Vector3 desiredEnd, float blend)
+        {
+            Vector3 from = currentEnd - bone.position;
+            Vector3 to = desiredEnd - bone.position;
+            if (from.sqrMagnitude < 0.000001f || to.sqrMagnitude < 0.000001f) return;
+            Quaternion delta = Quaternion.FromToRotation(from, to);
+            bone.rotation = Quaternion.Slerp(bone.rotation, delta * bone.rotation, Mathf.Clamp01(blend));
+        }
+
+        private static bool TryGrabTarget(Transform board, SnowboardController player, out Vector3 target)
+        {
+            target = Vector3.zero;
+            Renderer renderer = BoardRenderer(board);
+            if (renderer == null || player == null) return false;
+
+            int lengthAxis;
+            int widthAxis;
+            int thinAxis;
+            if (!TryBoardLocalAxes(renderer, out lengthAxis, out widthAxis, out thinAxis)) return false;
+
+            Bounds local = renderer.localBounds;
+            Vector3 travel = player.CarveTravelDirection;
+            Vector3 lengthWorld = renderer.transform.TransformDirection(AxisVector(lengthAxis));
+            float lengthSign = Vector3.Dot(lengthWorld, travel) >= 0f ? 1f : -1f;
+            Vector3 widthWorld = renderer.transform.TransformDirection(AxisVector(widthAxis));
+            Vector3 toe = Vector3.Cross(Vector3.up, travel);
+            float toeSign = Vector3.Dot(widthWorld, toe) >= 0f ? 1f : -1f;
+            Vector3 thinWorld = renderer.transform.TransformDirection(AxisVector(thinAxis));
+            float thinSign = Vector3.Dot(thinWorld, Vector3.up) >= 0f ? 1f : -1f;
+
+            Vector3 localTarget = local.center;
+            localTarget[thinAxis] += thinSign * local.extents[thinAxis];
+            float halfLength = local.extents[lengthAxis];
+            float halfWidth = local.extents[widthAxis];
+            switch (player.GrabKind)
+            {
+                case 2: // Mute: front hand, toe edge, near the front foot
+                    localTarget[widthAxis] += toeSign * halfWidth;
+                    localTarget[lengthAxis] += lengthSign * halfLength * 0.42f;
+                    break;
+                case 3: // Melon: front hand, heel edge, between the feet
+                    localTarget[widthAxis] += -toeSign * halfWidth;
+                    localTarget[lengthAxis] += lengthSign * halfLength * 0.05f;
+                    break;
+                case 4: // Method: front hand, heel edge, board pulled up behind
+                    localTarget[widthAxis] += -toeSign * halfWidth;
+                    localTarget[lengthAxis] += -lengthSign * halfLength * 0.28f;
+                    break;
+                case 5: // Stalefish: back hand, heel edge, behind the back leg
+                    localTarget[widthAxis] += -toeSign * halfWidth;
+                    localTarget[lengthAxis] += -lengthSign * halfLength * 0.55f;
+                    break;
+                case 6: // Nose
+                    localTarget[lengthAxis] += lengthSign * halfLength * 0.92f;
+                    break;
+                default: // Indy: back hand, toe edge
+                    localTarget[widthAxis] += toeSign * halfWidth;
+                    localTarget[lengthAxis] += -lengthSign * halfLength * 0.25f;
+                    break;
+            }
+
+            target = renderer.transform.TransformPoint(localTarget);
+            return true;
+        }
+
+        private static void LogGrabDistanceOnce(Animator animator, Transform model, SnowboardController player)
+        {
+            if (player.GrabPoseBlend < 0.85f) return;
+            if (!player.GrabNameSettled) return;
+            if (!player.IsAirborne) return;
+            bool leftHand = player.GrabKind == 2 || player.GrabKind == 3 || player.GrabKind == 4 || player.GrabKind == 6;
+            Transform hand = animator.GetBoneTransform(leftHand ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            if (hand == null || board == null) return;
+
+            Vector3 target;
+            if (!TryGrabTarget(board, player, out target)) return;
+            LastGrabHandDistance = Vector3.Distance(hand.position, target);
+            MeasureBootLock(animator, model);
+            MeasureGrabPose(animator, model, player);
+            PeakGrabHandDistance = PeakGrabHandDistance < 0f ? LastGrabHandDistance : Mathf.Max(PeakGrabHandDistance, LastGrabHandDistance);
+            PeakLeftBootToBoard = PeakLeftBootToBoard < 0f ? LastLeftBootToBoard : Mathf.Max(PeakLeftBootToBoard, LastLeftBootToBoard);
+            PeakRightBootToBoard = PeakRightBootToBoard < 0f ? LastRightBootToBoard : Mathf.Max(PeakRightBootToBoard, LastRightBootToBoard);
+            LastAppliedGrabKind = player.GrabKind;
+            if (_grabDistanceLogged) return;
+            _grabDistanceLogged = true;
+
+            try
+            {
+                string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs"));
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                string path = System.IO.Path.Combine(dir, "trickdemo.txt");
+                bool bootsOk = PeakLeftBootToBoard >= 0f && PeakLeftBootToBoard < BootLockPassMeters
+                    && PeakRightBootToBoard >= 0f && PeakRightBootToBoard < BootLockPassMeters;
+                bool handOk = PeakGrabHandDistance >= 0f && PeakGrabHandDistance < GrabReachPassMeters;
+                string line = (handOk && bootsOk ? "PASS" : "FAIL")
+                    + " grab kind=" + player.GrabName
+                    + " handToBoard=" + PeakGrabHandDistance.ToString("0.000")
+                    + " leftBootToBoard=" + PeakLeftBootToBoard.ToString("0.000")
+                    + " rightBootToBoard=" + PeakRightBootToBoard.ToString("0.000");
+                System.IO.File.AppendAllText(path, line + "\n");
+            }
+            catch (System.Exception)
+            {
+            }
+        }
+
+        private static void ApplyBoostBoardGlow(SnowboardController player, Animator animator)
+        {
+            Transform board = FindBoardRoot(animator.transform);
+            if (board == null) board = FindBoard(animator.transform);
+            if (board == null) return;
+            Renderer[] renderers = GetCachedBoardRenderers(board);
+            bool glow = player.IsBoosting;
+            Color emission = glow ? new Color(1.6f, 0.85f, 0.15f, 1f) : Color.black;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                if (renderer == null) continue;
+                renderer.GetPropertyBlock(BoardGlowBlock);
+                BoardGlowBlock.SetColor("_EmissionColor", emission);
+                renderer.SetPropertyBlock(BoardGlowBlock);
+                if (glow && renderer.sharedMaterial != null) renderer.sharedMaterial.EnableKeyword("_EMISSION");
             }
         }
 
@@ -2059,7 +3299,7 @@ namespace TrickyLines
         private static bool TryBoardWorldBounds(Transform board, out Bounds bounds)
         {
             bounds = new Bounds();
-            Renderer[] renderers = board.GetComponentsInChildren<Renderer>(true);
+            Renderer[] renderers = GetCachedBoardRenderers(board);
             bool any = false;
             for (int i = 0; i < renderers.Length; i++)
             {
@@ -2152,8 +3392,24 @@ namespace TrickyLines
             return FindChildContaining(model, token);
         }
 
+        private static Renderer[] GetCachedBoardRenderers(Transform board)
+        {
+            if (board == null) return System.Array.Empty<Renderer>();
+            int id = board.GetHashCode();
+            Renderer[] cached;
+            if (CachedBoardRenderers.TryGetValue(id, out cached) && cached != null) return cached;
+            cached = board.GetComponentsInChildren<Renderer>(true);
+            CachedBoardRenderers[id] = cached;
+            return cached;
+        }
+
         private static Transform FindBoard(Transform model)
         {
+            if (model == null) return null;
+            int id = model.GetHashCode();
+            Transform cached;
+            if (CachedBoards.TryGetValue(id, out cached) && cached != null) return cached;
+
             Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
             Transform best = null;
             float bestSize = -1f;
@@ -2173,9 +3429,15 @@ namespace TrickyLines
                     best = renderers[i].transform;
                 }
             }
-            if (best != null) return best;
+            if (best != null)
+            {
+                CachedBoards[id] = best;
+                return best;
+            }
             Transform board = FindChildContaining(model, "jett_board");
-            return board != null ? board : FindChildContaining(model, "board");
+            if (board == null) board = FindChildContaining(model, "board");
+            if (board != null) CachedBoards[id] = board;
+            return board;
         }
 
         private static bool TryGetBoardLength(Transform board, out Vector3 lengthDir)
@@ -2389,7 +3651,7 @@ namespace TrickyLines
             }
 
             Rigidbody body = rival != null ? rival.GetComponent<Rigidbody>() : null;
-            float vertical = body != null ? body.velocity.y : 0f;
+            float vertical = body != null ? RiderPhysics.GetVelocity(body).y : 0f;
             if (vertical > 3.2f)
             {
                 return FirstAvailable(JumpIndyGrab, CarveFlow, IdleLounge);

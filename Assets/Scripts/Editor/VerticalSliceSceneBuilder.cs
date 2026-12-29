@@ -100,15 +100,15 @@ namespace TrickyLines.Editor
             cam.farClipPlane = 2200f;
             cam.backgroundColor = AlpineDaylight.Horizon;
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-            cam.allowHDR = true;
+            cam.allowHDR = false;
             cam.allowMSAA = true;
             camObj.AddComponent<AudioListener>();
 
             UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
-            camData.renderPostProcessing = true;
+            camData.renderPostProcessing = false;
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
-            camData.antialiasingQuality = AntialiasingQuality.High;
+            camData.antialiasingQuality = AntialiasingQuality.Medium;
 
             camObj.AddComponent<PlayModeFrameCapture>();
 
@@ -137,7 +137,8 @@ namespace TrickyLines.Editor
             if (Object.FindObjectOfType<EventSystem>() == null)
             {
                 GameObject es = new GameObject("EventSystem");
-                es.AddComponent<EventSystem>();
+                EventSystem eventSystem = es.AddComponent<EventSystem>();
+                eventSystem.sendNavigationEvents = false;
                 es.AddComponent<StandaloneInputModule>();
             }
 
@@ -194,7 +195,7 @@ namespace TrickyLines.Editor
             sun.type = LightType.Directional;
             sun.intensity = AlpineDaylight.SunIntensity;
             sun.color = AlpineDaylight.SunColor;
-            sun.shadows = LightShadows.Soft;
+            sun.shadows = LightShadows.Hard;
             sun.shadowStrength = 0.72f;
             sunObj.transform.rotation = Quaternion.Euler(AlpineDaylight.SunEuler);
 
@@ -213,10 +214,18 @@ namespace TrickyLines.Editor
 
         private static void RaiseAlpineShadowDistance()
         {
-            QualitySettings.shadowDistance = 110f;
+            QualitySettings.shadowDistance = 40f;
+            QualitySettings.shadowCascades = 2;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
+            QualitySettings.antiAliasing = 2;
             UniversalRenderPipelineAsset urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
-            if (urp == null || urp.shadowDistance >= 110f) return;
-            urp.shadowDistance = 110f;
+            if (urp == null) return;
+            urp.shadowDistance = 40f;
+            urp.supportsHDR = false;
+            urp.supportsCameraDepthTexture = false;
+            urp.supportsCameraOpaqueTexture = false;
+            urp.shadowCascadeCount = 2;
+            urp.msaaSampleCount = 2;
             EditorUtility.SetDirty(urp);
         }
 
@@ -299,8 +308,8 @@ namespace TrickyLines.Editor
             vignette.color.Override(new Color(0.55f, 0.72f, 0.90f));
 
             ChromaticAberration chroma = GetOrAdd<ChromaticAberration>(profile);
-            chroma.active = true;
-            chroma.intensity.Override(0.012f);
+            chroma.active = false;
+            chroma.intensity.Override(0f);
 
             ColorAdjustments grading = GetOrAdd<ColorAdjustments>(profile);
             grading.active = true;
@@ -428,10 +437,12 @@ namespace TrickyLines.Editor
                 AssetDatabase.CreateAsset(rendererData, UrpRendererPath);
             }
 
+#if !UNITY_6000_0_OR_NEWER
             if (rendererData.shaders == null)
             {
                 rendererData.shaders = new UniversalRendererData.ShaderResources();
             }
+#endif
 
             PostProcessData postProcessData = LoadDefaultPostProcessData();
             if (postProcessData != null)
@@ -445,10 +456,12 @@ namespace TrickyLines.Editor
             {
                 ResourceReloader.TryReloadAllNullIn(rendererData.postProcessData, UrpPackagePath);
             }
+#if !UNITY_6000_0_OR_NEWER
             if (rendererData.shaders == null || rendererData.shaders.blitPS == null)
             {
                 Debug.LogWarning("[Tricky Lines] URP renderer shaders did not reload. Confirm com.unity.render-pipelines.universal 14.0.11 is imported.");
             }
+#endif
             if (rendererData.postProcessData == null)
             {
                 Debug.LogWarning("[Tricky Lines] URP PostProcessData was not found. Tonemapping and bloom will not run until it is assigned.");
@@ -477,14 +490,16 @@ namespace TrickyLines.Editor
             if (defaultRenderer != null) defaultRenderer.intValue = 0;
             pipelineSO.ApplyModifiedPropertiesWithoutUndo();
 
-            urpAsset.supportsHDR = true;
-            urpAsset.msaaSampleCount = 4;
+            urpAsset.supportsHDR = false;
+            urpAsset.msaaSampleCount = 2;
             urpAsset.colorGradingMode = ColorGradingMode.HighDynamicRange;
-            urpAsset.shadowDistance = Mathf.Max(urpAsset.shadowDistance, 80f);
+            urpAsset.shadowDistance = 40f;
+            urpAsset.shadowCascadeCount = 2;
             SetPipelineFlag(urpAsset, "m_MainLightShadowsSupported", true);
             SetPipelineFlag(urpAsset, "m_AnyShadowsSupported", true);
-            SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", true);
-            SetPipelineFlag(urpAsset, "m_RequireDepthTexture", true);
+            SetPipelineFlag(urpAsset, "m_SoftShadowsSupported", false);
+            SetPipelineFlag(urpAsset, "m_RequireDepthTexture", false);
+            SetPipelineFlag(urpAsset, "m_RequireOpaqueTexture", false);
 
             GraphicsSettings.defaultRenderPipeline = urpAsset;
             QualitySettings.renderPipeline = urpAsset;
@@ -495,7 +510,8 @@ namespace TrickyLines.Editor
             EditorUtility.SetDirty(rendererData);
             EditorUtility.SetDirty(urpAsset);
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 4x MSAA, main-light shadows, post-processing).");
+            ApplyMidQualityLevel();
+            Debug.Log("[Tricky Lines] URP pipeline assigned (HDR, 2x MSAA, 2 shadow cascades, mid quality).");
         }
 
         private static void SetPipelineFlag(UniversalRenderPipelineAsset urpAsset, string propertyName, bool value)
@@ -552,6 +568,31 @@ namespace TrickyLines.Editor
                 }
             }
             quality.ApplyModifiedPropertiesWithoutUndo();
+            ApplyMidQualityLevel();
+        }
+
+        private static void ApplyMidQualityLevel()
+        {
+            string[] names = QualitySettings.names;
+            if (names == null || names.Length == 0) return;
+
+            int chosen = Mathf.Clamp(names.Length / 2, 0, names.Length - 1);
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (string.Equals(names[i], "Medium", System.StringComparison.OrdinalIgnoreCase))
+                {
+                    chosen = i;
+                    break;
+                }
+            }
+
+            QualitySettings.SetQualityLevel(chosen, true);
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
+            QualitySettings.shadowResolution = UnityEngine.ShadowResolution.Medium;
+            QualitySettings.shadowCascades = 2;
+            QualitySettings.shadowDistance = 40f;
+            QualitySettings.antiAliasing = 2;
         }
 
         private static void FrameStartGateInSceneView(Transform rider)
@@ -664,6 +705,8 @@ namespace TrickyLines.Editor
 
             Rigidbody rb = player.AddComponent<Rigidbody>();
             rb.mass = 75f;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
 
             SnowboardController ctrl = player.AddComponent<SnowboardController>();
             UberTrickSystem uber = player.AddComponent<UberTrickSystem>();
@@ -925,14 +968,17 @@ namespace TrickyLines.Editor
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
             var main = ps.main;
+            main.playOnAwake = false;
+            main.duration = boostTrail ? 0.42f : 0.62f;
             main.startLifetime = boostTrail ? 0.42f : 0.62f;
             main.startSpeed = boostTrail ? 2.4f : 5.2f;
             main.startSize = boostTrail ? 0.22f : 0.30f;
             main.startColor = color;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = boostTrail ? 180 : 240;
+            main.maxParticles = boostTrail ? 90 : 70;
             main.gravityModifier = boostTrail ? 0.05f : 0.55f;
 
             var em = ps.emission;

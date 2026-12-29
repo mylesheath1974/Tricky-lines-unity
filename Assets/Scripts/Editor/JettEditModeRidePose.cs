@@ -18,7 +18,10 @@ namespace TrickyLines.Editor
 
         private static void Tick()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            if (EditorApplication.timeSinceStartup < _nextPoseTick) return;
+            _nextPoseTick = EditorApplication.timeSinceStartup + 0.1;
+
+            if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode || Application.isPlaying)
             {
                 if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
                 return;
@@ -36,6 +39,7 @@ namespace TrickyLines.Editor
 
             JettAnimatorBridge.ShareJettMeshWithRivals();
 
+            if (!JettAnimatorBridge.VerboseDiagnostics) return;
             if (EditorApplication.timeSinceStartup < _nextSkinLog) return;
             _nextSkinLog = EditorApplication.timeSinceStartup + 1.0;
             if (player != null)
@@ -50,6 +54,7 @@ namespace TrickyLines.Editor
         }
 
         private static double _nextSkinLog;
+        private static double _nextPoseTick;
 
         private static void PoseRoot(Transform riderRoot)
         {

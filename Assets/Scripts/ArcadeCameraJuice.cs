@@ -50,7 +50,6 @@ namespace TrickyLines
         private float _shake;
         private float _hitStopRemaining;
         private float _restoreTimeScale = 1f;
-        private float _restoreFixedDelta = 0.02f;
         private bool _hitStopActive;
         private bool _wasGrounded = true;
         private bool _wasUber;
@@ -167,6 +166,13 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.ArcadeCameraJuice);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.ArcadeCameraJuice);
+        }
+
+        private void LateUpdateBody()
+        {
             if (targetCamera == null || controller == null) return;
 
             EnsureCameraRig();
@@ -206,8 +212,8 @@ namespace TrickyLines
             bool uberBoost = uberSystem != null && (uberSystem.IsUberActive || uberSystem.HasInfiniteBoost);
             if (uberBoost || controller.IsBoosting)
             {
-                float pulse = uberBoost ? (0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 8f)) : 0.55f;
-                target += uberFovKick * pulse;
+                float kick = uberSystem != null ? uberSystem.tuningOrDefault.boostFovKick : 12f;
+                target += kick;
             }
 
             _fov = Mathf.Lerp(_fov, target, 1f - Mathf.Exp(-fovSmooth * Time.unscaledDeltaTime));
@@ -217,7 +223,7 @@ namespace TrickyLines
         private void ApplyBigAirAndShake()
         {
             bool orbit = cameraRig != null && cameraRig.UberOrbitActive;
-            bool bigAir = !orbit && controller.IsAirborne && _airTimer > 0.28f;
+            bool bigAir = !orbit && controller.IsAirborne && _airTimer > 0.08f;
             float airTarget = bigAir ? 1f : 0f;
             _airBlend = Mathf.MoveTowards(_airBlend, airTarget, bigAirSmooth * Time.unscaledDeltaTime);
 
@@ -250,10 +256,11 @@ namespace TrickyLines
             if (back.sqrMagnitude < 0.0001f) back = Vector3.back;
             back.Normalize();
 
-            float pull = Mathf.Min(bigAirPullBack, 0.2f) * _airBlend;
-            float lift = Mathf.Min(bigAirLift, 0.12f) * _airBlend;
+            // Airborne: about 40% closer and a little lower so the trick reads.
+            float closer = 5.8f * 0.40f * _airBlend;
+            float lift = -0.45f * _airBlend;
             float pitch = Mathf.Min(bigAirTilt, 1.0f) * _airBlend;
-            cameraRig.SetJuice(back * pull + Vector3.up * lift + _shakeOffset, pitch);
+            cameraRig.SetJuice(-back * closer + Vector3.up * lift + _shakeOffset, pitch);
         }
 
         private void HandleLanded(float airTime)
@@ -293,13 +300,11 @@ namespace TrickyLines
             if (!_hitStopActive)
             {
                 _restoreTimeScale = Time.timeScale > 0.001f ? Time.timeScale : 1f;
-                _restoreFixedDelta = Time.fixedDeltaTime > 0.0001f ? Time.fixedDeltaTime : 0.02f;
             }
 
             _hitStopActive = true;
             _hitStopRemaining = Mathf.Max(_hitStopRemaining, duration);
-            Time.timeScale = hitStopScale;
-            Time.fixedDeltaTime = 0.02f * Time.timeScale;
+            TrickyTime.Apply(hitStopScale);
         }
 
         private void TickHitStop()
@@ -321,11 +326,12 @@ namespace TrickyLines
 
             if (uberSystem != null && uberSystem.IsUberActive)
             {
+                TrickyTime.RestoreAfterOverride(uberSystem);
                 return;
             }
 
-            Time.timeScale = _restoreTimeScale <= 0.001f ? 1f : _restoreTimeScale;
-            Time.fixedDeltaTime = _restoreFixedDelta <= 0.0001f ? 0.02f : _restoreFixedDelta;
+            float restoreScale = _restoreTimeScale <= 0.001f ? 1f : _restoreTimeScale;
+            TrickyTime.Apply(restoreScale);
         }
 
         private void EnsureSpeedLines()
@@ -374,21 +380,21 @@ namespace TrickyLines
 
             float mph = controller.CurrentSpeedMph;
             float target = Mathf.InverseLerp(speedLineStartMph, speedLineFullMph, mph);
-            bool uberBoost = uberSystem != null && (uberSystem.IsUberActive || uberSystem.HasInfiniteBoost);
-            if (uberBoost) target = Mathf.Max(target, 0.72f + 0.28f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 10f)));
-            else if (controller.IsBoosting) target = Mathf.Max(target, 0.45f);
+            bool uberBoost = uberSystem != null && uberSystem.IsUberActive;
+            if (uberBoost) target = Mathf.Max(target, 0.28f);
+            else target = 0f;
 
             _speedLineAlpha = Mathf.MoveTowards(_speedLineAlpha, target, Time.unscaledDeltaTime * 3.4f);
 
-            float spin = uberBoost ? 18f : 6f;
-            float stretch = 1f + _speedLineAlpha * 0.35f;
+            float spin = uberBoost ? 10f : 6f;
+            float stretch = 1f + _speedLineAlpha * 0.18f;
             for (int i = 0; i < _speedLineImages.Length; i++)
             {
                 Image img = _speedLineImages[i];
                 Color c = img.color;
                 float edge = 0.55f + 0.45f * ((i % 2 == 0) ? 1f : 0.7f);
-                c.a = _speedLineAlpha * 0.16f * edge;
-                if (uberBoost) c = Color.Lerp(c, new Color(1f, 0.45f, 0.9f, c.a), 0.45f);
+                c.a = _speedLineAlpha * 0.10f * edge;
+                if (uberBoost) c = Color.Lerp(c, new Color(1f, 0.45f, 0.9f, c.a), 0.35f);
                 img.color = c;
 
                 RectTransform rt = _speedLines[i];

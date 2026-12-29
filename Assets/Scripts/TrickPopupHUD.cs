@@ -86,6 +86,8 @@ namespace TrickyLines
             {
                 uberSystem.OnUberStarted -= HandleUberStarted;
                 uberSystem.OnUberStarted += HandleUberStarted;
+                uberSystem.OnBoostStarted -= HandleBoostStarted;
+                uberSystem.OnBoostStarted += HandleBoostStarted;
             }
         }
 
@@ -103,10 +105,18 @@ namespace TrickyLines
             if (uberSystem != null)
             {
                 uberSystem.OnUberStarted -= HandleUberStarted;
+                uberSystem.OnBoostStarted -= HandleBoostStarted;
             }
         }
 
         private void Update()
+        {
+            FrameTimingProbe.Begin(FrameTimingProbe.TrickPopupHud);
+            UpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.TrickPopupHud);
+        }
+
+        private void UpdateBody()
         {
             float dt = Time.unscaledDeltaTime;
             for (int i = 0; i < PoolSize; i++)
@@ -118,7 +128,7 @@ namespace TrickyLines
                     ? Mathf.Lerp(0.42f, 1.22f, t / 0.18f)
                     : Mathf.Lerp(1.22f, 1.0f, Mathf.Clamp01((t - 0.18f) / 0.22f));
                 _pool[i].rect.localScale = new Vector3(punch, punch, 1f);
-                _pool[i].rect.anchoredPosition = _pool[i].origin + new Vector2(0f, t * 86f);
+                _pool[i].rect.anchoredPosition = _pool[i].origin + new Vector2(0f, t * 48f);
                 _pool[i].group.alpha = t < 0.62f ? 1f : 1f - ((t - 0.62f) / 0.38f);
 
                 if (t >= 1f)
@@ -192,6 +202,11 @@ namespace TrickyLines
             ShowPopup("FINISH!  #" + rank, new Color(1f, 0.9f, 0.25f), 2.4f);
         }
 
+        private void HandleBoostStarted()
+        {
+            ShowPopup("BOOST!", new Color(1f, 0.78f, 0.15f), 0.9f);
+        }
+
         private void HandleUberStarted(string trickName)
         {
             string label = string.IsNullOrEmpty(trickName) ? "UBER SUPERMAN" : ("UBER " + ShortUberName(trickName));
@@ -229,12 +244,31 @@ namespace TrickyLines
             _pool[index].active = true;
             _pool[index].age = 0f;
             _pool[index].duration = Mathf.Max(0.55f, duration);
-            _pool[index].origin = new Vector2(0f, 118f - index * 10f);
+            _pool[index].origin = PopupOriginAboveRider(index);
             _pool[index].text.text = message;
             _pool[index].text.color = color;
             _pool[index].group.alpha = 1f;
             _pool[index].rect.anchoredPosition = _pool[index].origin;
             _pool[index].rect.localScale = new Vector3(0.42f, 0.42f, 1f);
+        }
+
+        private Vector2 PopupOriginAboveRider(int index)
+        {
+            Vector2 fallback = new Vector2(0f, 150f - index * 10f);
+            if (player == null) return fallback;
+            Camera cam = Camera.main;
+            if (cam == null) return fallback;
+            Vector3 world = player.transform.position + Vector3.up * 2.35f;
+            Vector3 screen = cam.WorldToScreenPoint(world);
+            if (screen.z < 0.1f) return fallback;
+            RectTransform canvasRect = transform as RectTransform;
+            Vector2 local;
+            if (canvasRect == null || !RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screen, null, out local))
+            {
+                return fallback;
+            }
+            local.y += 36f - index * 8f;
+            return local;
         }
 
         private static string FormatCallout(string trickName, int pts)
@@ -281,7 +315,7 @@ namespace TrickyLines
                 RectTransform rt = go.AddComponent<RectTransform>();
                 rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
                 rt.sizeDelta = new Vector2(1100f, 92f);
-                rt.anchoredPosition = new Vector2(0f, 118f);
+                rt.anchoredPosition = new Vector2(-80f, 36f);
 
                 CanvasGroup group = go.AddComponent<CanvasGroup>();
                 group.blocksRaycasts = false;
@@ -307,7 +341,7 @@ namespace TrickyLines
                     rect = rt,
                     text = text,
                     group = group,
-                    origin = new Vector2(0f, 118f)
+                    origin = new Vector2(-80f, 36f)
                 };
             }
 
@@ -316,7 +350,7 @@ namespace TrickyLines
             _comboRect = comboObj.AddComponent<RectTransform>();
             _comboRect.anchorMin = _comboRect.anchorMax = _comboRect.pivot = new Vector2(0.5f, 0.5f);
             _comboRect.sizeDelta = new Vector2(520f, 54f);
-            _comboRect.anchoredPosition = new Vector2(0f, 52f);
+            _comboRect.anchoredPosition = new Vector2(-80f, -8f);
             _comboText = comboObj.AddComponent<Text>();
             _comboText.font = _font;
             _comboText.fontSize = 34;

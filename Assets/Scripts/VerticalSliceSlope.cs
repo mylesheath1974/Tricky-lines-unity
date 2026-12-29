@@ -15,13 +15,29 @@ namespace TrickyLines
         public float slopeWidth = 48f;
         public float slopeDropAngleDeg = 14f;
 
+        private void Start()
+        {
+            if (!Application.isPlaying) return;
+            if (GetComponentInChildren<KickerLaunch>() != null && CountKickers() >= AlpineDaylight.KickerZ.Length) return;
+            BuildSlopeGeometry();
+        }
+
+        private int CountKickers()
+        {
+            int count = 0;
+            for (int i = 0; i < transform.childCount; i++)
+            {
+                if (transform.GetChild(i).name.StartsWith("BigAirKicker_")) count++;
+            }
+            return count;
+        }
+
         public void BuildSlopeGeometry()
         {
             // Clear existing children if rebuilt
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
-                if (Application.isPlaying) Destroy(transform.GetChild(i).gameObject);
-                else DestroyImmediate(transform.GetChild(i).gameObject);
+                DestroyImmediate(transform.GetChild(i).gameObject);
             }
 
             Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.36f, true);
@@ -53,15 +69,19 @@ namespace TrickyLines
             // 3. Illuminated START GATE at Z = 8m
             BuildArchway("StartGate", 8f, slopeWidth * 0.65f, 10f, brightMetal, orangeGlowMat, magentaGlowMat, false, null);
 
-            // 4. Four Big Air kickers — snow decks, neon lips
+            // 4. Five SSX kickers, mixed sizes, spaced for a hit every 6-8 seconds.
             for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
                 Material lip = (i % 2 == 0) ? orangeGlowMat : cyanGlowMat;
+                int size = AlpineDaylight.KickerSize[i];
                 BuildKicker(
                     $"BigAirKicker_{i + 1}",
                     new Vector3(AlpineDaylight.KickerX[i], 0f, AlpineDaylight.KickerZ[i]),
                     snowMat,
-                    lip);
+                    lip,
+                    size,
+                    AlpineDaylight.KickerLaunchSpeed[i],
+                    AlpineDaylight.KickerAirtime[i]);
             }
 
             // 5. Three Elevated Grind Rails
@@ -193,39 +213,62 @@ namespace TrickyLines
             }
         }
 
-        private void BuildKicker(string objName, Vector3 pos, Material frameMat, Material glowMat)
+        private void BuildKicker(string objName, Vector3 pos, Material frameMat, Material glowMat, int size, float launchSpeed, float airtime)
         {
             GameObject root = new GameObject(objName);
             root.transform.SetParent(transform, false);
             root.transform.position = pos;
 
+            float length = 12f + size * 3.2f;
+            float height = 2.4f + size * 1.15f;
+            float width = 12f + size * 1.4f;
+            float pitch = 16f + size * 3f;
+
             GameObject ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
             ramp.name = "RampDeck";
             ramp.transform.SetParent(root.transform, false);
-            ramp.transform.localPosition = new Vector3(0f, 1.35f, 0f);
-            ramp.transform.localRotation = Quaternion.Euler(-20f, 0f, 0f);
-            ramp.transform.localScale = new Vector3(11f, 0.7f, 14f);
+            ramp.transform.localPosition = new Vector3(0f, height * 0.42f, 0f);
+            ramp.transform.localRotation = Quaternion.Euler(-pitch, 0f, 0f);
+            ramp.transform.localScale = new Vector3(width, 0.7f, length);
             Renderer deck = ramp.GetComponent<Renderer>();
             deck.sharedMaterial = frameMat;
             deck.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             deck.receiveShadows = true;
+            // Trigger deck so the rider keeps speed instead of catching the ramp collider.
+            ramp.GetComponent<Collider>().isTrigger = true;
 
             GameObject lipGlow = GameObject.CreatePrimitive(PrimitiveType.Cube);
             lipGlow.name = "LaunchLipGlow";
             lipGlow.transform.SetParent(root.transform, false);
-            lipGlow.transform.localPosition = new Vector3(0f, 3.72f, 6.45f);
-            lipGlow.transform.localScale = new Vector3(11.4f, 0.55f, 0.95f);
+            lipGlow.transform.localPosition = new Vector3(0f, height + 0.15f, length * 0.46f);
+            lipGlow.transform.localScale = new Vector3(width + 0.4f, 0.45f, 0.9f);
             DestroyCollider(lipGlow);
             lipGlow.GetComponent<Renderer>().sharedMaterial = glowMat;
 
-            // Launch trigger box at the lip
+            for (int a = 0; a < 3; a++)
+            {
+                GameObject arrow = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                arrow.name = "KickerArrow";
+                arrow.transform.SetParent(root.transform, false);
+                arrow.transform.localPosition = new Vector3(0f, 0.35f + a * 0.08f, -length * 0.15f + a * 1.6f);
+                arrow.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+                arrow.transform.localScale = new Vector3(1.6f, 0.12f, 1.6f);
+                DestroyCollider(arrow);
+                arrow.GetComponent<Renderer>().sharedMaterial = glowMat;
+            }
+
             GameObject trig = new GameObject("KickerTrigger");
             trig.tag = "Kicker";
             trig.transform.SetParent(root.transform, false);
-            trig.transform.localPosition = new Vector3(0f, 3.6f, 5.5f);
+            trig.transform.localPosition = new Vector3(0f, height * 0.7f, length * 0.28f);
             BoxCollider bc = trig.AddComponent<BoxCollider>();
             bc.isTrigger = true;
-            bc.size = new Vector3(11.5f, 3.5f, 4.0f);
+            bc.size = new Vector3(width + 0.6f, height + 1.6f, length * 0.7f);
+            KickerLaunch launch = trig.AddComponent<KickerLaunch>();
+            launch.launchSpeed = launchSpeed;
+            launch.lipHeight = height + 0.35f;
+            launch.sizeIndex = size;
+            launch.targetAirtime = airtime;
         }
 
         private void BuildGrindRail(string objName, Vector3 pos, float length, Material railMat, Material glowMat)
@@ -311,22 +354,26 @@ namespace TrickyLines
             fxObj.transform.position = new Vector3(0f, 18f, 300f);
 
             ParticleSystem ps = fxObj.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
+            main.playOnAwake = false;
+            main.duration = 6f;
             main.startLifetime = 6f;
             main.startSpeed = 3.5f;
             main.startSize = 0.22f;
             main.startColor = new Color(0.92f, 0.97f, 1f, 0.85f);
-            main.maxParticles = 600;
+            main.maxParticles = 160;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
             var em = ps.emission;
-            em.rateOverTime = 75f;
+            em.rateOverTime = 28f;
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = new Vector3(60f, 2f, 600f);
 
             ApplyUrpParticleMaterial(fxObj.GetComponent<ParticleSystemRenderer>(), new Color(0.92f, 0.97f, 1f, 0.8f));
+            ps.Play(true);
         }
 
         private static void DestroyCollider(GameObject go)
@@ -366,6 +413,8 @@ namespace TrickyLines
                 mat.SetVector("_KickerZ", new Vector4(
                     AlpineDaylight.KickerZ[0], AlpineDaylight.KickerZ[1], AlpineDaylight.KickerZ[2], AlpineDaylight.KickerZ[3]));
             }
+            if (mat.HasProperty("_KickerX5")) mat.SetFloat("_KickerX5", AlpineDaylight.KickerX[4]);
+            if (mat.HasProperty("_KickerZ5")) mat.SetFloat("_KickerZ5", AlpineDaylight.KickerZ[4]);
             return mat;
         }
 
