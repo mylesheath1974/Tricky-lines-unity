@@ -523,6 +523,8 @@ namespace TrickyLines
             transform.rotation = Quaternion.identity;
             if (_rb != null)
             {
+                _rb.position = pos;
+                _rb.rotation = Quaternion.identity;
                 _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
                 _rb.angularVelocity = Vector3.zero;
             }
@@ -1319,6 +1321,7 @@ namespace TrickyLines
             Vector3 pos = transform.position;
             if (pos.y < lip) pos.y = lip;
             transform.position = pos;
+            if (_rb != null) _rb.position = pos;
 
             Vector3 vel = _rb.velocity;
             vel.y = launch;
