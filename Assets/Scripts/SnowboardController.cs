@@ -69,7 +69,7 @@ namespace TrickyLines
         public bool LastLandedWipeout { get; private set; }
         public int ActiveUberPose => _uberSystem != null && _uberSystem.IsUberActive ? _uberSystem.ActiveUberIndex : -1;
         public float UberPoseT => _uberSystem != null ? _uberSystem.UberPoseT : 0f;
-        public bool BoardDetached => ActiveUberPose >= 0;
+        public bool BoardDetached => ActiveUberPose == 1 || ActiveUberPose == 2;
         public bool DemoDriving => _demoDriving;
         public float CurrentSteerInput => _steerInput;
         public float CarveYawDegrees => _carveYawDegrees;
@@ -194,6 +194,8 @@ namespace TrickyLines
         private bool _spaceHeldFromGround;
         private bool _grabFromFreshAirPress;
         private float _grabHeldSeconds;
+        private float _grabNameDelay;
+        private bool _grabNameAnnounced;
         private readonly Collider[] _railHits = new Collider[8];
 
         // Rail grind state
@@ -833,6 +835,7 @@ namespace TrickyLines
                 }
 
                 if (!jumpHeld) _spaceHeldFromGround = false;
+                AnnounceGrabWhenNamed();
             }
 
             _jumpHeldPrev = jumpHeld;
@@ -1186,9 +1189,9 @@ namespace TrickyLines
             float dt = Time.deltaTime;
             float steer = _steerInput;
             float flip = _airFlipInput;
-            // A held grab owns the direction keys. They choose the grab and
-            // must not also start a spin or a flip.
-            if (_isGrabbing)
+            // Space owns the direction keys from the first held frame through
+            // release and back to neutral. They choose the grab only.
+            if (_isGrabbing || _jumpHeld || _jumpPressed)
             {
                 LatchGrabDirection();
                 steer = 0f;
@@ -1285,7 +1288,7 @@ namespace TrickyLines
                 {
                     int turns = Mathf.RoundToInt(Mathf.Abs(_flipTarget) / 360f);
                     bool bigAir = (_airTime + _predictedAirtime) >= 2.4f || _predictedAirtime >= 1.4f;
-                    if (flipHeld && bigAir && turns < 2 && _predictedAirtime > 0.85f)
+                    if (flipHeld && !_isGrabbing && !_jumpHeld && bigAir && turns < 2 && _predictedAirtime > 0.85f)
                     {
                         _flipTarget += _flipDir * 360f;
                         _flipElapsed = 0f;
@@ -1356,6 +1359,16 @@ namespace TrickyLines
         {
             _isGrabbing = true;
             SelectGrabFromInput();
+            _grabNameDelay = 0.08f;
+            _grabNameAnnounced = false;
+        }
+
+        private void AnnounceGrabWhenNamed()
+        {
+            if (!_isGrabbing || _grabNameAnnounced) return;
+            _grabNameDelay -= Time.deltaTime;
+            if (_grabNameDelay > 0f) return;
+            _grabNameAnnounced = true;
             OnGrabStarted?.Invoke(_activeGrabName);
         }
 
@@ -1390,7 +1403,6 @@ namespace TrickyLines
             if (kind == _grabKind && _isGrabbing) return;
             _grabKind = kind;
             _activeGrabName = name;
-            if (_grabDuration > 0.02f) OnGrabStarted?.Invoke(_activeGrabName);
         }
 
         private void LatchGrabDirection()

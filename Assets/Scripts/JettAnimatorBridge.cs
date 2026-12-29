@@ -2474,7 +2474,10 @@ namespace TrickyLines
         }
 
         public const float GrabReachPassMeters = 0.12f;
+        public const float BootLockPassMeters = 0.06f;
         public static float LastGrabHandDistance = -1f;
+        public static float LastLeftBootToBoard = -1f;
+        public static float LastRightBootToBoard = -1f;
         public static int LastAppliedGrabKind;
         private static bool _grabDistanceLogged;
         private static MaterialPropertyBlock _boardGlowBlock;
@@ -2491,6 +2494,8 @@ namespace TrickyLines
         {
             _grabDistanceLogged = false;
             LastGrabHandDistance = -1f;
+            LastLeftBootToBoard = -1f;
+            LastRightBootToBoard = -1f;
             LastAppliedGrabKind = 0;
         }
 
@@ -2522,6 +2527,11 @@ namespace TrickyLines
                     {
                         ReachGrabHandToBoard(animator, animator.transform, player);
                         LogGrabDistanceOnce(animator, animator.transform, player);
+                    }
+                    else if (player.ActiveUberPose >= 0 && !player.BoardDetached)
+                    {
+                        LockBoardToBoots(animator, animator.transform, player);
+                        MeasureBootLock(animator, animator.transform);
                     }
                     DriveDrawnSkinsFromAnimator(player.transform, animator);
                     TrickSelfCheck.Sample(player, animator);
@@ -2595,50 +2605,83 @@ namespace TrickyLines
 
             float blend = Mathf.Clamp01(player.GrabPoseBlend);
             Vector3 travel = player.CarveTravelDirection;
-            BringBoardAndTorsoTogether(board, hips, chest, player, travel, blend);
+            TuckLegsAndFoldTorso(animator, hips, chest, travel, blend);
+            LockBoardToBoots(animator, model, player);
 
             Vector3 target;
             if (!TryGrabTarget(board, player, out target)) return;
-
-            float armLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, hand.position);
-            float reach = Vector3.Distance(upper.position, target);
-            if (reach > armLength * 0.96f && armLength > 0.05f)
-            {
-                Vector3 pull = upper.position - target;
-                if (pull.sqrMagnitude > 0.0001f)
-                {
-                    float extra = reach - armLength * 0.92f;
-                    board.position += pull.normalized * extra;
-                    if (!TryGrabTarget(board, player, out target)) return;
-                }
-            }
 
             Vector3 pole = (chest != null ? chest.position : upper.position)
                 + Vector3.Cross(Vector3.up, travel) * (leftHand ? -0.35f : 0.35f)
                 - travel * 0.12f;
             SolveTwoBoneIK(upper, lower, hand, target, pole, blend);
+            LockBoardToBoots(animator, model, player);
         }
 
-        private static void BringBoardAndTorsoTogether(Transform board, Transform hips, Transform chest, SnowboardController player, Vector3 travel, float blend)
+        private static void TuckLegsAndFoldTorso(Animator animator, Transform hips, Transform chest, Vector3 travel, float blend)
         {
-            if (board == null || blend <= 0.001f) return;
+            if (animator == null || blend <= 0.001f) return;
 
-            float lift = player.GrabKind == 4 ? 0.62f : 0.46f;
-            float back = player.GrabKind == 4 ? 0.18f : 0.08f;
-            board.position += Vector3.up * (lift * blend) - travel * (back * blend);
-            board.Rotate(travel, (player.GrabKind == 4 ? -22f : 12f) * blend, Space.World);
+            Transform leftUpper = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            Transform leftLower = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightUpper = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            Transform rightLower = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            if (leftUpper == null || leftLower == null || leftFoot == null || rightUpper == null || rightLower == null || rightFoot == null) return;
 
-            Vector3 boardPoint = board.position;
+            Vector3 mid = (leftFoot.position + rightFoot.position) * 0.5f;
+            Vector3 chestPoint = chest != null ? chest.position : (hips != null ? hips.position + Vector3.up * 0.25f : mid + Vector3.up * 0.7f);
+            Vector3 tuckedMid = Vector3.Lerp(mid, chestPoint + Vector3.down * 0.18f - travel * 0.04f, 0.72f * blend);
+            Vector3 leftTarget = tuckedMid + (leftFoot.position - mid);
+            Vector3 rightTarget = tuckedMid + (rightFoot.position - mid);
+
+            Vector3 leftPole = leftLower.position - travel * 0.25f + Vector3.up * 0.05f;
+            Vector3 rightPole = rightLower.position - travel * 0.25f + Vector3.up * 0.05f;
+            SolveTwoBoneIK(leftUpper, leftLower, leftFoot, leftTarget, leftPole, blend);
+            SolveTwoBoneIK(rightUpper, rightLower, rightFoot, rightTarget, rightPole, blend);
+
             if (hips != null)
             {
-                Vector3 toBoard = boardPoint - hips.position;
-                hips.position += toBoard * (0.18f * blend);
+                hips.position += Vector3.down * (0.16f * blend) - travel * (0.04f * blend);
+                hips.Rotate(Vector3.Cross(Vector3.up, travel).normalized, 18f * blend, Space.World);
             }
-            if (chest != null)
+            Transform spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+            if (spine != null)
             {
-                Vector3 toBoard = boardPoint - chest.position;
-                chest.position += toBoard * (0.10f * blend);
+                spine.Rotate(Vector3.Cross(Vector3.up, travel).normalized, 16f * blend, Space.World);
             }
+        }
+
+        private static void LockBoardToBoots(Animator animator, Transform model, SnowboardController player)
+        {
+            if (animator == null || model == null || player == null || player.BoardDetached) return;
+            AttachBoardToFeet(animator, model, player.CarveTravelDirection);
+            PlantBootsOnBoard(animator, model);
+        }
+
+        private static void MeasureBootLock(Animator animator, Transform model)
+        {
+            Transform board = FindBoardRoot(model);
+            if (board == null) board = FindBoard(model);
+            Transform leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            Transform rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+            if (board == null || leftFoot == null || rightFoot == null) return;
+
+            Bounds bounds;
+            if (!TryBoardWorldBounds(board, out bounds)) return;
+            Vector3 up = board.up.sqrMagnitude > 0.0004f ? board.up.normalized : Vector3.up;
+            float scale = Mathf.Max(0.01f, model.lossyScale.y);
+            float soleDrop = 0.08f * scale;
+            LastLeftBootToBoard = SoleToBinding(leftFoot.position, soleDrop, bounds, up);
+            LastRightBootToBoard = SoleToBinding(rightFoot.position, soleDrop, bounds, up);
+        }
+
+        private static float SoleToBinding(Vector3 ankle, float soleDrop, Bounds bounds, Vector3 up)
+        {
+            Vector3 sole = ankle - up * soleDrop;
+            Vector3 deck = bounds.center + up * Vector3.Dot(bounds.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+            return Mathf.Abs(Vector3.Dot(sole - deck, up));
         }
 
         private static void SolveTwoBoneIK(Transform upper, Transform lower, Transform hand, Vector3 target, Vector3 pole, float blend)
@@ -2717,6 +2760,7 @@ namespace TrickyLines
             Vector3 target;
             if (!TryGrabTarget(board, player, out target)) return;
             LastGrabHandDistance = Vector3.Distance(hand.position, target);
+            MeasureBootLock(animator, model);
             LastAppliedGrabKind = player.GrabKind;
             _grabDistanceLogged = true;
 
@@ -2725,9 +2769,14 @@ namespace TrickyLines
                 string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs"));
                 if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
                 string path = System.IO.Path.Combine(dir, "trickdemo.txt");
-                string line = (LastGrabHandDistance < GrabReachPassMeters ? "PASS" : "FAIL")
+                bool bootsOk = LastLeftBootToBoard >= 0f && LastLeftBootToBoard < BootLockPassMeters
+                    && LastRightBootToBoard >= 0f && LastRightBootToBoard < BootLockPassMeters;
+                bool handOk = LastGrabHandDistance >= 0f && LastGrabHandDistance < GrabReachPassMeters;
+                string line = (handOk && bootsOk ? "PASS" : "FAIL")
                     + " grab kind=" + player.GrabName
-                    + " handToBoard=" + LastGrabHandDistance.ToString("0.000");
+                    + " handToBoard=" + LastGrabHandDistance.ToString("0.000")
+                    + " leftBootToBoard=" + LastLeftBootToBoard.ToString("0.000")
+                    + " rightBootToBoard=" + LastRightBootToBoard.ToString("0.000");
                 System.IO.File.AppendAllText(path, line + "\n");
             }
             catch (System.Exception)

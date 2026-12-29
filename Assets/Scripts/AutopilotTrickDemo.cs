@@ -293,10 +293,15 @@ namespace TrickyLines
             JettAnimatorBridge.ResetGrabDistanceLog();
             float holdUntil = Time.time + 0.85f;
             bool shot = false;
+            float peakYaw = 0f;
+            float peakPitch = 0f;
+            string requested = label.Replace(" GRAB", "");
             while (Time.time < holdUntil && _player.IsAirborne && _player.PredictedAirtime > 0.22f)
             {
                 _player.SetDemoInput(steer, flip, true, false, false);
-                if (!shot && _player.GrabPoseBlend > 0.85f)
+                peakYaw = Mathf.Max(peakYaw, Mathf.Abs(_player.AirYawAccum));
+                peakPitch = Mathf.Max(peakPitch, Mathf.Abs(_player.AirPitchAccum));
+                if (!shot && _player.GrabPoseBlend > 0.85f && GrabKindName(_player.GrabKind) == requested)
                 {
                     shot = true;
                     yield return Shot(label.Replace(" ", ""));
@@ -306,15 +311,21 @@ namespace TrickyLines
             string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
             if (!shot) yield return Shot(label.Replace(" ", ""));
             _player.SetDemoInput(0f, 0f, false, false, false);
-            yield return WaitGrounded(1.4f);
-            yield return Shot(label.Replace(" ", "") + "_land");
+            yield return WaitGroundedUnscaled(8f);
+            if (_player.IsGrounded) yield return Shot(label.Replace(" ", "") + "_land");
             _player.OnWipeout -= HandleWipe;
             _trickSlowMo = false;
 
             float dist = JettAnimatorBridge.LastGrabHandDistance;
-            string requested = label.Replace(" GRAB", "");
-            bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && !wiped && kind == requested;
-            LogResult(label, pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000") + " wipeout=" + wiped);
+            bool bootsOk = BootsLocked();
+            bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && bootsOk
+                && !wiped && kind == requested && _player.IsGrounded
+                && peakYaw < 45f && peakPitch < 45f;
+            LogResult(label, pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " yaw=" + peakYaw.ToString("0.0") + " pitch=" + peakPitch.ToString("0.0")
+                + " grounded=" + _player.IsGrounded + " wipeout=" + wiped);
             EndStepSlowMo();
         }
 
@@ -358,15 +369,18 @@ namespace TrickyLines
                 }
                 yield return null;
             }
-            if (!shot) yield return Shot("NOSEGRAB");
             _player.SetDemoInput(0f, 0f, false, false, false);
-            yield return WaitGrounded(1.6f);
-            yield return Shot("NOSEGRAB_land");
+            yield return WaitGroundedUnscaled(8f);
+            if (_player.IsGrounded) yield return Shot("NOSEGRAB_land");
             _trickSlowMo = false;
             float dist = JettAnimatorBridge.LastGrabHandDistance;
             string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
-            bool pass = kind == "NOSE" && dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters;
-            LogResult("NOSE GRAB", pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000"));
+            bool pass = kind == "NOSE" && dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters
+                && BootsLocked() && _player.IsGrounded && shot;
+            LogResult("NOSE GRAB", pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " grounded=" + _player.IsGrounded);
             EndStepSlowMo();
         }
 
@@ -469,14 +483,22 @@ namespace TrickyLines
             }
             if (!shot) yield return Shot(label.Replace(" ", ""));
             _player.SetDemoInput(0f, 0f, false, false, false);
-            yield return WaitGrounded(1.6f);
-            yield return Shot(label.Replace(" ", "") + "_land");
+            yield return WaitGroundedUnscaled(8f);
+            if (_player.IsGrounded) yield return Shot(label.Replace(" ", "") + "_land");
             _trickSlowMo = false;
             float dist = JettAnimatorBridge.LastGrabHandDistance;
             string kind = GrabKindName(JettAnimatorBridge.LastAppliedGrabKind);
-            bool rotated = spinDegrees > 0 ? peakYaw >= spinDegrees - 40f : peakPitch >= 330f;
-            bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && kind == expected && rotated && !_player.LastLandedWipeout;
-            LogResult(label, pass, "kind=" + kind + " deg=" + Mathf.RoundToInt(spinDegrees > 0 ? peakYaw : peakPitch) + " handToBoard=" + dist.ToString("0.000"));
+            float landedPitch = _player.LastLandedPitchDegrees;
+            bool rotated = spinDegrees > 0
+                ? peakYaw >= spinDegrees - 40f
+                : Mathf.Abs(landedPitch - 360f) <= 30f;
+            bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && BootsLocked()
+                && kind == expected && rotated && _player.IsGrounded && !_player.LastLandedWipeout;
+            LogResult(label, pass, "kind=" + kind + " deg=" + Mathf.RoundToInt(spinDegrees > 0 ? peakYaw : landedPitch)
+                + " handToBoard=" + dist.ToString("0.000")
+                + " leftBoot=" + JettAnimatorBridge.LastLeftBootToBoard.ToString("0.000")
+                + " rightBoot=" + JettAnimatorBridge.LastRightBootToBoard.ToString("0.000")
+                + " grounded=" + _player.IsGrounded);
             EndStepSlowMo();
         }
 
@@ -646,6 +668,21 @@ namespace TrickyLines
             float end = Time.time + timeout;
             while (Time.time < end && _player != null && !_player.IsGrounded) yield return null;
             _player.SetDemoInput(0f, 0f, false, false, false);
+        }
+
+        private IEnumerator WaitGroundedUnscaled(float timeout)
+        {
+            float end = Time.unscaledTime + timeout;
+            while (Time.unscaledTime < end && _player != null && !_player.IsGrounded) yield return null;
+            if (_player != null) _player.SetDemoInput(0f, 0f, false, false, false);
+        }
+
+        private static bool BootsLocked()
+        {
+            return JettAnimatorBridge.LastLeftBootToBoard >= 0f
+                && JettAnimatorBridge.LastLeftBootToBoard < JettAnimatorBridge.BootLockPassMeters
+                && JettAnimatorBridge.LastRightBootToBoard >= 0f
+                && JettAnimatorBridge.LastRightBootToBoard < JettAnimatorBridge.BootLockPassMeters;
         }
 
         private IEnumerator Pause(float seconds)

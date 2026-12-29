@@ -15,6 +15,7 @@ namespace TrickyLines
         private Transform _player;
         private Renderer[] _shadowRenderers;
         private float[] _shadowZ;
+        private Transform[] _kickerArches;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -32,9 +33,70 @@ namespace TrickyLines
 
         private void LateUpdate()
         {
+            FadeKickerGatesOverRider();
             if (Time.unscaledTime < _nextShadowCull) return;
             _nextShadowCull = Time.unscaledTime + 0.25f;
             CullDistantShadows();
+        }
+
+        private void CacheKickerArches()
+        {
+            GameObject[] roots = FindObjectsOfType<GameObject>();
+            int count = 0;
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] != null && roots[i].name.IndexOf("KickerNeonArch_", System.StringComparison.Ordinal) >= 0) count++;
+            }
+            _kickerArches = new Transform[count];
+            int write = 0;
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i] == null || roots[i].name.IndexOf("KickerNeonArch_", System.StringComparison.Ordinal) < 0) continue;
+                _kickerArches[write++] = roots[i].transform;
+            }
+        }
+
+        private void FadeKickerGatesOverRider()
+        {
+            if (_player == null)
+            {
+                SnowboardController rider = FindObjectOfType<SnowboardController>();
+                if (rider != null) _player = rider.transform;
+            }
+            Camera cam = Camera.main;
+            if (_player == null || cam == null) return;
+
+            if (_kickerArches == null) CacheKickerArches();
+            if (_kickerArches == null) return;
+            for (int i = 0; i < _kickerArches.Length; i++)
+            {
+                if (_kickerArches[i] == null) continue;
+                GameObject go = _kickerArches[i].gameObject;
+                Transform beam = go.transform.Find("ArchBeam");
+                if (beam != null && beam.position.y < 18f)
+                {
+                    Vector3 p = beam.position;
+                    float lift = 18f - p.y;
+                    beam.position = p + Vector3.up * lift;
+                    Transform accent = go.transform.Find("ArchAccentBeam");
+                    if (accent != null) accent.position += Vector3.up * lift;
+                }
+
+                Renderer[] renderers = go.GetComponentsInChildren<Renderer>();
+                Vector3 rider = _player.position + Vector3.up * 1.1f;
+                Vector3 camPos = cam.transform.position;
+                for (int r = 0; r < renderers.Length; r++)
+                {
+                    Renderer renderer = renderers[r];
+                    if (renderer == null) continue;
+                    Vector3 closest = renderer.bounds.ClosestPoint(Vector3.Lerp(camPos, rider, 0.55f));
+                    float along = Vector3.Dot(closest - camPos, (rider - camPos).normalized);
+                    bool between = along > 0.4f && along < Vector3.Distance(camPos, rider) - 0.3f
+                        && renderer.bounds.SqrDistance(Vector3.Lerp(camPos, rider, 0.5f)) < 2.2f;
+                    renderer.enabled = !between || renderer.name.IndexOf("Pillar", System.StringComparison.Ordinal) >= 0
+                        || renderer.name.IndexOf("Post", System.StringComparison.Ordinal) >= 0;
+                }
+            }
         }
 
         private void ApplyOnce()
@@ -45,6 +107,7 @@ namespace TrickyLines
             EnableInstancingAndStatic();
             CacheShadowRenderers();
             CullDistantShadows();
+            CacheKickerArches();
             CourseArtDressing dressing = FindObjectOfType<CourseArtDressing>();
             if (dressing != null) dressing.EnsureChunkedForest();
             StaticBatchDecor();

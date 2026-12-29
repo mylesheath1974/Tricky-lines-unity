@@ -244,12 +244,31 @@ namespace TrickyLines
             _pool[index].active = true;
             _pool[index].age = 0f;
             _pool[index].duration = Mathf.Max(0.55f, duration);
-            _pool[index].origin = new Vector2(-80f, 36f - index * 10f);
+            _pool[index].origin = PopupOriginAboveRider(index);
             _pool[index].text.text = message;
             _pool[index].text.color = color;
             _pool[index].group.alpha = 1f;
             _pool[index].rect.anchoredPosition = _pool[index].origin;
             _pool[index].rect.localScale = new Vector3(0.42f, 0.42f, 1f);
+        }
+
+        private Vector2 PopupOriginAboveRider(int index)
+        {
+            Vector2 fallback = new Vector2(0f, 150f - index * 10f);
+            if (player == null) return fallback;
+            Camera cam = Camera.main;
+            if (cam == null) return fallback;
+            Vector3 world = player.transform.position + Vector3.up * 2.35f;
+            Vector3 screen = cam.WorldToScreenPoint(world);
+            if (screen.z < 0.1f) return fallback;
+            RectTransform canvasRect = transform as RectTransform;
+            Vector2 local;
+            if (canvasRect == null || !RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screen, null, out local))
+            {
+                return fallback;
+            }
+            local.y += 36f - index * 8f;
+            return local;
         }
 
         private static string FormatCallout(string trickName, int pts)

@@ -93,9 +93,20 @@ namespace TrickyLines
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             if (hips == null) return;
 
+            string phase;
+            string trick;
+            DescribePhase(player, out phase, out trick);
+
             Transform board = FindBoardTransform(riderRoot);
             Vector3 boardNose = BoardNoseAxis(riderRoot, animator, board);
             Vector3 boardUp = board != null ? board.up : Vector3.up;
+            // Carve turns the board and feet. The hips stay with travel, so
+            // measure that pose against the hill, not the turned deck.
+            if (phase == "carve" && player != null)
+            {
+                boardNose = player.CarveTravelDirection;
+                boardUp = Vector3.up;
+            }
             if (boardNose.sqrMagnitude < 0.0004f || hips.right.sqrMagnitude < 0.0004f || hips.forward.sqrMagnitude < 0.0004f)
             {
                 return;
@@ -110,11 +121,9 @@ namespace TrickyLines
             float rightVsBoard = Vector3.SignedAngle(boardNose, hips.right, boardUp);
             float forwardVsBoard = Vector3.SignedAngle(boardNose, hips.forward, boardUp);
 
-            bool rightOk = Mathf.Abs(rightVsBoard) <= 25f;
+            float rightLimit = phase == "spin" ? 15f : 25f;
+            bool rightOk = Mathf.Abs(rightVsBoard) <= rightLimit;
             bool forwardOk = Mathf.Abs(Mathf.Abs(forwardVsBoard) - 90f) <= 20f;
-            string phase;
-            string trick;
-            DescribePhase(player, out phase, out trick);
             bool deliberate = phase == "grab" || phase == "uber" || phase == "wipeout";
             string verdict = deliberate ? "INFO" : (rightOk && forwardOk ? "PASS" : "WARNING");
             string line = verdict
