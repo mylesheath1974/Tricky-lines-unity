@@ -8,6 +8,24 @@ namespace TrickyLines
     {
         ParticleSystem _ps;
         static RiderCrashFx _instance;
+        static Material _sprayMaterial;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void SoftenSceneSpray()
+        {
+            ParticleSystem[] systems = FindObjectsOfType<ParticleSystem>();
+            for (int i = 0; i < systems.Length; i++)
+            {
+                ParticleSystem ps = systems[i];
+                if (ps == null || ps.gameObject.name.IndexOf("SnowSpray", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
+                if (renderer == null) continue;
+                renderer.renderMode = ParticleSystemRenderMode.Billboard;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                renderer.sharedMaterial = SharedSprayMaterial();
+            }
+        }
 
         public static RiderCrashFx Ensure()
         {
@@ -46,7 +64,7 @@ namespace TrickyLines
             r.renderMode = ParticleSystemRenderMode.Billboard;
             r.shadowCastingMode = ShadowCastingMode.Off;
             r.receiveShadows = false;
-            r.sharedMaterial = MakeMaterial();
+            r.sharedMaterial = SharedSprayMaterial();
             _ps.Play();
         }
 
@@ -71,6 +89,12 @@ namespace TrickyLines
                 e.startColor = new Color(0.86f, 0.92f, 1f, Random.Range(0.25f, 0.45f));
                 _ps.Emit(e, 1);
             }
+        }
+
+        static Material SharedSprayMaterial()
+        {
+            if (_sprayMaterial == null) _sprayMaterial = MakeMaterial();
+            return _sprayMaterial;
         }
 
         static Material MakeMaterial()
