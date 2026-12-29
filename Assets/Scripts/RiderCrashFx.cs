@@ -17,13 +17,35 @@ namespace TrickyLines
             for (int i = 0; i < systems.Length; i++)
             {
                 ParticleSystem ps = systems[i];
-                if (ps == null || ps.gameObject.name.IndexOf("SnowSpray", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (ps == null) continue;
+                bool ambient = ps.gameObject.name == "AmbientSnowFX";
+                if (!ambient && ps.gameObject.name.IndexOf("SnowSpray", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
                 ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
                 if (renderer == null) continue;
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
                 renderer.sharedMaterial = SharedSprayMaterial();
+                if (ambient) continue;
+                // Soft puffs need more size and a cooler tint to read against white snow.
+                var main = ps.main;
+                main.startSize = new ParticleSystem.MinMaxCurve(0.4f, 0.65f);
+                main.startColor = new Color(0.66f, 0.79f, 0.96f, 1f);
+                main.maxParticles = 90;
+                main.startLifetime = 0.45f;
+                main.startSpeed = 2.5f;
+                main.gravityModifier = 0.3f;
+                ps.transform.localPosition += Vector3.up * 0.15f;
+                var inherit = ps.inheritVelocity;
+                inherit.enabled = true;
+                inherit.mode = ParticleSystemInheritVelocityMode.Initial;
+                inherit.curveMultiplier = 0.75f;
+                Gradient g = new Gradient();
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                    new[] { new GradientAlphaKey(0.55f, 0f), new GradientAlphaKey(0.35f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                var col = ps.colorOverLifetime;
+                col.enabled = true;
+                col.color = g;
             }
         }
 
