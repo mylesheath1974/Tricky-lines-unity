@@ -435,10 +435,17 @@ namespace TrickyLines
                 }
             }
 
-            if (Mathf.Abs(_airFlipInput) > 0.55f || FlipTapped())
+            // Space owns Up/Down. Do not buffer a flip while the grab key is held
+            // or while a grab direction is still waiting to be released.
+            bool grabOwnsFlip = _jumpHeld || _isGrabbing || _grabDirLatched;
+            if (!grabOwnsFlip && (Mathf.Abs(_airFlipInput) > 0.55f || FlipTapped()))
             {
                 _flipBuffer = 0.28f;
                 _flipBufferDir = FlipTappedDir() != 0 ? FlipTappedDir() : (_airFlipInput > 0f ? 1 : -1);
+            }
+            else if (grabOwnsFlip)
+            {
+                _flipBuffer = 0f;
             }
             else if (_flipBuffer > 0f)
             {
@@ -1302,7 +1309,7 @@ namespace TrickyLines
             }
 
             bool flipHeld = Mathf.Abs(flip) > 0.55f;
-            bool flipBuffered = _flipBuffer > 0f;
+            bool flipBuffered = _flipBuffer > 0f && !_jumpHeld && !_isGrabbing && !_grabDirLatched;
             if (!_flipActive && (flipHeld || flipBuffered))
             {
                 // A tap commits a full 360. The rider does not need to keep holding.
@@ -1327,12 +1334,20 @@ namespace TrickyLines
                 _flipElapsed += dt;
                 float speed = 360f / Mathf.Max(0.08f, _flipDuration);
                 _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, _flipTarget, speed * dt);
+                if (_jumpHeld || _isGrabbing)
+                {
+                    // A grab holds the flip at the turn already started. It does not add another.
+                    float cap = _flipDir >= 0 ? 360f : -360f;
+                    if (_flipDir >= 0 && _airPitchAccum > cap) _airPitchAccum = cap;
+                    if (_flipDir < 0 && _airPitchAccum < cap) _airPitchAccum = cap;
+                    if (Mathf.Abs(_flipTarget) > 360f) _flipTarget = cap;
+                }
                 TrickSelfCheck.SampleFlip(this);
                 if (Mathf.Abs(_airPitchAccum - _flipTarget) < 0.4f)
                 {
                     int turns = Mathf.RoundToInt(Mathf.Abs(_flipTarget) / 360f);
                     bool bigAir = (_airTime + _predictedAirtime) >= 2.4f || _predictedAirtime >= 1.4f;
-                    if (flipHeld && !_isGrabbing && !_jumpHeld && bigAir && turns < 2 && _predictedAirtime > 0.85f)
+                    if (flipHeld && !_isGrabbing && !_jumpHeld && !_grabDirLatched && bigAir && turns < 2 && _predictedAirtime > 0.85f)
                     {
                         _flipTarget += _flipDir * 360f;
                         _flipElapsed = 0f;
@@ -1456,6 +1471,8 @@ namespace TrickyLines
                 _grabDirLatched = true;
             }
         }
+
+        public bool GrabNameSettled => _grabNameAnnounced;
 
         public string GrabName
         {
