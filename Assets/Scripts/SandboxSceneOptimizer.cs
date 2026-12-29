@@ -89,6 +89,8 @@ namespace TrickyLines
             {
                 ParticleSystem ps = systems[i];
                 if (ps == null) continue;
+                bool wasPlaying = ps.isPlaying;
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 ParticleSystem.MainModule main = ps.main;
                 string n = ps.gameObject.name ?? "";
                 int cap = 80;
@@ -103,6 +105,7 @@ namespace TrickyLines
                 {
                     emission.rateOverTime = 28f;
                 }
+                if (wasPlaying) ps.Play(true);
             }
         }
 

@@ -968,8 +968,11 @@ namespace TrickyLines.Editor
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
             var main = ps.main;
+            main.playOnAwake = false;
+            main.duration = boostTrail ? 0.42f : 0.62f;
             main.startLifetime = boostTrail ? 0.42f : 0.62f;
             main.startSpeed = boostTrail ? 2.4f : 5.2f;
             main.startSize = boostTrail ? 0.22f : 0.30f;

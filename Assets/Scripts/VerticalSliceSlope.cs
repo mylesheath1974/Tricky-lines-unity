@@ -354,7 +354,10 @@ namespace TrickyLines
             fxObj.transform.position = new Vector3(0f, 18f, 300f);
 
             ParticleSystem ps = fxObj.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
+            main.playOnAwake = false;
+            main.duration = 6f;
             main.startLifetime = 6f;
             main.startSpeed = 3.5f;
             main.startSize = 0.22f;
@@ -370,6 +373,7 @@ namespace TrickyLines
             shape.scale = new Vector3(60f, 2f, 600f);
 
             ApplyUrpParticleMaterial(fxObj.GetComponent<ParticleSystemRenderer>(), new Color(0.92f, 0.97f, 1f, 0.8f));
+            ps.Play(true);
         }
 
         private static void DestroyCollider(GameObject go)

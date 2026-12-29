@@ -1818,7 +1818,7 @@ namespace TrickyLines
                 float legTuck = airborne ? 0.48f : Mathf.Lerp(0.15f, 0.32f, carve);
                 SetMuscle(pose, "Spine Front-Back", airborne ? 0.38f : 0.25f + carve * 0.10f);
                 SetMuscle(pose, "Chest Front-Back", airborne ? 0.16f : 0.10f);
-                SetMuscle(pose, "Spine Left-Right", -carveSign * 0.12f);
+                SetMuscle(pose, "Spine Left-Right", 0f);
                 SetMuscle(pose, "Left Upper Leg Front-Back", legTuck);
                 SetMuscle(pose, "Right Upper Leg Front-Back", legTuck);
                 SetMuscle(pose, "Left Upper Leg In-Out", -0.55f);
@@ -2340,9 +2340,12 @@ namespace TrickyLines
 
             Transform board = FindBoardRoot(model);
             float bank = player.IsAirborne ? 0f : player.CarveBankDegrees;
-            if (Mathf.Abs(bank) > 0.05f)
+            if (Mathf.Abs(bank) > 0.05f && board != null)
             {
-                RotateRiderAndBoard(model, board, feetMid, travel, bank);
+                // Carve turns the board and feet. The hips stay sideways.
+                board.RotateAround(feetMid, travel, bank);
+                leftFoot.RotateAround(feetMid, travel, bank);
+                rightFoot.RotateAround(feetMid, travel, bank);
             }
 
             if (!player.IsAirborne) return;
@@ -2510,6 +2513,11 @@ namespace TrickyLines
                     LastStanceFrame.Remove(animator.transform.GetHashCode());
                     ApplySnowboardStance(animator, animator.transform, player.CarveTravelDirection);
                     ApplyVisibleFlip(player, animator);
+                    if (player.IsAirborne || Mathf.Abs(player.CarveBankDegrees) > 0.05f)
+                    {
+                        LastStanceFrame.Remove(animator.transform.GetHashCode());
+                        EnforceSidewaysStance(animator, animator.transform, player.CarveTravelDirection);
+                    }
                     if (player.GrabPoseBlend > 0.2f)
                     {
                         ReachGrabHandToBoard(animator, animator.transform, player);

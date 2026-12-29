@@ -191,6 +191,9 @@ namespace TrickyLines
         private bool _demoUberPressed;
         private bool _grabDirLatched;
         private float _noseTapWindow;
+        private bool _spaceHeldFromGround;
+        private bool _grabFromFreshAirPress;
+        private float _grabHeldSeconds;
         private readonly Collider[] _railHits = new Collider[8];
 
         // Rail grind state
@@ -282,6 +285,7 @@ namespace TrickyLines
             if (_shoveLeftPressed) TriggerShove(-1);
             if (_shoveRightPressed) TriggerShove(1);
             if (_uberPressed && _uberSystem != null) _uberSystem.TryTriggerUberTrick();
+            RecoverIfOffCourse();
 
             if (_wipeoutTimer > 0f) _wipeoutTimer -= Time.deltaTime;
             if (_uberGravityTimer > 0f)
@@ -458,39 +462,89 @@ namespace TrickyLines
             if (jumpPressed) _demoJumpPressed = true;
         }
 
+        public const int DemoKickerIndex = 2;
+
         public void DemoRespawnIfNeeded()
         {
-            if (!_raceFinished && transform.position.z < 980f && transform.position.y > -2f) return;
+            if (!_raceFinished && transform.position.z < 1180f && transform.position.z > -20f
+                && transform.position.y > -2f && Mathf.Abs(transform.position.x) < 28f)
+            {
+                return;
+            }
             DemoRespawnBeforeKicker();
+        }
+
+        public void DemoNudgeBack(float meters)
+        {
+            Vector3 pos = transform.position;
+            pos.z -= Mathf.Abs(meters);
+            transform.position = pos;
+            if (_rb != null) _rb.position = pos;
         }
 
         public void DemoRespawnBeforeKicker()
         {
-            bool finished = _raceFinished;
-            _raceFinished = false;
+            int index = Mathf.Clamp(DemoKickerIndex, 0, AlpineDaylight.KickerZ.Length - 1);
+            float spawnZ = AlpineDaylight.KickerZ[index] - 36f;
+            float spawnX = AlpineDaylight.KickerX[index];
+            ResetRiderToCourse(new Vector3(spawnX, 0.4f, spawnZ));
+        }
+
+        public string NearestKickerName()
+        {
+            int best = 0;
+            float bestDist = float.MaxValue;
             float z = transform.position.z;
-            float spawnZ = AlpineDaylight.KickerZ[0] - 36f;
-            if (!finished && z < 980f)
+            for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
-                for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
+                float dist = Mathf.Abs(AlpineDaylight.KickerZ[i] - z);
+                if (dist < bestDist)
                 {
-                    float approach = AlpineDaylight.KickerZ[i] - 36f;
-                    if (approach > z + 8f)
-                    {
-                        spawnZ = approach;
-                        break;
-                    }
+                    bestDist = dist;
+                    best = i;
                 }
             }
+            return "BigAirKicker_" + (best + 1);
+        }
 
+        private void RecoverIfOffCourse()
+        {
             Vector3 pos = transform.position;
-            pos.x = 0f;
-            pos.y = 0.4f;
-            pos.z = spawnZ;
+            bool off = pos.y < -2f || pos.z < -30f || pos.z > 1210f || Mathf.Abs(pos.x) > 30f;
+            if (!off) return;
+            float safeZ = Mathf.Clamp(pos.z, 12f, 1100f);
+            ResetRiderToCourse(new Vector3(0f, 0.4f, safeZ));
+        }
+
+        private void ResetRiderToCourse(Vector3 pos)
+        {
+            _raceFinished = false;
             transform.position = pos;
-            if (_rb != null) _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
+            transform.rotation = Quaternion.identity;
+            if (_rb != null)
+            {
+                _rb.velocity = new Vector3(0f, 0f, baseDownhillSpeed);
+                _rb.angularVelocity = Vector3.zero;
+            }
             _currentSpeed = baseDownhillSpeed;
             _isGrounded = true;
+            _coyoteTimer = coyoteTime;
+            _jumpLockTimer = 0f;
+            _pendingKicker = null;
+            _chargingJump = false;
+            _jumpCharge = 0f;
+            _jumpQueued = false;
+            ClearAirTrickState();
+            _grabPoseBlend = 0f;
+            _spaceHeldFromGround = false;
+            _grabFromFreshAirPress = false;
+            _grabHeldSeconds = 0f;
+            _wipeoutTimer = 0f;
+            _carveYawDegrees = 0f;
+            _carveBankDegrees = 0f;
+            _airTime = 0f;
+            if (_uberSystem != null) _uberSystem.ResetActiveUberForRespawn();
+            TrickyTime.RestoreGameplay();
         }
 
         public void SetDemoUberPressed()
@@ -695,6 +749,7 @@ namespace TrickyLines
             {
                 // Hold Space on the snow to charge. Release pops the ollie.
                 // The same charge feeds a kicker when it is released on the lip.
+                if (jumpHeld) _spaceHeldFromGround = true;
                 if (jumpHeld)
                 {
                     _chargingJump = true;
@@ -732,22 +787,28 @@ namespace TrickyLines
                 {
                     _isGrabbing = false;
                     _noseTapWindow = 0f;
+                    _grabFromFreshAirPress = false;
                 }
 
                 // A Space hold that began as the ollie becomes a grab once airborne.
                 // A fresh Space press in the air also starts the grab.
-                // Letting go opens a short window so a second tap selects Nose.
+                // The Nose window opens only after a fresh mid-air grab that was
+                // held long enough to see. Releasing the takeoff hold never opens it.
                 if (jumpHeld || _jumpPressed)
                 {
                     if (!_isGrabbing)
                     {
+                        bool freshAirPress = _jumpPressed && !_spaceHeldFromGround;
                         BeginGrab();
-                        if (_jumpPressed && _noseTapWindow > 0f)
+                        _grabFromFreshAirPress = freshAirPress;
+                        _grabHeldSeconds = 0f;
+                        if (freshAirPress && _noseTapWindow > 0f)
                         {
                             _grabKind = 6;
                             _activeGrabName = "NOSE GRAB";
                             OnGrabStarted?.Invoke(_activeGrabName);
                             _noseTapWindow = 0f;
+                            _grabFromFreshAirPress = false;
                         }
                     }
                     else if (_grabKind != 6)
@@ -757,13 +818,19 @@ namespace TrickyLines
                         SelectGrabFromInput();
                     }
                     _grabDuration += Time.deltaTime;
+                    _grabHeldSeconds += Time.deltaTime;
                 }
                 else if (_isGrabbing)
                 {
+                    bool visibleGrab = _grabHeldSeconds > 0.12f || _grabPoseBlend > 0.5f;
                     _isGrabbing = false;
-                    _noseTapWindow = 0.3f;
+                    if (_grabFromFreshAirPress && visibleGrab) _noseTapWindow = 0.3f;
+                    else _noseTapWindow = 0f;
+                    _grabFromFreshAirPress = false;
                     LatchGrabDirection();
                 }
+
+                if (!jumpHeld) _spaceHeldFromGround = false;
             }
 
             _jumpHeldPrev = jumpHeld;
@@ -819,6 +886,9 @@ namespace TrickyLines
             _airNosePitchDegrees = 12f;
             _grabDirLatched = false;
             _noseTapWindow = 0f;
+            _spaceHeldFromGround = _jumpHeld;
+            _grabFromFreshAirPress = false;
+            _grabHeldSeconds = 0f;
             ResetTrickMotion();
         }
 
@@ -1272,6 +1342,9 @@ namespace TrickyLines
             _airNosePitchDegrees = 10f;
             _grabDirLatched = false;
             _noseTapWindow = 0f;
+            _spaceHeldFromGround = _jumpHeld;
+            _grabFromFreshAirPress = false;
+            _grabHeldSeconds = 0f;
             ResetTrickMotion();
             UpdatePredictedAirtime();
         }
@@ -1369,6 +1442,9 @@ namespace TrickyLines
             _flipCommitted = false;
             _grabDirLatched = false;
             _noseTapWindow = 0f;
+            _spaceHeldFromGround = _jumpHeld;
+            _grabFromFreshAirPress = false;
+            _grabHeldSeconds = 0f;
             ResetTrickMotion();
             if (_uberSystem != null) _uberSystem.SetPendingMeter(0f);
         }

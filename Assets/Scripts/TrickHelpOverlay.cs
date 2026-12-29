@@ -10,7 +10,9 @@ namespace TrickyLines
     /// </summary>
     public class TrickHelpOverlay : MonoBehaviour
     {
-        private bool _visible;
+        public static bool DemoRunning;
+        private bool _visible = true;
+        private float _hideAt;
         private GUIStyle _style;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -22,14 +24,20 @@ namespace TrickyLines
             go.AddComponent<TrickHelpOverlay>();
         }
 
+        private void Start()
+        {
+            _hideAt = Time.unscaledTime + 4f;
+        }
+
         private void Update()
         {
             if (HPressed()) _visible = !_visible;
+            if (_visible && !DemoRunning && Time.unscaledTime >= _hideAt) _visible = false;
         }
 
         private void OnGUI()
         {
-            if (!_visible) return;
+            if (!_visible || DemoRunning) return;
             if (_style == null)
             {
                 _style = new GUIStyle(GUI.skin.label)

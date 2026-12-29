@@ -112,6 +112,12 @@ namespace TrickyLines
                 _uberElapsed += dt;
                 float duration = Mathf.Max(0.35f, t.uberGravitySeconds);
                 _uberPoseT = Mathf.Clamp01(_uberElapsed / duration);
+                // A missed landing must not leave Uber, low gravity, or slow-mo running.
+                if (_uberElapsed >= 4f)
+                {
+                    FailUber();
+                    TrickyTime.RestoreGameplay();
+                }
             }
 
             bool wantBoost = _controller != null && _controller.WantsBoost;
@@ -274,6 +280,7 @@ namespace TrickyLines
                 _uberWindow = tuningOrDefault.uberWindowSeconds;
             }
             if (_controller != null) _controller.EndUberAir(true);
+            TrickyTime.RestoreGameplay();
             OnUberCompleted?.Invoke(_uberName, _letters);
         }
 
@@ -284,6 +291,18 @@ namespace TrickyLines
             _uberPoseT = 0f;
             _uberWindow = 0f;
             if (_controller != null) _controller.EndUberAir(false);
+            TrickyTime.RestoreGameplay();
+        }
+
+        public void ResetActiveUberForRespawn()
+        {
+            if (_uberActive)
+            {
+                _uberActive = false;
+                _uberPoseT = 0f;
+                if (_controller != null) _controller.EndUberAir(false);
+            }
+            TrickyTime.RestoreGameplay();
         }
 
         public void FillMeterForSandbox()

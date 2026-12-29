@@ -94,6 +94,13 @@ namespace TrickyLines
                 // Follow the interpolated rider transform in LateUpdate. A short
                 // SmoothDamp keeps the chase readable without physics-rate stepping.
                 Vector3 desiredPos = target.position + normalOffset + _juiceOffset;
+                SnowboardController rider = target.GetComponent<SnowboardController>();
+                bool airborne = rider != null && rider.IsAirborne;
+                if (airborne)
+                {
+                    // Stay close and look at the rider so a high ollie stays in frame.
+                    desiredPos = target.position + new Vector3(0f, 1.8f, -4.2f) + _juiceOffset * 0.35f;
+                }
                 if (!_hasSnapped)
                 {
                     transform.position = desiredPos;
@@ -111,7 +118,8 @@ namespace TrickyLines
                         Time.deltaTime);
                 }
 
-                transform.LookAt(target.position + lookAheadOffset);
+                Vector3 lookPoint = airborne ? target.position + Vector3.up * 1.05f : target.position + lookAheadOffset;
+                transform.LookAt(lookPoint);
                 if (Mathf.Abs(_juicePitch) > 0.01f)
                 {
                     transform.rotation *= Quaternion.Euler(_juicePitch, 0f, 0f);

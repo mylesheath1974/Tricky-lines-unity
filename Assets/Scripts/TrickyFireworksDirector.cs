@@ -145,6 +145,7 @@ namespace TrickyLines
             GameObject go = new GameObject(name);
             go.transform.SetParent(transform, false);
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
             var main = ps.main;
             main.playOnAwake = false;
