@@ -97,6 +97,26 @@ namespace TrickyLines
             string trick;
             DescribePhase(player, out phase, out trick);
 
+            RiderPoser poser = RiderPoser.For(riderRoot);
+            if (poser != null)
+            {
+                RiderRagdoll rag = riderRoot.GetComponent<RiderRagdoll>();
+                if (rag != null && rag.PoseLocked) { phase = "wipeout"; trick = "wipeout"; }
+                poser.ReadDeck();
+                Vector3 nose = poser.DeckRot * Vector3.forward;
+                Vector3 up = poser.DeckRot * Vector3.up;
+                Vector3 chest = Vector3.Cross(poser.B[RiderPoser.ThighR].position - poser.B[RiderPoser.ThighL].position, poser.GetFrame(RiderPoser.Hips) * Vector3.up);
+                float chestVsNose = Vector3.SignedAngle(nose, chest, up);
+                // Carving turns only the deck, so judge the hips against the unturned heading.
+                if (player == null && phase != "wipeout" && Mathf.Abs(poser.CarveYaw) > 4f) phase = "carve";
+                chestVsNose = Mathf.DeltaAngle(0f, chestVsNose + poser.CarveYaw);
+                bool ok = Mathf.Abs(chestVsNose - 90f) <= 20f;
+                bool free = phase == "grab" || phase == "uber" || phase == "wipeout";
+                Append((free ? "INFO" : (ok ? "PASS" : "WARNING")) + " stance " + who + " phase=" + phase + " trick=" + trick
+                    + " chestVsNose=" + chestVsNose.ToString("0.0"));
+                return;
+            }
+
             Transform board = FindBoardTransform(riderRoot);
             Vector3 boardNose = BoardNoseAxis(riderRoot, animator, board);
             Vector3 boardUp = board != null ? board.up : Vector3.up;

@@ -87,6 +87,7 @@ namespace TrickyLines
                 return;
             }
             PreparePlayModeRiders();
+            if (PoserFor(animator != null ? animator.transform : transform) != null) return;
             if (VerboseDiagnostics && controller != null && !_drawDiagStarted)
             {
                 _drawDiagStarted = true;
@@ -151,6 +152,8 @@ namespace TrickyLines
         private void HandleShoveStarted(int _)
         {
             _shoveUntil = Time.time + shoveHoldSeconds;
+            RiderPoser poser = controller != null ? RiderPoser.For(controller.transform) : null;
+            if (poser != null) { poser.OnShove(); return; }
             CrossFadeSafe(ShoveCheck);
         }
 
@@ -176,6 +179,8 @@ namespace TrickyLines
                 if (VerboseDiagnostics) ReportDiag("early-return animator=null");
                 return;
             }
+
+            if (PoserFor(animator.transform) != null) return;
 
             // A crash owns the bones. Ride stance and the shared pose pass
             // would freeze the rider upright and fight the ragdoll.
@@ -969,9 +974,17 @@ namespace TrickyLines
             }
         }
 
+        private static RiderPoser PoserFor(Transform model)
+        {
+            if (!Application.isPlaying || model == null) return null;
+            PreparePlayModeRiders();
+            return RiderPoser.For(FindRiderRoot(model));
+        }
+
         private static void PoseRiderRoot(Transform riderRoot, Vector3 travel, SnowboardController player)
         {
             if (riderRoot == null) return;
+            if (PoserFor(riderRoot) != null) return;
             if (RiderRootPoseLocked(riderRoot)) return;
 
             Animator posed = GetCachedRiderAnimator(riderRoot);
@@ -1744,6 +1757,7 @@ namespace TrickyLines
         public static void ApplySnowboardStance(Animator animator, Transform model, Vector3 travelForward)
         {
             if (model == null) return;
+            if (PoserFor(model) != null) return;
 
             if (Application.isPlaying)
             {
@@ -2577,6 +2591,15 @@ namespace TrickyLines
                 {
                     animator = null;
                 }
+                RiderPoser poser = animator != null ? PoserFor(player.transform) : null;
+                if (poser != null)
+                {
+                    ApplyBoostBoardGlow(player, animator);
+                    poser.Tick();
+                    MeasurePoser(poser, player);
+                    TrickSelfCheck.Sample(player, animator);
+                    animator = null;
+                }
                 if (animator != null && animator.isHuman)
                 {
                     ApplyBoostBoardGlow(player, animator);
@@ -2616,6 +2639,8 @@ namespace TrickyLines
                     if (rival == null) continue;
                     RiderRagdoll rivalRagdoll = rival.GetComponent<RiderRagdoll>();
                     if (rivalRagdoll != null && rivalRagdoll.PoseLocked) continue;
+                    RiderPoser rivalPoser = PoserFor(rival.transform);
+                    if (rivalPoser != null) { rivalPoser.Tick(); continue; }
                     Animator posed = rival.GetComponentInChildren<Animator>();
                     if (posed == null) continue;
                     LastStanceFrame.Remove(posed.transform.GetHashCode());
@@ -2625,6 +2650,49 @@ namespace TrickyLines
             }
 
             TrickSelfCheck.SampleAll();
+        }
+
+        private static float _nextPoserMeasure;
+
+        private static void MeasurePoser(RiderPoser poser, SnowboardController player)
+        {
+            if (player.IsGrounded && player.GrabPoseBlend < 0.05f)
+            {
+                if (Time.unscaledTime < _nextRideBootLog) return;
+                _nextRideBootLog = Time.unscaledTime + 1f;
+                RiderPoser.Measure g = poser.MeasureMesh();
+                LastRideLeftBootToBoard = LastLeftBootToBoard = g.gapL;
+                LastRideRightBootToBoard = LastRightBootToBoard = g.gapR;
+                TrickSelfCheck.Append((g.crossed ? "WARNING" : "INFO") + " ride leftBootToBoard=" + g.gapL.ToString("0.000")
+                    + " rightBootToBoard=" + g.gapR.ToString("0.000") + " crossed=" + g.crossed);
+                return;
+            }
+            if (player.GrabPoseBlend < 0.85f || !player.GrabNameSettled || !player.IsAirborne || poser.Switching) return;
+            if (_grabDistanceLogged && Time.unscaledTime < _nextPoserMeasure) return;
+            _nextPoserMeasure = Time.unscaledTime + 0.1f;
+
+            RiderPoser.Measure m = poser.MeasureMesh();
+            LastGrabHandDistance = m.hand;
+            LastLeftBootToBoard = m.gapL;
+            LastRightBootToBoard = m.gapR;
+            PeakGrabHandDistance = Mathf.Max(PeakGrabHandDistance, m.hand);
+            PeakLeftBootToBoard = Mathf.Max(PeakLeftBootToBoard, m.gapL);
+            PeakRightBootToBoard = Mathf.Max(PeakRightBootToBoard, m.gapR);
+            PeakLeftBinding = Mathf.Max(PeakLeftBinding, m.soleL);
+            PeakRightBinding = Mathf.Max(PeakRightBinding, m.soleR);
+            PeakHipAboveDeck = Mathf.Min(PeakHipAboveDeck, m.hip);
+            PeakKneeAboveDeck = Mathf.Min(PeakKneeAboveDeck, m.knee);
+            PeakAnkleSpacing = PeakAnkleSpacing < 0f ? m.spacing : Mathf.Min(PeakAnkleSpacing, m.spacing);
+            PeakFootDeckAngle = Mathf.Max(PeakFootDeckAngle, m.footAngle);
+            if (m.through || m.crossed) PeakBodyThroughBoard = true;
+            LastAppliedGrabKind = player.GrabKind;
+            if (_grabDistanceLogged) return;
+            _grabDistanceLogged = true;
+            bool ok = m.hand < GrabReachPassMeters && m.gapL < BootLockPassMeters && m.gapR < BootLockPassMeters;
+            TrickSelfCheck.Append((ok ? "PASS" : "FAIL") + " grab kind=" + player.GrabName
+                + " handToBoard=" + m.hand.ToString("0.000")
+                + " leftBootToBoard=" + m.gapL.ToString("0.000")
+                + " rightBootToBoard=" + m.gapR.ToString("0.000"));
         }
 
         /// <summary>

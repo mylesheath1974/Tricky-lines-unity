@@ -30,6 +30,7 @@ namespace TrickyLines
         private float _personalBias;
         private float _visualSteerX;
         private Animator _cachedAnimator;
+        private float _recoverRamp;
 
         private void OnEnable()
         {
@@ -80,7 +81,12 @@ namespace TrickyLines
             float steerX = Mathf.Clamp(dx * 1.4f, -12f, 12f);
 
             Vector3 vel = RiderPhysics.GetVelocity(_rb);
-            vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
+            if (_recoverRamp > 0f)
+            {
+                _recoverRamp -= Time.fixedDeltaTime;
+                vel.z = Mathf.MoveTowards(vel.z, targetSpeed, 12f * Time.fixedDeltaTime);
+            }
+            else vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
             vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
             RiderPhysics.SetVelocity(_rb, vel);
             _visualSteerX = steerX;
@@ -88,10 +94,8 @@ namespace TrickyLines
 
         public void NotifyRagdollRecovered(float speed)
         {
-            if (_rb == null) return;
-            Vector3 vel = RiderPhysics.GetVelocity(_rb);
-            vel.z = Mathf.Max(vel.z, speed);
-            RiderPhysics.SetVelocity(_rb, vel);
+            _recoverRamp = 2.5f;
+            _visualSteerX = 0f;
         }
 
         private void LateUpdate()
@@ -109,6 +113,12 @@ namespace TrickyLines
             RiderRagdoll ragdoll = GetComponent<RiderRagdoll>();
             if (ragdoll != null && ragdoll.PoseLocked) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
+
+            if (RiderPoser.For(transform) != null)
+            {
+                visualRoot.localRotation = Quaternion.identity;
+                return;
+            }
 
             if (visualRoot != null)
             {

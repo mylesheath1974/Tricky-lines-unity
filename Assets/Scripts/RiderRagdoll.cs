@@ -1,25 +1,25 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace TrickyLines
 {
     /// <summary>
-    /// Active ragdoll for Jett and the pack. Joints stay driven: strong while bracing,
-    /// looser through the tumble, stronger again while getting up. Crash type comes
-    /// from the rider's velocity, board angle, and impact.
+    /// Active ragdoll for Jett and the pack.
+    /// The torso is a simulated rigid body (gravity, momentum, ground contact
+    /// impulses and snow friction). Muscles steer it through the fall that
+    /// belongs to each crash type, then let go. Hands, head and the strapped
+    /// board are spring-driven masses: strong while bracing, loose after
+    /// impact. Limbs are solved from those masses, so joints never stretch
+    /// and both boots stay in the bindings.
     /// </summary>
-    [DefaultExecutionOrder(40)]
+    [DefaultExecutionOrder(300)]
     public class RiderRagdoll : MonoBehaviour
     {
-        private const int MaxFullRagdolls = 3;
-        private static readonly List<RiderRagdoll> Active = new List<RiderRagdoll>(8);
-
         public bool IsActive => _active;
-        public bool IsBlending => _blendLeft > 0f;
-        public bool PoseLocked => _active || _blendLeft > 0f;
-        public bool UsingFullRig => _fullRig;
-        public Transform Pelvis => _pelvis;
-        public RiderCrashType CrashType => _crashType;
+        public bool IsBlending => _getting;
+        public bool PoseLocked => _active || _getting;
+        public bool UsingFullRig => true;
+        public Transform Pelvis => _rig != null ? _rig.B[RiderPoser.Hips] : _pelvis;
+        public RiderCrashType CrashType => _type;
         public float LastRecoverSeconds { get; private set; }
         public float LastSlideMeters { get; private set; }
         public float LastFirstFrameJump { get; private set; }
@@ -39,57 +39,56 @@ namespace TrickyLines
         public int RollCount { get; private set; }
         public bool SawNaN { get; private set; }
         public bool Recovered { get; private set; }
-        public float DriveStrength => _driveStrength;
+        public float DriveStrength => _drive;
+        public float ActiveTime => _t;
 
-        private readonly List<Rigidbody> _bodies = new List<Rigidbody>(16);
-        private readonly List<Collider> _colliders = new List<Collider>(16);
-        private readonly List<ConfigurableJoint> _joints = new List<ConfigurableJoint>(16);
-        private readonly List<Transform> _bones = new List<Transform>(16);
-        private readonly List<Quaternion> _restLocal = new List<Quaternion>(16);
-        private readonly List<Quaternion> _blendFrom = new List<Quaternion>(16);
-        private readonly List<bool> _limb = new List<bool>(16);
+        const float Step = 1f / 120f;
+        const float GetUpSeconds = 1.1f;
+        const float Gravity = 15f;
+        static readonly Vector3 Com = new Vector3(0f, 0.28f, 0f);
+        static readonly Vector3[] Probes =
+        {
+            new Vector3(0f, 0f, 0f), new Vector3(-0.06f, -0.02f, 0f), new Vector3(0.06f, -0.02f, 0f),
+            new Vector3(0f, 0.2f, 0f), new Vector3(0f, 0.4f, 0f),
+            new Vector3(-0.15f, 0.46f, 0f), new Vector3(0.15f, 0.46f, 0f), new Vector3(0f, 0.8f, 0.02f),
+        };
+        static readonly float[] Radii = { 0.15f, 0.13f, 0.13f, 0.15f, 0.16f, 0.11f, 0.11f, 0.14f };
+        static readonly string[] ProbeNames = { "Hips", "LeftUpLeg", "RightUpLeg", "Spine", "Spine1", "LeftArm", "RightArm", "Head" };
+        static readonly RaycastHit[] SnowHits = new RaycastHit[16];
 
-        private Animator _animator;
-        private Rigidbody _rootBody;
-        private Collider _rootCollider;
-        private Transform _board;
-        private Rigidbody _boardBody;
-        private Collider _boardCollider;
-        private Transform _pelvis;
-        private Rigidbody _pelvisBody;
-        private Transform _leftFoot;
-        private Transform _rightFoot;
-        private Transform _head;
-        private Transform _leftHand;
-        private Transform _rightHand;
-        private bool _built;
-        private bool _active;
-        private bool _fullRig = true;
-        private float _activeTime;
-        private float _settleTime;
-        private float _blendLeft;
-        private float _blendDuration = 0.4f;
-        private float _driveStrength = 1f;
-        private float _rollAccum;
-        private float _lastPelvisPitch;
-        private Vector3 _lastPelvisSample;
-        private Vector3 _crashOrigin;
-        private Vector3 _pelvisBefore;
-        private Vector3 _crashVelocity;
-        private Vector3 _fallDir = Vector3.forward;
-        private bool _awaitingFirstStep;
-        private bool _rootWasKinematic;
-        private bool _rootDetectCollisions = true;
-        private bool _playerHitSlowMo;
-        private TrickTuning _tuning;
-        private RiderCrashFx _fx;
-#if UNITY_6000_0_OR_NEWER
-        private PhysicsMaterial _slideMat;
-        private PhysicsMaterial _digMat;
-#else
-        private PhysicMaterial _slideMat;
-        private PhysicMaterial _digMat;
-#endif
+        Rigidbody _rb;
+        Collider _col;
+        Transform _pelvis;
+        RiderPoser _rig;
+        RiderCrashFx _fx;
+        TrickTuning _tuning;
+        SnowboardController _player;
+        PackRivalAI _rival;
+        bool _active, _getting, _wasKinematic, _slowMo, _hit;
+
+        RiderCrashType _type;
+        float _t, _hitT, _acc, _drive, _power, _duration, _rolled, _side, _ground, _spray;
+        Vector3 _groundN = Vector3.up, _groundP;
+        Vector3 _pos, _vel, _ang;          // centre of mass
+        Quaternion _rot, _rot0, _rest;
+        Vector3 _F, _R, _C, _fall, _origin;
+        Vector3 _boardP, _boardV;
+        Quaternion _boardQ;
+        readonly Vector3[] _handP = new Vector3[2], _handV = new Vector3[2];
+        Vector3 _bend, _bendV;             // spine bend (pitch, twist, side) degrees
+        Vector3 _nod, _nodV;
+        Vector3 _lastPelvis, _lastVel;
+        bool _first;
+
+        // get-up
+        float _g;
+        Body _from, _mid, _to;
+
+        struct Body
+        {
+            public Vector3 hip, board, handL, handR, kneeL, kneeR, elbowL, elbowR;
+            public Quaternion pel, chest, head, boardQ;
+        }
 
         public static RiderRagdoll Ensure(GameObject rider)
         {
@@ -113,981 +112,702 @@ namespace TrickyLines
             return RiderCrashType.ToeCatch;
         }
 
-        private void Awake()
+        void Awake()
         {
-            _rootBody = GetComponent<Rigidbody>();
-            _rootCollider = GetComponent<Collider>();
-            _animator = GetComponentInChildren<Animator>();
-            SnowboardController player = GetComponent<SnowboardController>();
-            UberTrickSystem uber = player != null ? player.GetComponent<UberTrickSystem>() : GetComponent<UberTrickSystem>();
+            _rb = GetComponent<Rigidbody>();
+            _col = GetComponent<Collider>();
+            _player = GetComponent<SnowboardController>();
+            _rival = GetComponent<PackRivalAI>();
+            Animator an = GetComponentInChildren<Animator>();
+            if (an != null && an.isHuman) _pelvis = an.GetBoneTransform(HumanBodyBones.Hips);
+            UberTrickSystem uber = GetComponent<UberTrickSystem>();
             _tuning = uber != null ? uber.tuningOrDefault : TrickTuning.RuntimeDefault;
         }
 
-        private void Start()
-        {
-            BuildIfNeeded();
-            SetSimulating(false);
-            _fx = RiderCrashFx.Ensure();
-        }
+        void Start() { _fx = RiderCrashFx.Ensure(); }
 
-        private void OnEnable()
+        static Vector3 Flat(Vector3 v, Vector3 fallback)
         {
-            if (!Active.Contains(this)) Active.Add(this);
-        }
-
-        private void OnDisable()
-        {
-            Active.Remove(this);
+            v.y = 0f;
+            return v.sqrMagnitude > 1e-3f ? v.normalized : fallback;
         }
 
         public void BeginCrash(RiderCrashType type, Vector3 impulse, float impact)
         {
-            BuildIfNeeded();
-            if (!_built || _active) return;
+            if (_active) return;
+            _rig = RiderPoser.For(transform);
+            if (_rig == null) return;
+            if (!_rig.HasPose && !_getting) _rig.Tick();
+            bool again = _getting;
+            _getting = false;
+            _rig.ReadDeck();
 
-            _crashType = type;
-            _pelvisBefore = _pelvis != null ? _pelvis.position : transform.position;
-            _crashVelocity = RiderPhysics.GetVelocity(_rootBody);
-            _crashOrigin = _pelvisBefore;
-            _fallDir = _crashVelocity.sqrMagnitude > 0.2f ? _crashVelocity.normalized : transform.forward;
+            Vector3 v = _rb != null && !_rb.isKinematic ? RiderPhysics.GetVelocity(_rb) : Vector3.zero;
+            _type = type;
+            _F = Flat(v, Vector3.forward);
+            if (Vector3.Dot(_F, Vector3.forward) < 0.3f) _F = Vector3.forward;
+            _R = Vector3.Cross(Vector3.up, _F);
+            _rot = _rot0 = _rig.GetFrame(RiderPoser.Hips);
+            _C = Flat(_rot * Vector3.forward, _R);
+            _pos = _rig.B[RiderPoser.Hips].position + _rot * Com;
+            _origin = _lastPelvis = _rig.B[RiderPoser.Hips].position;
+            SampleGround(_pos);
+
+            float speed = new Vector3(v.x, 0f, v.z).magnitude;
+            _power = Mathf.InverseLerp(6f, 40f, Mathf.Max(speed, impact * 0.8f));
+            _duration = Mathf.Lerp(1.5f, 2.5f, _power);
+            // Carry the momentum in, scaled so a 40 m/s wreck stays readable.
+            float carry = Mathf.Lerp(5f, 13f, _power);
+            _vel = _F * carry + Vector3.up * Mathf.Clamp(v.y, -12f, 2f);
+            _lastVel = _vel;
+            _rotPrev = _rot;
+
+            Vector3 imp = Flat(impulse, _R);
+            _side = Vector3.Dot(imp, _R) >= 0f ? 1f : -1f;
+            Setup(imp);
+            _lastVel = _vel;
+            _landed = Height(_pos) < 1.5f;
+            _ft = 0f;
+
+            _boardP = _rig.DeckPos; _boardQ = _rig.DeckRot; _boardV = _vel;
+            for (int i = 0; i < 2; i++) { _handP[i] = _rig.B[i == 0 ? RiderPoser.HandL : RiderPoser.HandR].position; _handV[i] = _vel; }
+            (Quaternion.Inverse(_rot) * _rig.GetFrame(RiderPoser.Upper)).ToAngleAxis(out float ba, out Vector3 bx);
+            if (ba > 180f) ba -= 360f;
+            _bend = float.IsInfinity(bx.x) ? Vector3.zero : bx * ba; _bendV = Vector3.zero;
+            _nod = Vector3.zero; _nodV = Vector3.zero;
+            _headFrom = _rig.GetFrame(RiderPoser.Head);
+
+            _t = _hitT = _acc = _rolled = _spray = 0f;
+            _hit = false; _first = true; _drive = 1f;
             _active = true;
-            _activeTime = 0f;
-            _settleTime = 0f;
-            _blendLeft = 0f;
-            _driveStrength = 1f;
-            _rollAccum = 0f;
-            _lastPelvisPitch = _pelvis != null ? _pelvis.eulerAngles.x : 0f;
-            Recovered = false;
-            SawNaN = false;
-            MaxBoneSpeed = 0f;
-            MaxJointSeparation = 0f;
-            LowestBoneAboveSnow = 99f;
-            BoardToBoot = 0f;
-            PeakImpact = impact;
-            PeakHeightGain = 0f;
-            MaxTorsoTipDegrees = 0f;
-            TorsoTiltSigned = 0f;
-            FirstSnowContact = "";
-            ClosestHandToSnow = 99f;
-            MaxBlendBoardDrift = 0f;
-            MaxFrameStep = 0f;
-            _lastPelvisSample = _pelvisBefore;
-            CurrentBoneSpeed = 0f;
-            RollCount = 0;
-            LastFirstFrameJump = 0f;
-            LastSlideMeters = 0f;
-            LastRecoverSeconds = 0f;
-            _awaitingFirstStep = true;
-            AssignRigBudget();
+            Recovered = SawNaN = false;
+            MaxBoneSpeed = MaxJointSeparation = BoardToBoot = PeakHeightGain = MaxTorsoTipDegrees = TorsoTiltSigned = 0f;
+            MaxBlendBoardDrift = MaxFrameStep = CurrentBoneSpeed = LastFirstFrameJump = LastSlideMeters = LastRecoverSeconds = 0f;
+            LowestBoneAboveSnow = ClosestHandToSnow = 99f;
+            PeakImpact = impact; FirstSnowContact = ""; RollCount = 0; _tiltSet = false;
 
-            if (_animator != null) _animator.enabled = false;
-            if (_rootBody != null)
+            if (!again)
             {
-                _rootWasKinematic = _rootBody.isKinematic;
-                _rootDetectCollisions = _rootBody.detectCollisions;
-                _rootBody.isKinematic = true;
-                _rootBody.detectCollisions = false;
+                if (_rb != null) { _wasKinematic = _rb.isKinematic; _rb.isKinematic = true; _rb.detectCollisions = false; }
+                if (_col != null) _col.enabled = false;
             }
-            if (_rootCollider != null) _rootCollider.enabled = false;
-
-            Vector3 spin = _rootBody != null ? _rootBody.angularVelocity : Vector3.zero;
-            SetSimulating(true);
-            for (int i = 0; i < _bodies.Count; i++)
+            if (_fx == null) _fx = RiderCrashFx.Ensure();
+            if (_player != null && impact >= (_tuning != null ? _tuning.ragdollSlowMoImpact : 14f))
             {
-                Rigidbody body = _bodies[i];
-                if (body == null || body.isKinematic) continue;
-                RiderPhysics.SetVelocity(body, _crashVelocity);
-                body.angularVelocity = spin;
+                _slowMo = true;
+                TrickyTime.Apply(0.35f);
+                CancelInvoke(nameof(RestoreSlowMo));
+                Invoke(nameof(RestoreSlowMo), 0.1f);
             }
-
-            RebindJointsFromCurrentPose();
-            FitBoardCollider();
-            ApplyCrashImpulse(type, impulse);
-            if (_pelvisBody != null) _crashVelocity = RiderPhysics.GetVelocity(_pelvisBody);
-            if (_fx != null) _fx.Burst(_pelvisBefore, Mathf.Max(2f, impact));
-            MaybePlayerSlowMo(impact);
         }
 
-        private RiderCrashType _crashType;
+        Quaternion _headFrom, _rotPrev;
+        bool _landed;
+        float _ft; // time since the fall began on the snow
+        bool _tiltSet;
+
+        void RestoreSlowMo()
+        {
+            if (!_slowMo) return;
+            _slowMo = false;
+            TrickyTime.RestoreGameplay();
+        }
+
+        // Torso orientation from where the spine points and where the chest faces.
+        static Quaternion Torso(Vector3 up, Vector3 chest)
+        {
+            up.Normalize();
+            chest = Vector3.ProjectOnPlane(chest, up);
+            if (chest.sqrMagnitude < 1e-4f) chest = Vector3.ProjectOnPlane(Vector3.up, up);
+            return Quaternion.LookRotation(chest.normalized, up);
+        }
+        static Vector3 Spin(Vector3 fallDir, float rate) { return Vector3.Cross(Vector3.up, fallDir) * rate; }
+
+        void Setup(Vector3 imp)
+        {
+            Vector3 U = Vector3.up;
+            float k = Mathf.Lerp(0.85f, 1.2f, _power);
+            switch (_type)
+            {
+                case RiderCrashType.HeelCatch:
+                    // Feet shoot out toward the toe side; the body whips back.
+                    _fall = Flat(-_C + _F * 0.6f, _F);
+                    _rest = Torso(_fall + U * 0.05f, U);
+                    _ang = Spin(_fall, 2f * k);
+                    _vel *= 0.9f;
+                    break;
+                case RiderCrashType.ToeCatch:
+                    _fall = Flat(_C * 0.8f + _F, _F);
+                    _rest = Torso(_fall + U * 0.05f, -U);
+                    _ang = Spin(_fall, 2f * k);
+                    _vel *= 0.85f;
+                    break;
+                case RiderCrashType.ShortLanding:
+                    // Drop onto the trailing hip and slide on the side.
+                    _fall = Flat(-_F + _R * 0.5f, -_F);
+                    _rest = Torso(_fall + U * 0.1f, Vector3.Cross(_fall, U) + U * 0.45f);
+                    _ang = Vector3.zero;
+                    _vel *= 0.9f;
+                    break;
+                case RiderCrashType.NoseDive:
+                    _fall = _F;
+                    _rest = Torso(_F + U * 0.05f, U);
+                    _ang = _R * 10f * k;
+                    break;
+                case RiderCrashType.ObstacleHit:
+                    _fall = Flat(-_F + _R * _side, -_F);
+                    _rest = Torso(_fall + U * 0.05f, U + _R * 0.5f * _side);
+                    _vel = -_F * Mathf.Lerp(1.5f, 3.5f, _power) + _R * (_side * 3f) + U * 1.5f;
+                    _ang = U * (9f * _side) + Spin(_fall, 2.5f);
+                    break;
+                default:
+                    // Shove: knocked over sideways, away from the hit, onto a shoulder.
+                    _fall = Flat(_R * _side + _F * 0.35f, _R);
+                    _rest = Torso(_fall + U * 0.08f, Vector3.Cross(U, _fall) * _side + U * 0.3f);
+                    _vel += _R * (_side * 3.5f);
+                    _ang = Spin(_fall, 2f * k);
+                    break;
+            }
+        }
 
         public void CancelAndReset()
         {
-            if (!_built) return;
-            _active = false;
-            _blendLeft = 0f;
-            _awaitingFirstStep = false;
-            SetSimulating(false);
-            RestoreRootBody();
-            if (_animator != null) _animator.enabled = true;
-            if (_fx != null) _fx.SetSlide(null, false);
+            if (!PoseLocked) return;
+            _active = _getting = false;
+            ReleaseRoot();
+            if (_rig != null) _rig.ResetState();
             RestoreSlowMo();
-            TrickyTime.RestoreGameplay();
         }
 
-        public void SampleMetrics()
+        void ReleaseRoot()
         {
-            if (!_built) return;
-            float snowY = SampleSnowY(_pelvis != null ? _pelvis.position : transform.position);
-            for (int i = 0; i < _bodies.Count; i++)
-            {
-                Rigidbody body = _bodies[i];
-                if (body == null) continue;
-                Vector3 p = body.position;
-                Vector3 v = RiderPhysics.GetVelocity(body);
-                if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z) || float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z))
-                {
-                    SawNaN = true;
-                }
-                if (!body.isKinematic)
-                {
-                    CurrentBoneSpeed = Mathf.Max(CurrentBoneSpeed, v.magnitude);
-                    MaxBoneSpeed = Mathf.Max(MaxBoneSpeed, v.magnitude);
-                }
-                LowestBoneAboveSnow = Mathf.Min(LowestBoneAboveSnow, p.y - snowY);
-            }
-
-            if (_pelvis != null)
-            {
-                PeakHeightGain = Mathf.Max(PeakHeightGain, _pelvis.position.y - _crashOrigin.y);
-            }
-            if (_pelvis != null && _head != null)
-            {
-                Vector3 torso = _head.position - _pelvis.position;
-                if (torso.sqrMagnitude > 0.0004f)
-                {
-                    MaxTorsoTipDegrees = Mathf.Max(MaxTorsoTipDegrees, Vector3.Angle(Vector3.up, torso));
-                    Vector3 travel = _fallDir;
-                    travel.y = 0f;
-                    if (travel.sqrMagnitude > 0.0004f)
-                    {
-                        TorsoTiltSigned = Vector3.Dot(torso.normalized, travel.normalized);
-                    }
-                }
-            }
-            if (_pelvis != null)
-            {
-                float step = Vector3.Distance(_pelvis.position, _lastPelvisSample);
-                if (_activeTime > 0.02f) MaxFrameStep = Mathf.Max(MaxFrameStep, step);
-                _lastPelvisSample = _pelvis.position;
-            }
-            float snow = SampleSnowY(_pelvis != null ? _pelvis.position : transform.position);
-            NoteHand(snow, _leftHand);
-            NoteHand(snow, _rightHand);
-
-            for (int i = 0; i < _joints.Count; i++)
-            {
-                ConfigurableJoint joint = _joints[i];
-                if (joint == null || joint.connectedBody == null) continue;
-                Vector3 a = joint.transform.TransformPoint(joint.anchor);
-                Vector3 b = joint.connectedBody.transform.TransformPoint(joint.connectedAnchor);
-                MaxJointSeparation = Mathf.Max(MaxJointSeparation, Vector3.Distance(a, b));
-            }
-
-            if (_active) BoardToBoot = Mathf.Max(BoardToBoot, MeasureBoardToBoot());
-            if (_pelvis != null)
-            {
-                Vector3 slide = _pelvis.position - _crashOrigin;
-                slide.y = 0f;
-                LastSlideMeters = slide.magnitude;
-                float pitch = _pelvis.eulerAngles.x;
-                _rollAccum += Mathf.Abs(Mathf.DeltaAngle(_lastPelvisPitch, pitch));
-                _lastPelvisPitch = pitch;
-                RollCount = Mathf.FloorToInt(_rollAccum / 360f);
-            }
+            if (_col != null) _col.enabled = true;
+            if (_rb != null) { _rb.isKinematic = _wasKinematic; _rb.detectCollisions = true; }
         }
 
-        private void FixedUpdate()
+        // ------------------------------------------------------------ ground
+        static bool IsSnow(Collider c)
         {
-            if (!_active) return;
-            _activeTime += Time.fixedDeltaTime;
-            AssignRigBudget();
-            UpdateDrives();
-            ApplyProtectivePose();
-            UpdateBoardFriction();
-            MaybeEdgeRetrip();
-            CurrentBoneSpeed = 0f;
-            SampleMetrics();
-            ClampRunawayLaunch();
-
-            if (_awaitingFirstStep && _pelvis != null)
-            {
-                Vector3 expected = _pelvisBefore + _crashVelocity * Time.fixedDeltaTime;
-                LastFirstFrameJump = Mathf.Max(0f, Vector3.Distance(_pelvis.position, expected) - 0.08f);
-                _awaitingFirstStep = false;
-            }
-
-            // Do not move the rider root while the bones are simulating under it.
-            // Shifting the parent dragged the pelvis and launched the rider upward.
-            if (!_fullRig) FollowCheapLimbs();
-            SlowSlide();
-            if (_fx != null) _fx.SetSlide(_pelvis, CurrentBoneSpeed > 2.5f);
-
-            float speed = _crashVelocity.magnitude;
-            float maxSeconds = speed > 16f
-                ? (_tuning != null ? _tuning.ragdollBigSeconds : 3.2f)
-                : (_tuning != null ? _tuning.ragdollSmallSeconds : 1.8f);
-            float settleSpeed = _tuning != null ? _tuning.ragdollSettleSpeed : 1.6f;
-            bool settled = CurrentBoneSpeed < settleSpeed && _activeTime > 0.4f;
-            if (settled) _settleTime += Time.fixedDeltaTime;
-            else _settleTime = 0f;
-
-            float minSeconds = speed > 16f ? 2.4f : 1.4f;
-            if (_activeTime >= maxSeconds || (_settleTime >= 0.25f && _activeTime >= minSeconds)) BeginRecovery();
+            if (c == null || c.attachedRigidbody != null) return false;
+            if (c.CompareTag("SnowGround")) return true;
+            if (c.CompareTag("GrindRail") || c.CompareTag("Kicker")) return false;
+            string n = c.name;
+            if (n.IndexOf("rail", System.StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (c.transform.parent != null && c.transform.parent.name.IndexOf("rail", System.StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            return !RiderObstacle.IsObstacle(c);
         }
 
-        private void LateUpdate()
+        bool Ground(Vector3 at, out RaycastHit best)
         {
-            if (_blendLeft <= 0f) return;
-            _blendLeft -= Time.deltaTime;
-            float t = 1f - Mathf.Clamp01(_blendLeft / Mathf.Max(0.05f, _blendDuration));
-            // Get-up: hips first, then the ride pose.
-            float eased = t * t * (3f - 2f * t);
-            for (int i = 0; i < _bones.Count; i++)
+            best = default(RaycastHit);
+            int n = Physics.RaycastNonAlloc(at + Vector3.up * 4f, Vector3.down, SnowHits, 60f, ~0, QueryTriggerInteraction.Ignore);
+            bool found = false, tagged = false;
+            for (int i = 0; i < n; i++)
             {
-                if (_bones[i] == null) continue;
-                _bones[i].localRotation = Quaternion.Slerp(_blendFrom[i], _bones[i].localRotation, eased);
+                RaycastHit h = SnowHits[i];
+                if (h.normal.y < 0.5f || !IsSnow(h.collider)) continue;
+                bool tag = h.collider.CompareTag("SnowGround");
+                if (!found || (tag && !tagged) || (tag == tagged && h.point.y > best.point.y)) { best = h; found = true; tagged = tag; }
             }
-            if (_board != null && _leftFoot != null && _rightFoot != null)
+            return found;
+        }
+        void SampleGround(Vector3 at)
+        {
+            RaycastHit h;
+            if (Ground(at, out h)) { _groundP = h.point; _groundN = h.normal; }
+            else { _groundP = new Vector3(at.x, 0f, at.z); _groundN = Vector3.up; }
+            _ground = _groundP.y;
+        }
+        float SampleSnowY(Vector3 at) { RaycastHit h; return Ground(at, out h) ? h.point.y : 0f; }
+        float Height(Vector3 p) { return Vector3.Dot(p - _groundP, _groundN); }
+        Vector3 Above(Vector3 p, float r) { float h = Height(p); return h < r ? p + _groundN * (r - h) : p; }
+
+        // ------------------------------------------------------------ simulation
+        void LateUpdate()
+        {
+            if (!PoseLocked) return;
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (dt <= 0f) return;
+            if (_active)
             {
-                Vector3 feet = (_leftFoot.position + _rightFoot.position) * 0.5f;
-                MaxBlendBoardDrift = Mathf.Max(MaxBlendBoardDrift, Vector3.Distance(_board.position, feet));
-                _board.position += feet - _board.position;
+                SampleGround(_pos);
+                _acc += dt;
+                float sim = 0f;
+                while (_acc >= Step) { Simulate(Step); _acc -= Step; sim += Step; }
+                Pose(Current());
+                if (sim > 0f) Track(sim);
+                if ((_landed && _ft >= _duration) || _t > 4f || (_hit && _t - _hitT > 1.1f && _vel.magnitude < 0.6f && _t > 1.4f)) BeginGetUp();
             }
-            if (_blendLeft <= 0f)
+            else
             {
-                Recovered = true;
-                LastRecoverSeconds = _activeTime + _blendDuration;
-                if (_fx != null) _fx.SetSlide(null, false);
+                _g = Mathf.Min(1f, _g + dt / GetUpSeconds);
+                Body b = _g < 0.5f ? Mix(_from, _mid, Smooth(_g / 0.5f)) : Mix(_mid, _to, Smooth((_g - 0.5f) / 0.5f));
+                Pose(b);
+                MaxBlendBoardDrift = Mathf.Max(MaxBlendBoardDrift, _rig.FootError());
+                if (_g >= 1f) FinishGetUp();
             }
         }
+        static float Smooth(float x) { x = Mathf.Clamp01(x); return x * x * (3f - 2f * x); }
 
-        private void OnCollisionEnter(Collision collision)
+        static Vector3 Delta(Quaternion from, Quaternion to)
         {
-            NotifyHit(collision);
+            float a; Vector3 ax;
+            (to * Quaternion.Inverse(from)).ToAngleAxis(out a, out ax);
+            if (a > 180f) a -= 360f;
+            if (float.IsNaN(ax.x) || float.IsInfinity(ax.x)) return Vector3.zero;
+            return ax * (a * Mathf.Deg2Rad);
         }
 
-        public void NoteSnowContact(string boneName)
+        void Simulate(float h)
         {
-            if (_active && string.IsNullOrEmpty(FirstSnowContact) && !string.IsNullOrEmpty(boneName))
+            _t += h;
+            if (!_landed)
             {
-                FirstSnowContact = boneName;
+                // Thrown off balance in the air: drop first, then play out the wreck.
+                _vel.y -= 24f * h;
+                _pos += _vel * h;
+                Quaternion tip = Quaternion.Slerp(_rot0, _rest, _type == RiderCrashType.NoseDive ? 0.45f : 0.2f);
+                _rot = Quaternion.Slerp(_rot, tip, 1f - Mathf.Exp(-4f * h));
+                if (Height(_pos) < 1.05f) { _landed = true; _vel.y = Mathf.Max(_vel.y, -6f); if (_fx != null) _fx.Burst(_pos - _groundN * Height(_pos), _vel, 16f); }
+                SimulateLimbs(h, 0f);
+                return;
             }
-        }
+            _ft += h;
+            float since = _hit ? _t - _hitT : 0f;
+            _drive = _hit ? Mathf.Lerp(1f, 0.25f, Smooth(since / 0.5f)) : 1f;
 
-        public void NotifyHit(Collision collision)
-        {
-            if (!_active && collision != null && collision.contactCount > 0 && collision.GetContact(0).normal.y <= 0.55f)
+            // --- balance muscles on the torso
+            float gain = 45f;
+            // The fall gathers pace instead of snapping flat.
+            float prog = Mathf.Clamp01(_ft / (_type == RiderCrashType.HeelCatch ? 0.38f : 0.48f));
+            Quaternion goal = Quaternion.Slerp(_rot0, _rest, 0.15f + 0.85f * prog * prog);
+            Vector3 torque;
+            switch (_type)
             {
-                float speed = collision.relativeVelocity.magnitude;
-                float need = _tuning != null ? _tuning.ragdollImpactSpeed : 11f;
-                string n = collision.collider != null ? collision.collider.name : "";
-                if (RiderObstacle.IsObstacle(collision.collider) && speed >= need)
-                {
-                    BeginCrash(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.12f, speed);
-                }
-            }
-            if (!_active || collision == null) return;
-            float impulse = collision.impulse.magnitude;
-            if (impulse > PeakImpact) PeakImpact = impulse;
-            if (collision.contactCount > 0 && string.IsNullOrEmpty(FirstSnowContact) && collision.GetContact(0).normal.y > 0.45f)
-            {
-                Collider self = collision.collider;
-                FirstSnowContact = self != null ? self.name : "Body";
-            }
-            if (impulse < 2.5f || _fx == null || collision.contactCount <= 0) return;
-            ContactPoint contact = collision.GetContact(0);
-            _fx.Burst(contact.point, impulse);
-        }
-
-        private void BeginRecovery()
-        {
-            if (!_active) return;
-            SampleMetrics();
-            _active = false;
-            LastRecoverSeconds = _activeTime;
-
-            Vector3 pelvis = _pelvis != null ? _pelvis.position : transform.position;
-            float snowY = SampleSnowY(pelvis);
-            Vector3 stand = new Vector3(pelvis.x, snowY + 0.05f, pelvis.z);
-            Vector3 face = _fallDir;
-            face.y = 0f;
-            if (face.sqrMagnitude < 0.01f) face = Vector3.forward;
-
-            // Moving the root drags child rigidbodies. Keep the board and bones
-            // where the crash left them, then blend up from that pose.
-            Vector3[] worldPos = new Vector3[_bones.Count];
-            Quaternion[] worldRot = new Quaternion[_bones.Count];
-            for (int i = 0; i < _bones.Count; i++)
-            {
-                worldPos[i] = _bones[i] != null ? _bones[i].position : Vector3.zero;
-                worldRot[i] = _bones[i] != null ? _bones[i].rotation : Quaternion.identity;
-            }
-            Vector3 boardPos = _board != null ? _board.position : Vector3.zero;
-            Quaternion boardRot = _board != null ? _board.rotation : Quaternion.identity;
-
-            transform.SetPositionAndRotation(stand, Quaternion.LookRotation(face.normalized, Vector3.up));
-            if (_rootBody != null)
-            {
-                _rootBody.position = stand;
-                _rootBody.rotation = transform.rotation;
-            }
-            for (int i = 0; i < _bones.Count; i++)
-            {
-                if (_bones[i] == null) continue;
-                _bones[i].SetPositionAndRotation(worldPos[i], worldRot[i]);
-                if (i < _bodies.Count && _bodies[i] != null)
-                {
-                    _bodies[i].position = worldPos[i];
-                    _bodies[i].rotation = worldRot[i];
-                }
-            }
-            if (_board != null)
-            {
-                _board.SetPositionAndRotation(boardPos, boardRot);
-                if (_boardBody != null)
-                {
-                    _boardBody.position = boardPos;
-                    _boardBody.rotation = boardRot;
-                }
-            }
-
-            CaptureBlendPose();
-            SetSimulating(false);
-            RestoreRootBody();
-            if (_animator != null) _animator.enabled = true;
-
-            float recoverSpeed = 4f;
-            if (_rootBody != null)
-            {
-                RiderPhysics.SetVelocity(_rootBody, new Vector3(0f, 0f, recoverSpeed));
-                _rootBody.angularVelocity = Vector3.zero;
-            }
-
-            SnowboardController player = GetComponent<SnowboardController>();
-            if (player != null) player.NotifyRagdollRecovered(recoverSpeed);
-            PackRivalAI rival = GetComponent<PackRivalAI>();
-            if (rival != null) rival.NotifyRagdollRecovered(recoverSpeed);
-
-            _blendDuration = 1.0f;
-            _blendLeft = _blendDuration;
-            RestoreSlowMo();
-            TrickyTime.RestoreGameplay();
-            if (_fx != null) _fx.SetSlide(null, false);
-        }
-
-        private void ApplyCrashImpulse(RiderCrashType type, Vector3 impulse)
-        {
-            if (_pelvisBody == null) return;
-            Vector3 travel = _fallDir;
-            travel.y = 0f;
-            if (travel.sqrMagnitude < 0.01f) travel = Vector3.forward;
-            travel.Normalize();
-            Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
-            Vector3 vel = impulse.sqrMagnitude > 0.01f ? impulse : Vector3.zero;
-            Vector3 torque = Vector3.zero;
-            float speed = _crashVelocity.magnitude;
-            switch (type)
-            {
-                case RiderCrashType.HeelCatch:
-                    // Heel edge bites: whip backward onto the back and shoulders.
-                    torque = -right * (2.2f + speed * 0.04f);
-                    vel += -travel * 0.6f + Vector3.up * 0.4f;
-                    break;
-                case RiderCrashType.ToeCatch:
-                    // Toe edge: slam forward onto hands, chest, and knees.
-                    torque = right * (2.0f + speed * 0.035f);
-                    vel += travel * 0.4f;
-                    break;
                 case RiderCrashType.ShortLanding:
-                    torque = right * 0.8f + travel * 1.6f;
-                    vel += Vector3.down * 1.2f;
-                    CompressLegs();
-                    break;
-                case RiderCrashType.NoseDive:
-                    torque = right * (speed > 22f ? 3.4f : 1.8f);
-                    vel += travel * 1.1f;
+                    prog = Mathf.Clamp01((_ft - 0.22f) / 0.45f);
+                    goal = Quaternion.Slerp(_rot0, _rest, 0.1f + 0.9f * prog);
                     break;
                 case RiderCrashType.ObstacleHit:
-                    torque = Vector3.up * (impulse.x >= 0f ? 3.2f : -3.2f);
-                    vel += -travel * 2.4f + right * Mathf.Sign(impulse.x == 0f ? 1f : impulse.x) * 1.4f;
+                    if (_ft < 0.35f) gain = 0f;
+                    else { gain = 30f; goal = _rest; }
                     break;
-                case RiderCrashType.Shove:
-                    Vector3 away = impulse.sqrMagnitude > 0.01f ? impulse.normalized : right;
-                    away.y = 0f;
-                    torque = Vector3.Cross(Vector3.up, away) * 2.4f;
-                    vel += away * 1.6f;
+                case RiderCrashType.NoseDive:
+                    goal = _rest;
+                    if (_rolled < 400f && _ft < 1.3f) gain = -1f;
                     break;
             }
-            _pelvisBody.AddForce(vel, ForceMode.VelocityChange);
-            _pelvisBody.AddTorque(torque, ForceMode.VelocityChange);
-        }
-
-        private void CompressLegs()
-        {
-            for (int i = 0; i < _bodies.Count; i++)
+            if (gain < 0f)
             {
-                if (_bodies[i] == null || _bones[i] == null) continue;
-                if (_bones[i].name.IndexOf("Leg", System.StringComparison.OrdinalIgnoreCase) < 0
-                    && _bones[i].name.IndexOf("Shin", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
-                RiderPhysics.SetVelocity(_bodies[i], RiderPhysics.GetVelocity(_bodies[i]) + Vector3.down * 1.4f);
-            }
-        }
-
-        private void RebindJointsFromCurrentPose()
-        {
-            for (int i = 0; i < _joints.Count; i++)
-            {
-                ConfigurableJoint joint = _joints[i];
-                if (joint == null || joint.connectedBody == null) continue;
-                joint.autoConfigureConnectedAnchor = false;
-                joint.anchor = Vector3.zero;
-                joint.connectedAnchor = joint.connectedBody.transform.InverseTransformPoint(joint.transform.position);
-                joint.targetRotation = Quaternion.identity;
-            }
-            for (int i = 0; i < _bones.Count; i++)
-            {
-                if (_bones[i] != null && i < _restLocal.Count) _restLocal[i] = _bones[i].localRotation;
-            }
-        }
-
-        private void FitBoardCollider()
-        {
-            if (_board == null) return;
-            Renderer renderer = _board.GetComponent<Renderer>();
-            if (renderer == null) renderer = _board.GetComponentInChildren<Renderer>();
-            BoxCollider box = _boardCollider as BoxCollider;
-            if (box == null) box = _board.GetComponent<BoxCollider>();
-            if (renderer == null || box == null) return;
-            Bounds local = renderer.localBounds;
-            if (renderer.transform != _board)
-            {
-                box.center = _board.InverseTransformPoint(renderer.transform.TransformPoint(local.center));
-                Vector3 size = renderer.transform.TransformVector(local.size);
-                size = _board.InverseTransformVector(size);
-                box.size = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z));
+                // Cartwheel: keep rotating over the nose, twisting as it goes.
+                Vector3 want = _R * Mathf.Lerp(8f, 11f, _power) + _F * 1.5f;
+                torque = (want - _ang) * 12f;
+                _rolled += Vector3.Dot(_ang, _R) * h * Mathf.Rad2Deg;
             }
             else
             {
-                box.center = local.center;
-                box.size = local.size;
+                if (_hit && since > 0.6f) gain *= 0.5f;
+                torque = Delta(_rot, goal) * gain - _ang * (2f * Mathf.Sqrt(Mathf.Max(gain, 1f)) * 0.8f);
             }
-            _boardCollider = box;
-        }
+            _ang += torque * h;
+            _ang = Vector3.ClampMagnitude(_ang, 14f);
 
-        private Vector3 BoardDeckNormal()
-        {
-            if (_board == null) return Vector3.up;
-            Renderer renderer = _board.GetComponent<Renderer>();
-            if (renderer == null) renderer = _board.GetComponentInChildren<Renderer>();
-            if (renderer == null) return _board.up;
-            Vector3 size = renderer.localBounds.size;
-            int thin = 0;
-            if (Mathf.Abs(size.y) < Mathf.Abs(size.x) && Mathf.Abs(size.y) <= Mathf.Abs(size.z)) thin = 1;
-            else if (Mathf.Abs(size.z) < Mathf.Abs(size.x) && Mathf.Abs(size.z) <= Mathf.Abs(size.y)) thin = 2;
-            Vector3 axis = thin == 0 ? Vector3.right : thin == 1 ? Vector3.up : Vector3.forward;
-            Vector3 normal = renderer.transform.TransformDirection(axis);
-            if (Vector3.Dot(normal, Vector3.up) < 0f) normal = -normal;
-            return normal.sqrMagnitude > 0.0004f ? normal.normalized : Vector3.up;
-        }
+            _vel.y -= Gravity * h;
 
-        private void NoteHand(float snowY, Transform hand)
-        {
-            if (hand == null) return;
-            ClosestHandToSnow = Mathf.Min(ClosestHandToSnow, hand.position.y - snowY);
-        }
-
-        private void UpdateDrives()
-        {
-            float brace = _tuning != null ? _tuning.ragdollBraceSeconds : 0.18f;
-            float getUp = 0.35f;
-            float maxSeconds = _crashVelocity.magnitude > 16f ? 3.2f : 1.8f;
-            if (_activeTime < brace) _driveStrength = 1f;
-            else if (_activeTime > maxSeconds - getUp) _driveStrength = 0.85f;
-            else _driveStrength = Mathf.Lerp(1f, 0.22f, Mathf.InverseLerp(brace, brace + 0.45f, _activeTime));
-
-            float spring = Mathf.Lerp(40f, 900f, _driveStrength);
-            float damper = Mathf.Lerp(4f, 40f, _driveStrength);
-            for (int i = 0; i < _joints.Count; i++)
+            // Legs hold the body up briefly, then give way.
+            float hold = _type == RiderCrashType.ShortLanding ? 0.45f : _type == RiderCrashType.NoseDive ? 0.7f : _type == RiderCrashType.ObstacleHit ? 0.5f : 0.5f;
+            float top = _type == RiderCrashType.ShortLanding ? 0.7f : _type == RiderCrashType.NoseDive ? 0.8f : 1.05f;
+            if (_ft < hold)
             {
-                ConfigurableJoint joint = _joints[i];
-                if (joint == null) continue;
-                JointDrive drive = joint.slerpDrive;
-                drive.positionSpring = spring;
-                drive.positionDamper = damper;
-                drive.maximumForce = 1200f;
-                joint.slerpDrive = drive;
+                float want = Mathf.Lerp(top, 0.4f, _ft / hold);
+                float err = want - Height(_pos);
+                if (err > 0f && _vel.y < 1f) _vel.y += Mathf.Clamp(err * 200f - _vel.y * 16f + Gravity, 0f, 60f) * h;
             }
-        }
 
-        private void ApplyProtectivePose()
-        {
-            // Targets stay near the crash pose, with a small protective offset.
-            // Arms reach toward the snow, the head tucks, knees absorb.
-            for (int i = 0; i < _joints.Count; i++)
-            {
-                ConfigurableJoint joint = _joints[i];
-                if (joint == null) continue;
-                Transform bone = joint.transform;
-                Quaternion target = Quaternion.identity;
-                if (_head != null && bone == _head)
+            _pos += _vel * h;
+            float w = _ang.magnitude;
+            if (w > 1e-4f) _rot = Quaternion.Normalize(Quaternion.AngleAxis(w * h * Mathf.Rad2Deg, _ang / w) * _rot);
+
+            // --- ground contacts
+            bool touching = false;
+            for (int it = 0; it < 3; it++)
+                for (int i = 0; i < Probes.Length; i++)
                 {
-                    target = Quaternion.Euler(-18f, 0f, 0f);
-                }
-                else if ((_leftHand != null && bone == _leftHand.parent) || (_rightHand != null && bone == _rightHand.parent))
-                {
-                    target = Quaternion.Euler(25f, 0f, 0f);
-                }
-                else if (bone.name.IndexOf("Leg", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    || bone.name.IndexOf("Shin", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    target = Quaternion.Euler(38f, 0f, 0f);
-                }
-                if (_leftHand != null && bone == _leftHand.parent && _crashType == RiderCrashType.ToeCatch)
-                {
-                    target = Quaternion.Euler(55f, 0f, 0f);
-                }
-                if (_crashType == RiderCrashType.HeelCatch || _crashType == RiderCrashType.ShortLanding)
-                {
-                    if (_pelvis != null && bone.parent == _pelvis) target = Quaternion.Euler(-16f, 0f, 0f);
-                }
-                joint.targetRotation = target;
-            }
-        }
-
-        private void UpdateBoardFriction()
-        {
-            if (_board == null || _boardCollider == null) return;
-            float flat = Mathf.Abs(Vector3.Dot(BoardDeckNormal(), Vector3.up));
-            bool sliding = flat > 0.72f;
-            _boardCollider.sharedMaterial = sliding ? _slideMat : _digMat;
-        }
-
-        private void MaybeEdgeRetrip()
-        {
-            if (_boardBody == null || _board == null) return;
-            float speed = RiderPhysics.GetVelocity(_boardBody).magnitude;
-            float edge = 1f - Mathf.Abs(Vector3.Dot(BoardDeckNormal(), Vector3.up));
-            if (speed > 10f && edge > 0.45f && _pelvisBody != null)
-            {
-                _pelvisBody.AddTorque(_board.right * 1.8f, ForceMode.Acceleration);
-            }
-        }
-
-        private void ClampRunawayLaunch()
-        {
-            if (_pelvis == null) return;
-            float rise = _pelvis.position.y - _crashOrigin.y;
-            if (rise < 4.5f && CurrentBoneSpeed < 28f) return;
-            for (int i = 0; i < _bodies.Count; i++)
-            {
-                Rigidbody body = _bodies[i];
-                if (body == null || body.isKinematic) continue;
-                Vector3 v = RiderPhysics.GetVelocity(body);
-                if (v.y > 6f) v.y = 6f;
-                if (v.magnitude > 26f) v = v.normalized * 26f;
-                RiderPhysics.SetVelocity(body, v);
-            }
-        }
-
-        private void FollowCheapLimbs()
-        {
-            for (int i = 0; i < _bodies.Count; i++)
-            {
-                if (i >= _limb.Count || !_limb[i] || _bodies[i] == null || _bones[i] == null) continue;
-                Transform parent = _bones[i].parent;
-                if (parent == null) continue;
-                _bodies[i].position = _bones[i].position;
-                _bodies[i].rotation = parent.rotation * _restLocal[i];
-            }
-        }
-
-        private void SlowSlide()
-        {
-            float slow = _tuning != null ? _tuning.ragdollSlideSlow : 5.5f;
-            for (int i = 0; i < _bodies.Count; i++)
-            {
-                Rigidbody body = _bodies[i];
-                if (body == null || body.isKinematic) continue;
-                Vector3 v = RiderPhysics.GetVelocity(body);
-                Vector3 flat = Vector3.MoveTowards(new Vector3(v.x, 0f, v.z), Vector3.zero, slow * Time.fixedDeltaTime);
-                RiderPhysics.SetVelocity(body, new Vector3(flat.x, v.y, flat.z));
-            }
-        }
-
-        private void AssignRigBudget()
-        {
-            Camera cam = Camera.main;
-            Vector3 camPos = cam != null ? cam.transform.position : transform.position;
-            int closer = 0;
-            float myDist = (transform.position - camPos).sqrMagnitude;
-            for (int i = 0; i < Active.Count; i++)
-            {
-                RiderRagdoll other = Active[i];
-                if (other == null || other == this || !other._active) continue;
-                if ((other.transform.position - camPos).sqrMagnitude < myDist) closer++;
-            }
-            bool full = closer < MaxFullRagdolls;
-            if (full == _fullRig) return;
-            _fullRig = full;
-            if (_active) SetSimulating(true);
-        }
-
-        private void RestoreRootBody()
-        {
-            if (_rootCollider != null) _rootCollider.enabled = true;
-            if (_rootBody == null) return;
-            _rootBody.isKinematic = _rootWasKinematic;
-            _rootBody.detectCollisions = _rootDetectCollisions;
-        }
-
-        private void MaybePlayerSlowMo(float impact)
-        {
-            if (GetComponent<SnowboardController>() == null) return;
-            float threshold = _tuning != null ? _tuning.ragdollSlowMoImpact : 14f;
-            if (impact < threshold) return;
-            _playerHitSlowMo = true;
-            TrickyTime.Apply(0.22f);
-            CancelInvoke(nameof(RestoreSlowMo));
-            Invoke(nameof(RestoreSlowMo), 0.12f);
-        }
-
-        private void RestoreSlowMo()
-        {
-            if (!_playerHitSlowMo) return;
-            _playerHitSlowMo = false;
-            TrickyTime.RestoreGameplay();
-        }
-
-        private void BuildIfNeeded()
-        {
-            if (_built) return;
-            if (_animator == null) _animator = GetComponentInChildren<Animator>();
-            if (_animator == null || !_animator.isHuman) return;
-
-            _pelvis = Bone(HumanBodyBones.Hips);
-            Transform spine = Bone(HumanBodyBones.Spine);
-            Transform chest = Bone(HumanBodyBones.Chest);
-            if (chest == null) chest = spine;
-            _head = Bone(HumanBodyBones.Head);
-            _leftFoot = Bone(HumanBodyBones.LeftFoot);
-            _rightFoot = Bone(HumanBodyBones.RightFoot);
-            _leftHand = Bone(HumanBodyBones.LeftHand);
-            _rightHand = Bone(HumanBodyBones.RightHand);
-            if (_pelvis == null || _head == null) return;
-
-            CreateMaterials();
-            _pelvisBody = AddBody(_pelvis, 14f, false, HumanBodyBones.Hips, spine);
-            Rigidbody spineBody = AddBody(spine != null ? spine : chest, 10f, false, HumanBodyBones.Spine, chest);
-            Rigidbody chestBody = chest != spine ? AddBody(chest, 12f, false, HumanBodyBones.Chest, _head) : spineBody;
-            AddBody(_head, 5f, false, HumanBodyBones.Head, null);
-            Rigidbody leftArm = AddBody(Bone(HumanBodyBones.LeftUpperArm), 2.6f, true, HumanBodyBones.LeftUpperArm, Bone(HumanBodyBones.LeftLowerArm));
-            Rigidbody leftFore = AddBody(Bone(HumanBodyBones.LeftLowerArm), 1.6f, true, HumanBodyBones.LeftLowerArm, _leftHand);
-            Rigidbody rightArm = AddBody(Bone(HumanBodyBones.RightUpperArm), 2.6f, true, HumanBodyBones.RightUpperArm, Bone(HumanBodyBones.RightLowerArm));
-            Rigidbody rightFore = AddBody(Bone(HumanBodyBones.RightLowerArm), 1.6f, true, HumanBodyBones.RightLowerArm, _rightHand);
-            Rigidbody leftThigh = AddBody(Bone(HumanBodyBones.LeftUpperLeg), 8.2f, true, HumanBodyBones.LeftUpperLeg, Bone(HumanBodyBones.LeftLowerLeg));
-            Rigidbody leftShin = AddBody(Bone(HumanBodyBones.LeftLowerLeg), 4.2f, true, HumanBodyBones.LeftLowerLeg, _leftFoot);
-            Rigidbody rightThigh = AddBody(Bone(HumanBodyBones.RightUpperLeg), 8.2f, true, HumanBodyBones.RightUpperLeg, Bone(HumanBodyBones.RightLowerLeg));
-            Rigidbody rightShin = AddBody(Bone(HumanBodyBones.RightLowerLeg), 4.2f, true, HumanBodyBones.RightLowerLeg, _rightFoot);
-
-            Connect(spineBody, _pelvisBody, 25f);
-            if (chestBody != spineBody) Connect(chestBody, spineBody, 20f);
-            Connect(_head.GetComponent<Rigidbody>(), chestBody, 35f);
-            Connect(leftArm, chestBody, 70f);
-            Connect(rightArm, chestBody, 70f);
-            ConnectHinge(leftFore, leftArm, 140f);
-            ConnectHinge(rightFore, rightArm, 140f);
-            Connect(leftThigh, _pelvisBody, 55f);
-            Connect(rightThigh, _pelvisBody, 55f);
-            ConnectHinge(leftShin, leftThigh, 130f);
-            ConnectHinge(rightShin, rightThigh, 130f);
-            BuildBoard(leftShin, rightShin);
-            IgnoreOwnCollisions();
-            _built = true;
-        }
-
-        private void CreateMaterials()
-        {
-#if UNITY_6000_0_OR_NEWER
-            _slideMat = new PhysicsMaterial("RagdollSlide");
-            _slideMat.dynamicFriction = 0.06f;
-            _slideMat.staticFriction = 0.05f;
-            _digMat = new PhysicsMaterial("RagdollDig");
-            _digMat.dynamicFriction = 0.55f;
-            _digMat.staticFriction = 0.5f;
-#else
-            _slideMat = new PhysicMaterial("RagdollSlide");
-            _slideMat.dynamicFriction = 0.06f;
-            _slideMat.staticFriction = 0.05f;
-            _digMat = new PhysicMaterial("RagdollDig");
-            _digMat.dynamicFriction = 0.55f;
-            _digMat.staticFriction = 0.5f;
-#endif
-        }
-
-        private Rigidbody AddBody(Transform bone, float mass, bool limb, HumanBodyBones id, Transform child)
-        {
-            if (bone == null) return null;
-            Rigidbody body = bone.GetComponent<Rigidbody>();
-            if (body == null) body = bone.gameObject.AddComponent<Rigidbody>();
-            body.mass = mass;
-            body.interpolation = RigidbodyInterpolation.Interpolate;
-            body.collisionDetectionMode = (id == HumanBodyBones.Hips || id == HumanBodyBones.Head)
-                ? CollisionDetectionMode.ContinuousDynamic
-                : CollisionDetectionMode.Discrete;
-            body.maxDepenetrationVelocity = 2.5f;
-            body.maxAngularVelocity = 12f;
-            body.solverIterations = 12;
-            body.solverVelocityIterations = 4;
-            RiderPhysics.SetDrag(body, 0.28f, 0.7f);
-
-            float length = child != null ? Vector3.Distance(bone.position, child.position) : 0.18f;
-            length = Mathf.Max(0.08f, length);
-            Collider collider;
-            if (id == HumanBodyBones.Head)
-            {
-                SphereCollider sphere = bone.gameObject.GetComponent<SphereCollider>();
-                if (sphere == null) sphere = bone.gameObject.AddComponent<SphereCollider>();
-                sphere.radius = 0.11f;
-                collider = sphere;
-            }
-            else if (!limb)
-            {
-                BoxCollider box = bone.gameObject.GetComponent<BoxCollider>();
-                if (box == null) box = bone.gameObject.AddComponent<BoxCollider>();
-                box.size = new Vector3(Mathf.Clamp(length * 0.8f, 0.16f, 0.34f), Mathf.Clamp(length * 0.55f, 0.12f, 0.28f), 0.18f);
-                collider = box;
-            }
-            else
-            {
-                CapsuleCollider capsule = bone.gameObject.GetComponent<CapsuleCollider>();
-                if (capsule == null) capsule = bone.gameObject.AddComponent<CapsuleCollider>();
-                capsule.direction = 1;
-                capsule.height = length;
-                capsule.radius = Mathf.Clamp(length * 0.18f, 0.04f, 0.09f);
-                capsule.center = new Vector3(0f, length * 0.5f, 0f);
-                collider = capsule;
-            }
-            collider.sharedMaterial = _slideMat;
-            _colliders.Add(collider);
-            _bodies.Add(body);
-            _bones.Add(bone);
-            _restLocal.Add(bone.localRotation);
-            _limb.Add(limb);
-            RiderRagdollHitRelay relay = bone.gameObject.GetComponent<RiderRagdollHitRelay>();
-            if (relay == null) relay = bone.gameObject.AddComponent<RiderRagdollHitRelay>();
-            relay.Owner = this;
-            return body;
-        }
-
-        private void Connect(Rigidbody body, Rigidbody parent, float swing)
-        {
-            if (body == null || parent == null) return;
-            ConfigurableJoint joint = body.gameObject.GetComponent<ConfigurableJoint>();
-            if (joint == null) joint = body.gameObject.AddComponent<ConfigurableJoint>();
-            joint.connectedBody = parent;
-            joint.enablePreprocessing = false;
-            joint.configuredInWorldSpace = false;
-            joint.xMotion = ConfigurableJointMotion.Locked;
-            joint.yMotion = ConfigurableJointMotion.Locked;
-            joint.zMotion = ConfigurableJointMotion.Locked;
-            joint.angularXMotion = ConfigurableJointMotion.Limited;
-            joint.angularYMotion = ConfigurableJointMotion.Limited;
-            joint.angularZMotion = ConfigurableJointMotion.Limited;
-            SoftJointLimit limit = new SoftJointLimit { limit = swing };
-            joint.lowAngularXLimit = new SoftJointLimit { limit = -swing };
-            joint.highAngularXLimit = limit;
-            joint.angularYLimit = limit;
-            joint.angularZLimit = limit;
-            joint.rotationDriveMode = RotationDriveMode.Slerp;
-            _joints.Add(joint);
-        }
-
-        private void ConnectHinge(Rigidbody body, Rigidbody parent, float bend)
-        {
-            Connect(body, parent, 12f);
-            if (body == null) return;
-            ConfigurableJoint joint = body.GetComponent<ConfigurableJoint>();
-            if (joint == null) return;
-            // Knees and elbows do not bend backward.
-            joint.lowAngularXLimit = new SoftJointLimit { limit = 0f };
-            joint.highAngularXLimit = new SoftJointLimit { limit = bend };
-        }
-
-        private void BuildBoard(Rigidbody leftShin, Rigidbody rightShin)
-        {
-            _board = FindBoard();
-            if (_board == null) return;
-            _boardBody = _board.GetComponent<Rigidbody>();
-            if (_boardBody == null) _boardBody = _board.gameObject.AddComponent<Rigidbody>();
-            _boardBody.mass = 3.2f;
-            _boardBody.interpolation = RigidbodyInterpolation.Interpolate;
-            _boardBody.collisionDetectionMode = CollisionDetectionMode.Continuous;
-            _boardBody.maxDepenetrationVelocity = 2f;
-            RiderPhysics.SetDrag(_boardBody, 0.18f, 0.5f);
-            _boardCollider = _board.GetComponent<Collider>();
-            if (_boardCollider == null)
-            {
-                BoxCollider box = _board.gameObject.AddComponent<BoxCollider>();
-                box.size = new Vector3(0.28f, 0.05f, 1.45f);
-                _boardCollider = box;
-            }
-            _boardCollider.sharedMaterial = _slideMat;
-            _colliders.Add(_boardCollider);
-            _bodies.Add(_boardBody);
-            _limb.Add(false);
-            Strap(leftShin);
-            Strap(rightShin);
-        }
-
-        private void Strap(Rigidbody shin)
-        {
-            if (_boardBody == null || shin == null) return;
-            FixedJoint strap = _board.gameObject.AddComponent<FixedJoint>();
-            strap.connectedBody = shin;
-            strap.enablePreprocessing = false;
-            strap.enableCollision = false;
-        }
-
-        private void IgnoreOwnCollisions()
-        {
-            for (int i = 0; i < _colliders.Count; i++)
-            {
-                if (_rootCollider != null && _colliders[i] != null) Physics.IgnoreCollision(_colliders[i], _rootCollider, true);
-                for (int j = i + 1; j < _colliders.Count; j++)
-                {
-                    if (_colliders[i] == null || _colliders[j] == null) continue;
-                    Transform a = _colliders[i].transform;
-                    Transform b = _colliders[j].transform;
-                    if (a == _board || b == _board || a.parent == b || b.parent == a || a.parent == b.parent)
+                    Vector3 r = _rot * (Probes[i] - Com);
+                    float pen = Radii[i] - Height(_pos + r);
+                    if (pen <= 0f) continue;
+                    touching = true;
+                    _pos += _groundN * (pen * 0.6f);
+                    Vector3 pv = _vel + Vector3.Cross(_ang, r);
+                    float vn = Vector3.Dot(pv, _groundN);
+                    if (vn >= 0f) continue;
+                    const float invI = 6f;
+                    Vector3 rn = Vector3.Cross(r, _groundN);
+                    float j = -vn * 1.08f / (1f + invI * rn.sqrMagnitude);
+                    _vel += _groundN * j;
+                    _ang += rn * (j * invI);
+                    if (!_hit && _ft > 0.08f)
                     {
-                        Physics.IgnoreCollision(_colliders[i], _colliders[j], true);
+                        _hit = true; _hitT = _t;
+                        if (string.IsNullOrEmpty(FirstSnowContact)) FirstSnowContact = ProbeNames[i];
+                        if (_fx != null) _fx.Burst(_pos - _groundN * Height(_pos), _vel, Mathf.Lerp(10f, 30f, _power));
+                        _bendV += new Vector3(_type == RiderCrashType.ToeCatch ? -500f : 500f, 200f * _side, 0f);
+                        _nodV += new Vector3(600f, 0f, 0f);
                     }
                 }
+            if (touching)
+            {
+                Vector3 vt = Vector3.ProjectOnPlane(_vel, _groundN);
+                float decel = Mathf.Lerp(5f, 7.5f, _power) * (_t > _duration - 0.6f ? 2.5f : 1f);
+                _vel -= Vector3.ClampMagnitude(vt, decel * h);
+                _ang *= 1f - 2.5f * h;
+                if (_vel.y > 2.5f) _vel.y = 2.5f;
+            }
+            if (_pos.x < -24f && _vel.x < 0f || _pos.x > 24f && _vel.x > 0f) _vel.x *= -0.3f;
+
+            SimulateLimbs(h, since);
+        }
+
+        Vector3 Hip { get { return _pos - _rot * Com; } }
+
+        void LegGoal(out Vector3 p, out Quaternion q)
+        {
+            // Board placement in the pelvis frame. Neutral: board below, nose to the body's left.
+            Vector3 off; float pitch;
+            float since = _hit ? _t - _hitT : 0f;
+            switch (_type)
+            {
+                case RiderCrashType.HeelCatch: off = new Vector3(0f, -0.62f, 0.38f); pitch = 55f; break;
+                case RiderCrashType.ToeCatch: off = new Vector3(0f, -0.72f, -0.12f); pitch = -30f; break;
+                case RiderCrashType.ShortLanding: off = _ft < 0.25f ? new Vector3(0f, -0.45f, 0.12f) : new Vector3(0.05f, -0.55f, 0.32f); pitch = 30f; break;
+                case RiderCrashType.NoseDive: off = new Vector3(0f, -0.6f, 0.25f); pitch = 20f; break;
+                case RiderCrashType.ObstacleHit: off = new Vector3(0.1f * _side, -0.62f, 0.25f); pitch = 35f; break;
+                default: off = new Vector3(0f, -0.66f, 0.22f); pitch = 25f; break;
+            }
+            if (!_landed) { off = new Vector3(0f, -0.68f, 0.1f); pitch = 0f; }
+            if (_hit) off += new Vector3(0.08f * Mathf.Sin(since * 5f), 0.05f, 0f) * (1f - _drive);
+            p = Hip + _rot * off;
+            q = _rot * Quaternion.Euler(-pitch, 0f, 0f) * Quaternion.Euler(0f, -90f, 0f);
+            if (_hit && (_type != RiderCrashType.NoseDive || _rolled >= 400f || _ft >= 1.3f))
+            {
+                // Down on the snow the deck lies low instead of standing on end.
+                Vector3 away = Flat(p - Hip, -_fall);
+                if (_type == RiderCrashType.ToeCatch) away = Flat(-(_rot * Vector3.up) + (_rot * Vector3.right) * 0.5f, away);
+                Vector3 nose = Flat(q * Vector3.forward, Vector3.Cross(Vector3.up, away));
+                Vector3 across = Vector3.Cross(Vector3.up, away);
+                if (Vector3.Dot(nose, across) < 0f) across = -across;
+                nose = Vector3.Slerp(nose, across, 0.6f).normalized;
+                Vector3 up = (Vector3.up * 0.75f - away * 0.65f).normalized;
+                if (_type == RiderCrashType.ToeCatch) up = (Vector3.up * 0.8f - away * 0.6f).normalized;
+                Quaternion flat = Quaternion.LookRotation(Vector3.ProjectOnPlane(nose, up).normalized, up);
+                float w = Smooth(since / (_type == RiderCrashType.ObstacleHit || _type == RiderCrashType.Shove ? 0.2f : 0.35f));
+                q = Quaternion.Slerp(q, flat, w);
+                Vector3 low = Hip + away * (_type == RiderCrashType.ToeCatch ? 0.7f : 0.62f);
+                low -= _groundN * (Height(low) - 0.14f);
+                p = Vector3.Lerp(p, low, w);
             }
         }
 
-        private void SetSimulating(bool simulating)
+        void SimulateLimbs(float h, float since)
         {
-            for (int i = 0; i < _bodies.Count; i++)
+            // spine
+            Vector3 goal;
+            switch (_type)
             {
-                Rigidbody body = _bodies[i];
-                if (body == null) continue;
-                bool limb = i < _limb.Count && _limb[i];
-                bool cheapLimb = simulating && !_fullRig && limb;
-                body.isKinematic = !simulating || cheapLimb;
-                body.detectCollisions = simulating && !cheapLimb;
+                case RiderCrashType.HeelCatch: goal = new Vector3(_hit ? 12f : -15f, 0, 0); break;
+                case RiderCrashType.ToeCatch: goal = new Vector3(_hit ? -18f : 20f, 0, 0); break;
+                case RiderCrashType.ShortLanding: goal = new Vector3(_hit ? 20f : 15f, 0, 0); break;
+                case RiderCrashType.NoseDive: goal = new Vector3(30f, 15f, 0); break;
+                case RiderCrashType.ObstacleHit: goal = new Vector3(_hit ? 10f : 35f, 25f * _side, 0); break;
+                default: goal = new Vector3(15f, 0, 15f); break;
             }
-            for (int i = 0; i < _colliders.Count; i++)
+            Spring(ref _bend, ref _bendV, goal, Mathf.Lerp(50f, 140f, _drive), h);
+            _bend = Vector3.ClampMagnitude(_bend, 55f);
+            Spring(ref _nod, ref _nodV, new Vector3(_type == RiderCrashType.ToeCatch ? -25f : 15f, 20f * _side, 0), 70f, h);
+            _nod = Vector3.ClampMagnitude(_nod, 45f);
+
+            // board on the legs
+            Vector3 gp; Quaternion gq;
+            LegGoal(out gp, out gq);
+            float kL = Mathf.Lerp(70f, 160f, _drive);
+            _boardV += ((gp - _boardP) * kL + (_vel - _boardV) * (1.6f * Mathf.Sqrt(kL)) + Vector3.down * Gravity * 0.5f) * h;
+            _boardP += _boardV * h;
+            _boardQ = Quaternion.Slerp(_boardQ, gq, 1f - Mathf.Exp(-Mathf.Lerp(6f, 12f, _drive) * h));
+            ClampBoard(ref _boardP, _boardQ, Hip, _rot);
+            if (Height(_boardP) < 0.2f && _boardV.y < 0f) _boardV.y = 0f;
+
+            // arms
+            Quaternion chest = _rot * Q(_bend);
+            for (int i = 0; i < 2; i++)
             {
-                if (_colliders[i] == null) continue;
-                bool limb = i < _limb.Count && _limb[i];
-                _colliders[i].enabled = simulating && (_fullRig || !limb);
-            }
-        }
-
-        private void CaptureBlendPose()
-        {
-            _blendFrom.Clear();
-            for (int i = 0; i < _bones.Count; i++)
-            {
-                _blendFrom.Add(_bones[i] != null ? _bones[i].localRotation : Quaternion.identity);
-            }
-        }
-
-        private float MeasureBoardToBoot()
-        {
-            if (_board == null || _leftFoot == null || _rightFoot == null) return 99f;
-            float left = DistanceToBoardDeck(_leftFoot.position);
-            float right = DistanceToBoardDeck(_rightFoot.position);
-            return Mathf.Max(left, right);
-        }
-
-        private float DistanceToBoardDeck(Vector3 ankle)
-        {
-            Collider boardCollider = _boardCollider;
-            if (boardCollider == null) return Vector3.Distance(ankle, _board.position);
-            Vector3 closest = boardCollider.ClosestPoint(ankle);
-            return Vector3.Distance(ankle, closest);
-        }
-
-        private static readonly RaycastHit[] SnowHits = new RaycastHit[12];
-
-        private float SampleSnowY(Vector3 at)
-        {
-            int count = Physics.RaycastNonAlloc(at + Vector3.up * 6f, Vector3.down, SnowHits, 16f, ~0, QueryTriggerInteraction.Ignore);
-            float bestY = float.NegativeInfinity;
-            bool found = false;
-            for (int i = 0; i < count; i++)
-            {
-                Collider hitCollider = SnowHits[i].collider;
-                if (hitCollider == null) continue;
-                if (hitCollider.transform == transform || hitCollider.transform.IsChildOf(transform)) continue;
-                if (SnowHits[i].normal.y < 0.35f) continue;
-                if (!found || SnowHits[i].point.y > bestY)
+                float s = i == 0 ? -1f : 1f;
+                Vector3 sh = Shoulder(i, chest);
+                Vector3 tgt;
+                if (!_hit || since < 0.12f)
                 {
-                    bestY = SnowHits[i].point.y;
-                    found = true;
+                    // Reach out to brace in the direction of the fall.
+                    Vector3 reach = (_fall + Vector3.down * 0.9f + chest * new Vector3(s * 0.5f, 0, 0)).normalized;
+                    if (_type == RiderCrashType.ObstacleHit) reach = (chest * new Vector3(s, 0.4f, 0.5f)).normalized;
+                    tgt = sh + reach * 0.55f;
+                }
+                else
+                {
+                    Vector3 rest = _type == RiderCrashType.ToeCatch ? new Vector3(s * 0.32f, 0.05f, 0.3f)
+                        : _type == RiderCrashType.HeelCatch ? new Vector3(s * 0.45f, -0.2f, 0.05f)
+                        : new Vector3(s * 0.3f, -0.3f, 0.3f);
+                    tgt = sh + chest * rest;
+                }
+                float kA = Mathf.Lerp(25f, 180f, _drive);
+                _handV[i] += ((tgt - _handP[i]) * kA + (_vel - _handV[i]) * (1.3f * Mathf.Sqrt(kA)) + Vector3.down * Gravity) * h;
+                _handP[i] += _handV[i] * h;
+                _handP[i] = sh + Vector3.ClampMagnitude(_handP[i] - sh, _rig.ArmReach * 0.97f);
+                if (Height(_handP[i]) < 0.06f)
+                {
+                    _handP[i] = Above(_handP[i], 0.06f);
+                    if (_handV[i].y < 0f) _handV[i].y = 0f;
+                    if (string.IsNullOrEmpty(FirstSnowContact) && _t > 0.05f) FirstSnowContact = i == 0 ? "LeftHand" : "RightHand";
                 }
             }
-            if (found) return bestY;
-            count = Physics.RaycastNonAlloc(new Vector3(at.x, at.y + 40f, at.z), Vector3.down, SnowHits, 80f, ~0, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
+        }
+
+        Vector3 Shoulder(int i, Quaternion chest)
+        {
+            Vector3 o = _rig.RestOffset(i == 0 ? RiderPoser.ArmL : RiderPoser.ArmR);
+            return Hip + _rot * new Vector3(0, 0.2f, 0) + chest * (o - new Vector3(0, 0.2f, 0));
+        }
+        static Quaternion Q(Vector3 rv) { float a = rv.magnitude; return a < 1e-3f ? Quaternion.identity : Quaternion.AngleAxis(a, rv / a); }
+        static void Spring(ref Vector3 x, ref Vector3 v, Vector3 goal, float k, float h)
+        {
+            v += ((goal - x) * k - v * (1.2f * Mathf.Sqrt(k))) * h;
+            x += v * h;
+        }
+
+        void ClampBoard(ref Vector3 p, Quaternion q, Vector3 hip, Quaternion pel)
+        {
+            float max = _rig.LegReach * 0.93f;
+            for (int it = 0; it < 4; it++)
             {
-                Collider hitCollider = SnowHits[i].collider;
-                if (hitCollider == null) continue;
-                if (hitCollider.transform == transform || hitCollider.transform.IsChildOf(transform)) continue;
-                if (SnowHits[i].normal.y < 0.35f) continue;
-                if (!found || SnowHits[i].point.y > bestY)
+                // Keep the deck's corners out of the snow.
+                float low = 0f;
+                for (int c = 0; c < 4; c++)
                 {
-                    bestY = SnowHits[i].point.y;
-                    found = true;
+                    Vector3 corner = p + q * new Vector3((c & 1) == 0 ? 0.13f : -0.13f, -0.02f, (c & 2) == 0 ? 0.8f : -0.8f);
+                    low = Mathf.Max(low, 0.01f - Height(corner));
+                }
+                p += _groundN * low;
+                for (int s = 0; s < 2; s++)
+                {
+                    Vector3 sock = hip + pel * _rig.RestOffset(s == 0 ? RiderPoser.ThighL : RiderPoser.ThighR);
+                    Vector3 d = _rig.AnkleTarget(s == 0, p, q) - sock;
+                    float m = d.magnitude;
+                    if (m > max) p -= d / m * (m - max);
+                    else if (m < 0.3f && m > 1e-3f) p += d / m * (0.3f - m);
                 }
             }
-            return found ? bestY : 0f;
         }
 
-        private Transform Bone(HumanBodyBones bone)
+        Body Current()
         {
-            return _animator != null ? _animator.GetBoneTransform(bone) : null;
-        }
-
-        private Transform FindBoard()
-        {
-            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
-            Transform best = null;
-            float bestSize = -1f;
-            for (int i = 0; i < renderers.Length; i++)
+            Body b;
+            b.hip = Hip; b.pel = _rot; b.chest = _rot * Q(_bend);
+            b.head = Quaternion.Slerp(_headFrom, b.chest * Q(_nod), Smooth(_t / 0.15f));
+            b.board = _boardP; b.boardQ = _boardQ;
+            b.handL = _handP[0]; b.handR = _handP[1];
+            Vector3 fwd = (_rot * Vector3.forward + _boardQ * Vector3.right).normalized;
+            b.kneeL = fwd + _rot * new Vector3(-0.35f, 0, 0);
+            b.kneeR = fwd + _rot * new Vector3(0.35f, 0, 0);
+            float prone = Mathf.Clamp01(-(_rot * Vector3.forward).y * 1.5f - 0.5f) * (_hit ? 1f : 0f);
+            if (prone > 0f && _type == RiderCrashType.ToeCatch)
             {
-                if (renderers[i] == null) continue;
-                string n = renderers[i].name ?? "";
-                if (n.IndexOf("board", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
-                float size = renderers[i].bounds.size.sqrMagnitude;
-                if (size > bestSize)
+                b.kneeL = Vector3.Slerp(b.kneeL.normalized, _rot * Vector3.left, prone);
+                b.kneeR = Vector3.Slerp(b.kneeR.normalized, _rot * Vector3.right, prone);
+            }
+            b.elbowL = b.chest * new Vector3(-0.8f, -0.2f, -0.5f);
+            b.elbowR = b.chest * new Vector3(0.8f, -0.2f, -0.5f);
+            return b;
+        }
+
+        void Pose(Body b)
+        {
+            Transform[] B = _rig.B;
+            _rig.ResetLocals();
+            B[RiderPoser.Hips].position = b.hip;
+            _rig.SetFrame(RiderPoser.Hips, b.pel);
+            for (int i = 1; i <= 3; i++) _rig.SetFrame(i, Quaternion.Slerp(b.pel, b.chest, i / 3f));
+            _rig.SetFrame(RiderPoser.Neck, Quaternion.Slerp(b.chest, b.head, 0.5f));
+            _rig.SetFrame(RiderPoser.Head, b.head);
+            _rig.PlaceDeck(b.board, b.boardQ);
+            for (int s = 0; s < 2; s++)
+            {
+                int t = s == 0 ? RiderPoser.ThighL : RiderPoser.ThighR;
+                Vector3 ankle = _rig.AnkleTarget(s == 0, b.board, b.boardQ);
+                Vector3 pole = s == 0 ? b.kneeL : b.kneeR;
+                _rig.Limb(t, t + 1, ankle, pole);
+                // Swing the knee up out of the snow.
+                float kh = Height(B[t + 1].position);
+                if (kh < 0.1f) _rig.Limb(t, t + 1, ankle, pole.normalized + _groundN * Mathf.Min(3f, (0.1f - kh) * 12f));
+                _rig.LockFoot(s == 0);
+                int a = s == 0 ? RiderPoser.ArmL : RiderPoser.ArmR;
+                Vector3 ep = s == 0 ? b.elbowL : b.elbowR;
+                Vector3 hand = Above(s == 0 ? b.handL : b.handR, 0.06f);
+                _rig.Limb(a, a + 1, hand, ep);
+                float eh = Height(B[a + 1].position);
+                if (eh < 0.07f) _rig.Limb(a, a + 1, hand, ep.normalized + _groundN * Mathf.Min(3f, (0.07f - eh) * 15f));
+            }
+        }
+
+        // ------------------------------------------------------------ metrics
+        void Track(float dt)
+        {
+            Transform[] B = _rig.B;
+            Vector3 p = B[0].position;
+            if (float.IsNaN(p.x) || float.IsNaN(p.y)) SawNaN = true;
+            // Discontinuity: how far the pelvis moved beyond what its velocity explains.
+            Vector3 comNow = p + _rot * Com, comWas = _lastPelvis + _rotPrev * Com;
+            _rotPrev = _rot;
+            float jump = (comNow - (comWas + _lastVel * dt)).magnitude;
+            if (_first) { LastFirstFrameJump = jump; _first = false; }
+            else MaxFrameStep = Mathf.Max(MaxFrameStep, jump);
+            _lastPelvis = p; _lastVel = _vel;
+
+            CurrentBoneSpeed = _vel.magnitude;
+            MaxBoneSpeed = Mathf.Max(MaxBoneSpeed, CurrentBoneSpeed);
+            MaxJointSeparation = Mathf.Max(MaxJointSeparation, _rig.JointError());
+            BoardToBoot = Mathf.Max(BoardToBoot, _rig.FootError());
+            for (int i = 0; i < RiderPoser.Count; i++) LowestBoneAboveSnow = Mathf.Min(LowestBoneAboveSnow, Height(B[i].position));
+            ClosestHandToSnow = Mathf.Min(ClosestHandToSnow, Mathf.Min(Height(B[RiderPoser.HandL].position), Height(B[RiderPoser.HandR].position)));
+            PeakHeightGain = Mathf.Max(PeakHeightGain, p.y - _origin.y);
+            Vector3 torso = (B[RiderPoser.Head].position - p).normalized;
+            float tip = Vector3.Angle(Vector3.up, torso);
+            MaxTorsoTipDegrees = Mathf.Max(MaxTorsoTipDegrees, tip);
+            // Signed fall: +1 onto the chest, -1 onto the back, 0 onto the side.
+            if (tip > 60f && (!_tiltSet || (_hit && _t - _hitT < 0.6f)))
+            {
+                _tiltSet = true;
+                TorsoTiltSigned = -(_rot * Vector3.forward).y;
+            }
+            Vector3 sl = p - _origin; sl.y = 0f;
+            LastSlideMeters = sl.magnitude;
+            RollCount = Mathf.FloorToInt((_rolled + 90f) / 360f);
+
+            if (_fx != null && _hit && CurrentBoneSpeed > 1.5f && Height(p) < 0.6f)
+            {
+                _spray += dt * CurrentBoneSpeed * 5f;
+                int n = (int)_spray;
+                if (n > 0) { _spray -= n; _fx.Spray(p - _groundN * (Height(p) - 0.08f), _vel, n); }
+            }
+        }
+
+        public void SampleMetrics() { }
+
+        void OnCollisionEnter(Collision collision)
+        {
+            if (PoseLocked || _player != null || collision.contactCount == 0) return;
+            if (collision.GetContact(0).normal.y > 0.55f) return;
+            float speed = collision.relativeVelocity.magnitude;
+            if (speed >= (_tuning != null ? _tuning.ragdollImpactSpeed : 11f) && RiderObstacle.IsObstacle(collision.collider))
+                BeginCrash(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.12f, speed);
+        }
+
+        // ------------------------------------------------------------ get-up
+        void BeginGetUp()
+        {
+            _active = false;
+            _from = Current();
+            SampleGround(_from.board);
+            Vector3 stand = new Vector3(Mathf.Clamp(_from.board.x, -21f, 21f), 0f, _from.board.z);
+            stand.y = SampleSnowY(new Vector3(stand.x, _ground + 0.5f, stand.z));
+
+            // Move the root under the body without disturbing the pose.
+            transform.SetPositionAndRotation(stand, Quaternion.identity);
+            if (_rb != null) { _rb.position = stand; _rb.rotation = Quaternion.identity; }
+            if (_player != null) _player.NotifyRagdollRecovered(0f);
+            if (_rival != null) _rival.NotifyRagdollRecovered(0f);
+
+            _rig.ResetState();
+            _rig.Tick();
+            _to = Capture();
+
+            // Sit up over the board, then rise.
+            RiderPose sit = _rig.RidePose;
+            sit.hips = new Vector3(-0.22f, 0.36f, 0f);
+            sit.pelvis = new Vector3(5f, -8f, 0f);
+            sit.spine = new Vector3(30f, -8f, 0f);
+            sit.handL = new Vector3(-0.2f, -0.45f, 0.1f);
+            sit.handR = new Vector3(0.2f, -0.45f, 0.1f);
+            sit.kneeL = new Vector3(1f, 0.8f, 0.4f);
+            sit.kneeR = new Vector3(1f, 0.8f, -0.4f);
+            if ((_from.pel * Vector3.forward).y < -0.4f)
+            {
+                // Face down: push up over the knees into a low crouch instead of rolling over.
+                sit.hips = new Vector3(-0.16f, 0.46f, 0f);
+                sit.pelvis = new Vector3(45f, -8f, 0f);
+                sit.spine = new Vector3(10f, -8f, 0f);
+                sit.handL = new Vector3(-0.15f, -0.1f, 0.5f);
+                sit.handR = new Vector3(0.15f, -0.1f, 0.5f);
+                sit.kneeL = new Vector3(1f, 0.1f, 0.5f);
+                sit.kneeR = new Vector3(1f, 0.1f, -0.5f);
+            }
+            _rig.Apply(sit, stand, Quaternion.identity, 0f, 0f, false, 0f);
+            _mid = Capture();
+
+            _g = 0f;
+            _getting = true;
+            Pose(_from);
+        }
+
+        Body Capture()
+        {
+            Transform[] B = _rig.B;
+            Body b;
+            b.hip = B[0].position; b.pel = _rig.GetFrame(0); b.chest = _rig.GetFrame(RiderPoser.Upper); b.head = _rig.GetFrame(RiderPoser.Head);
+            b.board = _rig.DeckPos; b.boardQ = _rig.DeckRot;
+            b.handL = B[RiderPoser.HandL].position; b.handR = B[RiderPoser.HandR].position;
+            b.kneeL = Pole(RiderPoser.ThighL); b.kneeR = Pole(RiderPoser.ThighR);
+            b.elbowL = Pole(RiderPoser.ArmL); b.elbowR = Pole(RiderPoser.ArmR);
+            return b;
+        }
+        Vector3 Pole(int a)
+        {
+            Transform[] B = _rig.B;
+            return (B[a + 1].position - (B[a].position + B[a + 2].position) * 0.5f).normalized;
+        }
+
+        Body Mix(Body a, Body c, float t)
+        {
+            Body b;
+            b.hip = Vector3.Lerp(a.hip, c.hip, t);
+            b.pel = Quaternion.Slerp(a.pel, c.pel, t);
+            b.chest = Quaternion.Slerp(a.chest, c.chest, t);
+            b.head = Quaternion.Slerp(a.head, c.head, t);
+            b.board = Vector3.Lerp(a.board, c.board, t);
+            b.boardQ = Quaternion.Slerp(a.boardQ, c.boardQ, t);
+            b.handL = Vector3.Lerp(a.handL, c.handL, t); b.handR = Vector3.Lerp(a.handR, c.handR, t);
+            b.kneeL = Vector3.Slerp(a.kneeL, c.kneeL, t); b.kneeR = Vector3.Slerp(a.kneeR, c.kneeR, t);
+            b.elbowL = Vector3.Slerp(a.elbowL, c.elbowL, t); b.elbowR = Vector3.Slerp(a.elbowR, c.elbowR, t);
+            if (t > 0f && t < 1f)
+            {
+                // Ease the pelvis toward the deck if the blend overreaches.
+                for (int s = 0; s < 2; s++)
                 {
-                    bestSize = size;
-                    best = renderers[i].transform;
+                    Vector3 d = _rig.AnkleTarget(s == 0, b.board, b.boardQ) - (b.hip + b.pel * _rig.RestOffset(s == 0 ? RiderPoser.ThighL : RiderPoser.ThighR));
+                    float max = _rig.LegReach * 0.97f;
+                    if (d.magnitude > max) b.hip += d.normalized * (d.magnitude - max);
                 }
             }
-            return best;
+            return b;
         }
-    }
 
-    /// <summary>
-    /// Limb colliders do not bubble collisions to the rider root. Forward them
-    /// so a hand or board hit still starts the crash burst.
-    /// </summary>
-    public class RiderRagdollHitRelay : MonoBehaviour
-    {
-        public RiderRagdoll Owner;
-
-        private void OnCollisionEnter(Collision collision)
+        void FinishGetUp()
         {
-            if (Owner == null) return;
-            if (collision != null && collision.contactCount > 0 && collision.GetContact(0).normal.y > 0.45f)
-            {
-                Owner.NoteSnowContact(name);
-            }
-            Owner.NotifyHit(collision);
+            _getting = false;
+            Recovered = true;
+            LastRecoverSeconds = _t + GetUpSeconds;
+            ReleaseRoot();
+            if (_rb != null && !_rb.isKinematic) { RiderPhysics.SetVelocity(_rb, new Vector3(0, 0, 2f)); _rb.angularVelocity = Vector3.zero; }
+            if (_player != null) _player.NotifyRagdollRecovered(2f);
+            if (_rival != null) _rival.NotifyRagdollRecovered(2f);
+            _rig.ResetState();
         }
     }
 }

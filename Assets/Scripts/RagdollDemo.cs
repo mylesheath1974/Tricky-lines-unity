@@ -14,6 +14,7 @@ namespace TrickyLines
     public class RagdollDemo : MonoBehaviour
     {
         private SnowboardController _player;
+        private RiderRagdoll _watched;
         private bool _running;
         private int _passes;
         private int _fails;
@@ -244,6 +245,7 @@ namespace TrickyLines
         private IEnumerator Watch(string label, RiderCrashType expected, RiderRagdoll ragdoll)
         {
             float start = Time.unscaledTime;
+            _watched = ragdoll;
             float minFps = 999f;
             bool shot01 = false;
             bool shot05 = false;
@@ -316,7 +318,7 @@ namespace TrickyLines
         private IEnumerator ShotSide(string step)
         {
             Camera cam = Camera.main;
-            Transform focus = _player != null ? _player.transform : null;
+            Transform focus = _watched != null ? _watched.transform : (_player != null ? _player.transform : null);
             if (cam == null || focus == null)
             {
                 yield return Shot(step);
@@ -326,7 +328,7 @@ namespace TrickyLines
             Vector3 rider = ragdoll != null && ragdoll.Pelvis != null ? ragdoll.Pelvis.position : focus.position + Vector3.up * 0.6f;
             Vector3 savedPos = cam.transform.position;
             Quaternion savedRot = cam.transform.rotation;
-            cam.transform.position = rider + new Vector3(3.5f, 0.7f, -0.4f);
+            cam.transform.position = rider + new Vector3(3.5f, 1.1f, -0.4f);
             cam.transform.LookAt(rider);
             yield return Shot(step);
             cam.transform.SetPositionAndRotation(savedPos, savedRot);

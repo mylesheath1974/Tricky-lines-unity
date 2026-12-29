@@ -123,6 +123,8 @@ namespace TrickyLines
         private readonly RaycastHit[] _groundHits = new RaycastHit[16];
 
         private float _currentSpeed;
+        private float _recoverRamp;
+        private float _rawFlipError, _rawYawError;
         private bool _isGrounded = true;
         private bool _groundChecked;
         private float _coyoteTimer;
@@ -326,7 +328,7 @@ namespace TrickyLines
 
         private void FixedUpdate()
         {
-            if (_ragdoll != null && _ragdoll.IsActive) return;
+            if (_ragdoll != null && _ragdoll.PoseLocked) return;
 
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown)
             {
@@ -367,7 +369,9 @@ namespace TrickyLines
 
             // Carving gently sheds a tiny bit of speed while building snappy lateral grip
             float carveDrag = Mathf.Abs(steer) * 2.5f;
-            _currentSpeed = Mathf.MoveTowards(_currentSpeed, targetSpeed - carveDrag, acceleration * Time.fixedDeltaTime);
+            float accel = acceleration;
+            if (_recoverRamp > 0f) { _recoverRamp -= Time.fixedDeltaTime; accel = Mathf.Min(acceleration, 11f); }
+            _currentSpeed = Mathf.MoveTowards(_currentSpeed, targetSpeed - carveDrag, accel * Time.fixedDeltaTime);
 
             Vector3 vel = RiderPhysics.GetVelocity(_rb);
             vel.z = _currentSpeed;
@@ -569,6 +573,7 @@ namespace TrickyLines
             _grabFromFreshAirPress = false;
             _grabHeldSeconds = 0f;
             _wipeoutTimer = 0f;
+            _recoverRamp = 0f;
             _carveYawDegrees = 0f;
             _carveBankDegrees = 0f;
             _airTime = 0f;
@@ -588,7 +593,16 @@ namespace TrickyLines
         {
             _currentSpeed = speed;
             _isGrounded = true;
+            _isGrinding = false;
             _wipeoutTimer = 0f;
+            _recoverRamp = 2.5f;
+            _lateralVelocity = _lateralVelocityRate = 0f;
+            _carveYawDegrees = _carveBankDegrees = _carveYawRate = _carveBankRate = 0f;
+            _jumpCharge = 0f; _chargingJump = false; _jumpQueued = false; _pendingKicker = null;
+            _airTime = 0f;
+            ClearAirTrickState();
+            _grabPoseBlend = 0f;
+            if (riderVisualRoot != null) { riderVisualRoot.localRotation = Quaternion.identity; riderVisualRoot.localPosition = Vector3.zero; }
             if (transform.position.y < -2f || transform.position.z > 1210f || Mathf.Abs(transform.position.x) > 30f)
             {
                 RecoverIfOffCourse();
@@ -1016,6 +1030,19 @@ namespace TrickyLines
             int landedSpin = Mathf.RoundToInt(Mathf.Abs(_airYawAccum) / 180f) * 180;
             LastLandedSpinDegrees = landedSpin;
             LastLandedPitchDegrees = Mathf.Abs(_airPitchAccum);
+            // Judge the rotation the rider actually arrived with.
+            _rawFlipError = AngleToNearest(_airPitchAccum, 360f);
+            _rawYawError = AngleToNearest(_airYawAccum, 180f);
+            bool uber = _uberSystem != null && _uberSystem.IsUberActive;
+            if (!uber && (_rawFlipError > BadFlipDegrees || _rawYawError > BadYawDegrees))
+            {
+                TrickSelfCheck.Append("INFO badlanding flipErr=" + _rawFlipError.ToString("0") + " yawErr=" + _rawYawError.ToString("0"));
+                LastLandedUpright = false;
+                LastLandedWipeout = true;
+                BeginWipeout("WIPEOUT!");
+                ClearAirTrickState();
+                return;
+            }
             FinishOpenTricks();
             if (landedSpin >= 180)
             {
@@ -1281,7 +1308,7 @@ namespace TrickyLines
             if (snowSprayFX != null)
             {
                 var emission = snowSprayFX.emission;
-                bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f;
+                bool spraying = _isGrounded && !_isGrinding && _currentSpeed > 10f && (_ragdoll == null || !_ragdoll.PoseLocked);
                 float carveIntensity = Mathf.Abs(_steerInput);
                 float spray = spraying ? Mathf.Lerp(18f, 95f, carveIntensity) : 0f;
                 if (IsBoosting) spray = Mathf.Max(spray, 70f);
@@ -1341,7 +1368,7 @@ namespace TrickyLines
                 _spinElapsed = 0f;
                 _spinDuration = tuning.spin180Seconds;
             }
-            else if (_spinActive && Mathf.Abs(steer) > 0.55f && Mathf.Sign(steer) == _spinDir)
+            else if (_spinActive && Mathf.Abs(steer) > 0.55f && Mathf.Sign(steer) == _spinDir && _predictedAirtime > 0.3f)
             {
                 float absTarget = Mathf.Abs(_spinTarget);
                 if (absTarget < 359f && _spinElapsed >= _spinDuration * 0.85f)
@@ -1380,7 +1407,11 @@ namespace TrickyLines
 
             bool flipHeld = Mathf.Abs(flip) > 0.55f;
             bool flipBuffered = _flipBuffer > 0f && !_jumpHeld && !_isGrabbing && !_grabDirLatched;
-            if (!_flipActive && (flipHeld || flipBuffered))
+            // Holding on after a finished flip only adds another when it can be completed.
+            bool repeat = Mathf.Abs(_airPitchAccum) > 1f;
+            if (repeat && !_flipActive && !flipHeld) _flipBuffer = 0f;
+            bool roomForAnother = !repeat || (flipHeld && _predictedAirtime > 0.85f && Mathf.Abs(_airPitchAccum) < 540f);
+            if (!_flipActive && (flipHeld || flipBuffered) && roomForAnother)
             {
                 // A tap commits a full 360. The rider does not need to keep holding.
                 _flipActive = true;
@@ -1393,6 +1424,7 @@ namespace TrickyLines
                 // Readable pace: one turn across most of a normal kicker, and
                 // still finished before the snow.
                 _flipDuration = Mathf.Clamp(air * 0.70f, 0.62f, Mathf.Max(0.70f, air - 0.16f));
+                if (repeat) _flipDuration = Mathf.Clamp(air * 0.62f, 0.62f, 1.05f);
                 _flipHeldThrough = true;
                 _flipCommitted = true;
                 _flipBuffer = 0f;
@@ -1417,7 +1449,7 @@ namespace TrickyLines
                 {
                     int turns = Mathf.RoundToInt(Mathf.Abs(_flipTarget) / 360f);
                     bool bigAir = (_airTime + _predictedAirtime) >= 2.4f || _predictedAirtime >= 1.4f;
-                    if (flipHeld && !_isGrabbing && !_jumpHeld && !_grabDirLatched && bigAir && turns < 2 && _predictedAirtime > 0.85f)
+                    if (flipHeld && !_isGrabbing && !_jumpHeld && !_grabDirLatched && bigAir && turns < 2 && _predictedAirtime > 0.85f && Mathf.Abs(_airPitchAccum) < 540f)
                     {
                         _flipTarget += _flipDir * 360f;
                         _flipElapsed = 0f;
@@ -1686,12 +1718,17 @@ namespace TrickyLines
 
             float yawTarget = Mathf.Round(_airYawAccum / 180f) * 180f;
             float pitchTarget = Mathf.Round(_airPitchAccum / 360f) * 360f;
-            _airYawAccum = Mathf.MoveTowards(_airYawAccum, yawTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
-            if (_flipHeldThrough || !_flipActive)
+            // Assist tidies near misses only; a rotation well short stays short.
+            if (Mathf.Abs(yawTarget - _airYawAccum) < BadYawDegrees && !(_spinActive && Mathf.Abs(_steerInput) > 0.55f))
+                _airYawAccum = Mathf.MoveTowards(_airYawAccum, yawTarget, tuning.landAssistDegrees * Time.fixedDeltaTime * 8f);
+            if ((_flipHeldThrough || !_flipActive) && Mathf.Abs(pitchTarget - _airPitchAccum) < BadFlipDegrees)
             {
                 _airPitchAccum = Mathf.MoveTowards(_airPitchAccum, pitchTarget, 420f * Time.fixedDeltaTime);
             }
         }
+
+        private const float BadFlipDegrees = 70f;
+        private const float BadYawDegrees = 55f;
 
         private static float AngleToNearest(float degrees, float step)
         {
@@ -1707,8 +1744,17 @@ namespace TrickyLines
             RiderCrashType type = ClassifyCrash(false, false);
             float yawError = AngleToNearest(_airYawAccum, 180f);
             float flipError = AngleToNearest(_airPitchAccum, 360f);
-            if (Mathf.Abs(_airPitchAccum) > 40f && flipError > 25f) type = _airPitchAccum > 0f ? RiderCrashType.NoseDive : RiderCrashType.ShortLanding;
-            else if (Mathf.Abs(_airYawAccum) > 30f && yawError > 25f) type = RiderCrashType.ToeCatch;
+            if (Mathf.Abs(_airPitchAccum) > 40f && flipError > 25f)
+            {
+                // Where the head points at touchdown: forward dives, backward sits down.
+                float lean = Mathf.DeltaAngle(0f, _airPitchAccum);
+                type = lean > 0f ? RiderCrashType.NoseDive : RiderCrashType.ShortLanding;
+            }
+            else if (Mathf.Abs(_airYawAccum) > 30f && yawError > 25f)
+            {
+                float lean = Mathf.DeltaAngle(0f, _airYawAccum);
+                type = lean < 0f ? RiderCrashType.HeelCatch : RiderCrashType.ToeCatch;
+            }
             StartRagdoll(type, Vector3.zero, RiderPhysics.GetVelocity(_rb).magnitude);
         }
 

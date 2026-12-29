@@ -23,6 +23,7 @@ namespace TrickyLines
         private Vector3 _juiceOffset;
         private float _juicePitch;
         private Vector3 _followVelocity;
+        private float _crashLook;
 
         public bool UberOrbitActive => _uberOrbit;
 
@@ -38,6 +39,7 @@ namespace TrickyLines
             transform.position = target.position + normalOffset;
             transform.LookAt(target.position + lookAheadOffset);
             _followVelocity = Vector3.zero;
+            _crashLook = 0f;
             _hasSnapped = true;
         }
 
@@ -136,7 +138,13 @@ namespace TrickyLines
                 }
 
                 Vector3 lookPoint = airborne ? follow + Vector3.up * 0.85f : follow + lookAheadOffset;
-                if (ragdoll != null && ragdoll.PoseLocked) lookPoint = follow + Vector3.up * 0.4f;
+                if (ragdoll != null && ragdoll.PoseLocked) { lookPoint = follow + Vector3.up * 0.4f; _crashLook = 1f; }
+                else if (_crashLook > 0f)
+                {
+                    // Keep the rider in frame while the camera swings back behind him.
+                    _crashLook = Mathf.MoveTowards(_crashLook, 0f, Time.deltaTime / 0.6f);
+                    lookPoint = Vector3.Lerp(lookPoint, follow + Vector3.up * 0.9f, Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, _crashLook * 1.6f)));
+                }
                 transform.LookAt(lookPoint);
                 if (Mathf.Abs(_juicePitch) > 0.01f)
                 {

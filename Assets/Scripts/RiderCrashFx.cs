@@ -1,122 +1,118 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace TrickyLines
 {
-    /// <summary>
-    /// Pooled snow bursts and a slide plume. No per-frame allocations after startup.
-    /// </summary>
+    /// <summary>Soft, transparent snow spray shared by every crashing rider.</summary>
     public class RiderCrashFx : MonoBehaviour
     {
-        private const int BurstCount = 6;
-        private readonly ParticleSystem[] _bursts = new ParticleSystem[BurstCount];
-        private ParticleSystem _plume;
-        private int _nextBurst;
-        private Transform _follow;
-        private bool _sliding;
+        ParticleSystem _ps;
+        static RiderCrashFx _instance;
 
         public static RiderCrashFx Ensure()
         {
-            RiderCrashFx fx = FindObjectOfType<RiderCrashFx>();
-            if (fx != null) return fx;
+            if (_instance != null) return _instance;
+            _instance = FindObjectOfType<RiderCrashFx>();
+            if (_instance != null) return _instance;
             GameObject go = new GameObject("RiderCrashFx");
             DontDestroyOnLoad(go);
-            return go.AddComponent<RiderCrashFx>();
+            _instance = go.AddComponent<RiderCrashFx>();
+            return _instance;
         }
 
-        private void Awake()
+        void Awake()
         {
-            for (int i = 0; i < BurstCount; i++)
-            {
-                _bursts[i] = CreateSystem("CrashBurst_" + i, 28, 0.45f, 3.2f);
-            }
-            _plume = CreateSystem("CrashPlume", 48, 0.7f, 1.4f);
-            ParticleSystem.EmissionModule emission = _plume.emission;
-            emission.rateOverTime = 0f;
-        }
-
-        public void Burst(Vector3 point, float impulse)
-        {
-            ParticleSystem ps = _bursts[_nextBurst];
-            _nextBurst = (_nextBurst + 1) % BurstCount;
-            if (ps == null) return;
-            ps.transform.position = point;
-            int count = Mathf.Clamp(Mathf.RoundToInt(6f + impulse * 1.6f), 6, 28);
-            ps.Emit(count);
-        }
-
-        public void SetSlide(Transform follow, bool sliding)
-        {
-            _follow = follow;
-            _sliding = sliding;
-            if (_plume == null) return;
-            ParticleSystem.EmissionModule emission = _plume.emission;
-            emission.rateOverTime = sliding ? 36f : 0f;
-        }
-
-        private void LateUpdate()
-        {
-            if (!_sliding || _follow == null || _plume == null) return;
-            _plume.transform.position = _follow.position + Vector3.up * 0.08f;
-        }
-
-        private static ParticleSystem CreateSystem(string name, int max, float life, float speed)
-        {
-            GameObject go = new GameObject(name);
-            go.transform.SetParent(null, false);
-            ParticleSystem ps = go.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            ParticleSystem.MainModule main = ps.main;
-            main.playOnAwake = false;
+            _ps = gameObject.AddComponent<ParticleSystem>();
+            _ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = _ps.main;
             main.loop = true;
-            main.duration = 1f;
-            main.startLifetime = life;
-            main.startSpeed = speed;
-            main.startSize = 0.28f;
-            main.startColor = new Color(0.94f, 0.97f, 1f, 0.85f);
-            main.maxParticles = max;
+            main.playOnAwake = false;
+            main.maxParticles = 400;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.gravityModifier = 0.6f;
-            ParticleSystem.EmissionModule emission = ps.emission;
-            emission.rateOverTime = 0f;
-            ParticleSystem.ShapeModule shape = ps.shape;
-            shape.shapeType = ParticleSystemShapeType.Hemisphere;
-            shape.radius = 0.25f;
-            ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
-            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-            if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
-            if (shader != null)
-            {
-                Material mat = new Material(shader);
-                mat.mainTexture = SoftDisc();
-                renderer.sharedMaterial = mat;
-            }
-            renderer.renderMode = ParticleSystemRenderMode.Billboard;
-            ps.Play(true);
-            return ps;
+            main.gravityModifier = 0.35f;
+            main.startSpeed = 0f;
+            var em = _ps.emission; em.enabled = false;
+            var sh = _ps.shape; sh.enabled = false;
+            var col = _ps.colorOverLifetime; col.enabled = true;
+            Gradient g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.12f), new GradientAlphaKey(0f, 1f) });
+            col.color = g;
+            var size = _ps.sizeOverLifetime; size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 1.6f));
+            var lim = _ps.limitVelocityOverLifetime; lim.enabled = true; lim.limit = 1.5f; lim.dampen = 0.06f;
+
+            var r = GetComponent<ParticleSystemRenderer>();
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            r.sharedMaterial = MakeMaterial();
+            _ps.Play();
         }
 
-        private static Texture2D _softDisc;
-
-        private static Texture2D SoftDisc()
+        public void Burst(Vector3 point, Vector3 velocity, float strength)
         {
-            if (_softDisc != null) return _softDisc;
-            const int size = 32;
-            _softDisc = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            _softDisc.wrapMode = TextureWrapMode.Clamp;
-            float mid = (size - 1) * 0.5f;
-            for (int y = 0; y < size; y++)
+            Emit(point, velocity, Mathf.Clamp(Mathf.RoundToInt(strength), 6, 30), 3.2f);
+        }
+
+        public void Spray(Vector3 point, Vector3 velocity, int count) { Emit(point, velocity, count, 1.6f); }
+
+        void Emit(Vector3 point, Vector3 velocity, int count, float spread)
+        {
+            if (_ps == null) return;
+            var e = new ParticleSystem.EmitParams();
+            for (int i = 0; i < count; i++)
             {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = (x - mid) / mid;
-                    float dy = (y - mid) / mid;
-                    float a = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
-                    a *= a;
-                    _softDisc.SetPixel(x, y, new Color(1f, 1f, 1f, a));
-                }
+                Vector3 o = Random.insideUnitSphere;
+                e.position = point + new Vector3(o.x * 0.4f, 0.1f + Mathf.Abs(o.y) * 0.15f, o.z * 0.4f);
+                e.velocity = velocity * 0.45f + new Vector3(o.x, Mathf.Abs(o.y) + 0.4f, o.z) * spread;
+                e.startSize = Random.Range(0.25f, 0.55f);
+                e.startLifetime = Random.Range(0.4f, 0.8f);
+                e.startColor = new Color(0.86f, 0.92f, 1f, Random.Range(0.25f, 0.45f));
+                _ps.Emit(e, 1);
             }
-            _softDisc.Apply(false, true);
-            return _softDisc;
+        }
+
+        static Material MakeMaterial()
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            bool urp = shader != null;
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
+            Material m = new Material(shader) { name = "CrashSpray" };
+            Texture2D tex = SoftDisc();
+            m.mainTexture = tex;
+            if (urp)
+            {
+                m.SetTexture("_BaseMap", tex);
+                m.SetColor("_BaseColor", Color.white);
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+                if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.renderQueue = (int)RenderQueue.Transparent;
+            }
+            return m;
+        }
+
+        static Texture2D SoftDisc()
+        {
+            const int n = 64;
+            Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
+                    float a = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
+                    t.SetPixel(x, y, new Color(1f, 1f, 1f, a * a * (3f - 2f * a)));
+                }
+            t.Apply(false, true);
+            return t;
         }
     }
 }
