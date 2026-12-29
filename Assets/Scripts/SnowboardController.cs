@@ -497,6 +497,14 @@ namespace TrickyLines
             if (_rb != null) _rb.position = pos;
         }
 
+        public void DemoRespawnOpenSnow()
+        {
+            Vector3 pos = new Vector3(-12f, 0.4f, 300f);
+            ResetRiderToCourse(pos);
+            _currentSpeed = 18f;
+            if (_rb != null) RiderPhysics.SetVelocity(_rb, new Vector3(0f, 0f, 18f));
+        }
+
         public void DemoRespawnBeforeKicker()
         {
             int index = Mathf.Clamp(DemoKickerIndex, 0, AlpineDaylight.KickerZ.Length - 1);
@@ -1016,11 +1024,20 @@ namespace TrickyLines
 
             float yawError = AngleToNearest(_airYawAccum, 180f);
             float flipError = AngleToNearest(_airPitchAccum, 360f);
+            float boardYaw = 0f;
+            if (riderVisualRoot != null)
+            {
+                boardYaw = Mathf.Abs(Vector3.SignedAngle(CarveTravelDirection, riderVisualRoot.forward, Vector3.up));
+                if (boardYaw > 90f) boardYaw = 180f - boardYaw;
+            }
             bool badFlipRelease = !_flipCommitted && !_flipHeldThrough && (_flipActive || flipError > tuning.sloppyTilt);
             if (_flipCommitted && flipError < 40f) badFlipRelease = false;
             int quality = 0; // 0 clean, 1 sloppy, 2 wipeout
             // Wipeout only for a grab still held at touchdown, or a flip released mid-rotation.
-            if (_grabHeldAtLand || badFlipRelease || yawError > tuning.sloppyYaw)
+            bool unfinishedSpin = Mathf.Abs(_airYawAccum) > 25f && yawError > 25f;
+            bool unfinishedFlip = Mathf.Abs(_airPitchAccum) > 25f && flipError > 25f;
+            bool sideways = boardYaw > 28f;
+            if (_grabHeldAtLand || badFlipRelease || yawError > tuning.sloppyYaw || unfinishedSpin || unfinishedFlip || sideways)
             {
                 quality = 2;
             }
@@ -1687,7 +1704,12 @@ namespace TrickyLines
             _wipeoutTimer = (_uberSystem != null ? _uberSystem.tuningOrDefault.wipeoutRecoverSeconds : 1.2f);
             if (_uberSystem != null) _uberSystem.NotifyWipeout();
             OnWipeout?.Invoke(message);
-            StartRagdoll(ClassifyCrash(false, false), Vector3.zero, RiderPhysics.GetVelocity(_rb).magnitude);
+            RiderCrashType type = ClassifyCrash(false, false);
+            float yawError = AngleToNearest(_airYawAccum, 180f);
+            float flipError = AngleToNearest(_airPitchAccum, 360f);
+            if (Mathf.Abs(_airPitchAccum) > 40f && flipError > 25f) type = _airPitchAccum > 0f ? RiderCrashType.NoseDive : RiderCrashType.ShortLanding;
+            else if (Mathf.Abs(_airYawAccum) > 30f && yawError > 25f) type = RiderCrashType.ToeCatch;
+            StartRagdoll(type, Vector3.zero, RiderPhysics.GetVelocity(_rb).magnitude);
         }
 
         private void OnCollisionEnter(Collision collision)
@@ -1699,14 +1721,7 @@ namespace TrickyLines
             float speed = collision.relativeVelocity.magnitude;
             float need = _uberSystem != null ? _uberSystem.tuningOrDefault.ragdollImpactSpeed : 11f;
             if (speed < need) return;
-            string n = hit.name ?? "";
-            bool obstacle = n.IndexOf("Guardrail", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || n.IndexOf("Gate", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || n.IndexOf("Arch", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || n.IndexOf("Pine", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || n.IndexOf("Wall", System.StringComparison.OrdinalIgnoreCase) >= 0
-                || n.IndexOf("Rail", System.StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!obstacle) return;
+            if (!RiderObstacle.IsObstacle(hit)) return;
             StartRagdoll(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.15f, speed);
         }
 
@@ -1730,6 +1745,7 @@ namespace TrickyLines
 
         private void OnTriggerEnter(Collider other)
         {
+            if (_ragdoll != null && _ragdoll.PoseLocked) return;
             if (other.CompareTag("Kicker"))
             {
                 KickerLaunch kicker = other.GetComponent<KickerLaunch>();

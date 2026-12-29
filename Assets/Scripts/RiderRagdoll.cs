@@ -30,6 +30,11 @@ namespace TrickyLines
         public float PeakImpact { get; private set; }
         public float PeakHeightGain { get; private set; }
         public float MaxTorsoTipDegrees { get; private set; }
+        public float TorsoTiltSigned { get; private set; }
+        public string FirstSnowContact { get; private set; }
+        public float ClosestHandToSnow { get; private set; }
+        public float MaxBlendBoardDrift { get; private set; }
+        public float MaxFrameStep { get; private set; }
         public float CurrentBoneSpeed { get; private set; }
         public int RollCount { get; private set; }
         public bool SawNaN { get; private set; }
@@ -67,6 +72,7 @@ namespace TrickyLines
         private float _driveStrength = 1f;
         private float _rollAccum;
         private float _lastPelvisPitch;
+        private Vector3 _lastPelvisSample;
         private Vector3 _crashOrigin;
         private Vector3 _pelvisBefore;
         private Vector3 _crashVelocity;
@@ -160,6 +166,12 @@ namespace TrickyLines
             PeakImpact = impact;
             PeakHeightGain = 0f;
             MaxTorsoTipDegrees = 0f;
+            TorsoTiltSigned = 0f;
+            FirstSnowContact = "";
+            ClosestHandToSnow = 99f;
+            MaxBlendBoardDrift = 0f;
+            MaxFrameStep = 0f;
+            _lastPelvisSample = _pelvisBefore;
             CurrentBoneSpeed = 0f;
             RollCount = 0;
             LastFirstFrameJump = 0f;
@@ -188,6 +200,8 @@ namespace TrickyLines
                 body.angularVelocity = spin;
             }
 
+            RebindJointsFromCurrentPose();
+            FitBoardCollider();
             ApplyCrashImpulse(type, impulse);
             if (_pelvisBody != null) _crashVelocity = RiderPhysics.GetVelocity(_pelvisBody);
             if (_fx != null) _fx.Burst(_pelvisBefore, Mathf.Max(2f, impact));
@@ -242,8 +256,23 @@ namespace TrickyLines
                 if (torso.sqrMagnitude > 0.0004f)
                 {
                     MaxTorsoTipDegrees = Mathf.Max(MaxTorsoTipDegrees, Vector3.Angle(Vector3.up, torso));
+                    Vector3 travel = _fallDir;
+                    travel.y = 0f;
+                    if (travel.sqrMagnitude > 0.0004f)
+                    {
+                        TorsoTiltSigned = Vector3.Dot(torso.normalized, travel.normalized);
+                    }
                 }
             }
+            if (_pelvis != null)
+            {
+                float step = Vector3.Distance(_pelvis.position, _lastPelvisSample);
+                if (_activeTime > 0.02f) MaxFrameStep = Mathf.Max(MaxFrameStep, step);
+                _lastPelvisSample = _pelvis.position;
+            }
+            float snow = SampleSnowY(_pelvis != null ? _pelvis.position : transform.position);
+            NoteHand(snow, _leftHand);
+            NoteHand(snow, _rightHand);
 
             for (int i = 0; i < _joints.Count; i++)
             {
@@ -291,7 +320,7 @@ namespace TrickyLines
             // Shifting the parent dragged the pelvis and launched the rider upward.
             if (!_fullRig) FollowCheapLimbs();
             SlowSlide();
-            if (_fx != null) _fx.SetSlide(_pelvis, MaxBoneSpeed > 2.5f);
+            if (_fx != null) _fx.SetSlide(_pelvis, CurrentBoneSpeed > 2.5f);
 
             float speed = _crashVelocity.magnitude;
             float maxSeconds = speed > 16f
@@ -318,6 +347,12 @@ namespace TrickyLines
                 if (_bones[i] == null) continue;
                 _bones[i].localRotation = Quaternion.Slerp(_blendFrom[i], _bones[i].localRotation, eased);
             }
+            if (_board != null && _leftFoot != null && _rightFoot != null)
+            {
+                Vector3 feet = (_leftFoot.position + _rightFoot.position) * 0.5f;
+                MaxBlendBoardDrift = Mathf.Max(MaxBlendBoardDrift, Vector3.Distance(_board.position, feet));
+                _board.position += feet - _board.position;
+            }
             if (_blendLeft <= 0f)
             {
                 Recovered = true;
@@ -331,6 +366,14 @@ namespace TrickyLines
             NotifyHit(collision);
         }
 
+        public void NoteSnowContact(string boneName)
+        {
+            if (_active && string.IsNullOrEmpty(FirstSnowContact) && !string.IsNullOrEmpty(boneName))
+            {
+                FirstSnowContact = boneName;
+            }
+        }
+
         public void NotifyHit(Collision collision)
         {
             if (!_active && collision != null && collision.contactCount > 0 && collision.GetContact(0).normal.y <= 0.55f)
@@ -338,16 +381,19 @@ namespace TrickyLines
                 float speed = collision.relativeVelocity.magnitude;
                 float need = _tuning != null ? _tuning.ragdollImpactSpeed : 11f;
                 string n = collision.collider != null ? collision.collider.name : "";
-                bool obstacle = n.IndexOf("Guardrail", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    || n.IndexOf("Gate", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    || n.IndexOf("Arch", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    || n.IndexOf("Pine", System.StringComparison.OrdinalIgnoreCase) >= 0
-                    || n.IndexOf("Wall", System.StringComparison.OrdinalIgnoreCase) >= 0;
-                if (obstacle && speed >= need) BeginCrash(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.12f, speed);
+                if (RiderObstacle.IsObstacle(collision.collider) && speed >= need)
+                {
+                    BeginCrash(RiderCrashType.ObstacleHit, collision.relativeVelocity * 0.12f, speed);
+                }
             }
             if (!_active || collision == null) return;
             float impulse = collision.impulse.magnitude;
             if (impulse > PeakImpact) PeakImpact = impulse;
+            if (collision.contactCount > 0 && string.IsNullOrEmpty(FirstSnowContact) && collision.GetContact(0).normal.y > 0.45f)
+            {
+                Collider self = collision.collider;
+                FirstSnowContact = self != null ? self.name : "Body";
+            }
             if (impulse < 2.5f || _fx == null || collision.contactCount <= 0) return;
             ContactPoint contact = collision.GetContact(0);
             _fx.Burst(contact.point, impulse);
@@ -366,11 +412,43 @@ namespace TrickyLines
             Vector3 face = _fallDir;
             face.y = 0f;
             if (face.sqrMagnitude < 0.01f) face = Vector3.forward;
+
+            // Moving the root drags child rigidbodies. Keep the board and bones
+            // where the crash left them, then blend up from that pose.
+            Vector3[] worldPos = new Vector3[_bones.Count];
+            Quaternion[] worldRot = new Quaternion[_bones.Count];
+            for (int i = 0; i < _bones.Count; i++)
+            {
+                worldPos[i] = _bones[i] != null ? _bones[i].position : Vector3.zero;
+                worldRot[i] = _bones[i] != null ? _bones[i].rotation : Quaternion.identity;
+            }
+            Vector3 boardPos = _board != null ? _board.position : Vector3.zero;
+            Quaternion boardRot = _board != null ? _board.rotation : Quaternion.identity;
+
             transform.SetPositionAndRotation(stand, Quaternion.LookRotation(face.normalized, Vector3.up));
             if (_rootBody != null)
             {
                 _rootBody.position = stand;
                 _rootBody.rotation = transform.rotation;
+            }
+            for (int i = 0; i < _bones.Count; i++)
+            {
+                if (_bones[i] == null) continue;
+                _bones[i].SetPositionAndRotation(worldPos[i], worldRot[i]);
+                if (i < _bodies.Count && _bodies[i] != null)
+                {
+                    _bodies[i].position = worldPos[i];
+                    _bodies[i].rotation = worldRot[i];
+                }
+            }
+            if (_board != null)
+            {
+                _board.SetPositionAndRotation(boardPos, boardRot);
+                if (_boardBody != null)
+                {
+                    _boardBody.position = boardPos;
+                    _boardBody.rotation = boardRot;
+                }
             }
 
             CaptureBlendPose();
@@ -378,7 +456,7 @@ namespace TrickyLines
             RestoreRootBody();
             if (_animator != null) _animator.enabled = true;
 
-            float recoverSpeed = _tuning != null ? _tuning.ragdollRecoverSpeed : 16f;
+            float recoverSpeed = 4f;
             if (_rootBody != null)
             {
                 RiderPhysics.SetVelocity(_rootBody, new Vector3(0f, 0f, recoverSpeed));
@@ -390,7 +468,7 @@ namespace TrickyLines
             PackRivalAI rival = GetComponent<PackRivalAI>();
             if (rival != null) rival.NotifyRagdollRecovered(recoverSpeed);
 
-            _blendDuration = _tuning != null ? _tuning.ragdollBlendSeconds : 0.4f;
+            _blendDuration = 1.0f;
             _blendLeft = _blendDuration;
             RestoreSlowMo();
             TrickyTime.RestoreGameplay();
@@ -400,36 +478,122 @@ namespace TrickyLines
         private void ApplyCrashImpulse(RiderCrashType type, Vector3 impulse)
         {
             if (_pelvisBody == null) return;
+            Vector3 travel = _fallDir;
+            travel.y = 0f;
+            if (travel.sqrMagnitude < 0.01f) travel = Vector3.forward;
+            travel.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, travel).normalized;
             Vector3 vel = impulse.sqrMagnitude > 0.01f ? impulse : Vector3.zero;
             Vector3 torque = Vector3.zero;
             float speed = _crashVelocity.magnitude;
             switch (type)
             {
                 case RiderCrashType.HeelCatch:
-                    torque = -transform.right * (4f + speed * 0.15f);
-                    vel += -transform.forward * 1.5f + Vector3.up * 1.2f;
+                    // Heel edge bites: whip backward onto the back and shoulders.
+                    torque = -right * (2.2f + speed * 0.04f);
+                    vel += -travel * 0.6f + Vector3.up * 0.4f;
                     break;
                 case RiderCrashType.ToeCatch:
-                    torque = transform.right * (4f + speed * 0.18f);
-                    vel += transform.forward * 1.2f;
+                    // Toe edge: slam forward onto hands, chest, and knees.
+                    torque = right * (2.0f + speed * 0.035f);
+                    vel += travel * 0.4f;
                     break;
                 case RiderCrashType.ShortLanding:
-                    torque = -transform.right * 3.5f + transform.forward * 2f;
-                    vel += Vector3.up * 2.4f;
+                    torque = right * 0.8f + travel * 1.6f;
+                    vel += Vector3.down * 1.2f;
+                    CompressLegs();
                     break;
                 case RiderCrashType.NoseDive:
-                    torque = transform.right * (6f + speed * 0.22f);
-                    vel += transform.forward * 2f + Vector3.up * 1.5f;
+                    torque = right * (speed > 22f ? 3.4f : 1.8f);
+                    vel += travel * 1.1f;
                     break;
                 case RiderCrashType.ObstacleHit:
-                    torque = Vector3.Cross(Vector3.up, _fallDir) * 5f;
+                    torque = Vector3.up * (impulse.x >= 0f ? 3.2f : -3.2f);
+                    vel += -travel * 2.4f + right * Mathf.Sign(impulse.x == 0f ? 1f : impulse.x) * 1.4f;
                     break;
                 case RiderCrashType.Shove:
-                    torque = Vector3.Cross(Vector3.up, impulse.sqrMagnitude > 0.01f ? impulse.normalized : transform.right) * 4f;
+                    Vector3 away = impulse.sqrMagnitude > 0.01f ? impulse.normalized : right;
+                    away.y = 0f;
+                    torque = Vector3.Cross(Vector3.up, away) * 2.4f;
+                    vel += away * 1.6f;
                     break;
             }
             _pelvisBody.AddForce(vel, ForceMode.VelocityChange);
             _pelvisBody.AddTorque(torque, ForceMode.VelocityChange);
+        }
+
+        private void CompressLegs()
+        {
+            for (int i = 0; i < _bodies.Count; i++)
+            {
+                if (_bodies[i] == null || _bones[i] == null) continue;
+                if (_bones[i].name.IndexOf("Leg", System.StringComparison.OrdinalIgnoreCase) < 0
+                    && _bones[i].name.IndexOf("Shin", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                RiderPhysics.SetVelocity(_bodies[i], RiderPhysics.GetVelocity(_bodies[i]) + Vector3.down * 1.4f);
+            }
+        }
+
+        private void RebindJointsFromCurrentPose()
+        {
+            for (int i = 0; i < _joints.Count; i++)
+            {
+                ConfigurableJoint joint = _joints[i];
+                if (joint == null || joint.connectedBody == null) continue;
+                joint.autoConfigureConnectedAnchor = false;
+                joint.anchor = Vector3.zero;
+                joint.connectedAnchor = joint.connectedBody.transform.InverseTransformPoint(joint.transform.position);
+                joint.targetRotation = Quaternion.identity;
+            }
+            for (int i = 0; i < _bones.Count; i++)
+            {
+                if (_bones[i] != null && i < _restLocal.Count) _restLocal[i] = _bones[i].localRotation;
+            }
+        }
+
+        private void FitBoardCollider()
+        {
+            if (_board == null) return;
+            Renderer renderer = _board.GetComponent<Renderer>();
+            if (renderer == null) renderer = _board.GetComponentInChildren<Renderer>();
+            BoxCollider box = _boardCollider as BoxCollider;
+            if (box == null) box = _board.GetComponent<BoxCollider>();
+            if (renderer == null || box == null) return;
+            Bounds local = renderer.localBounds;
+            if (renderer.transform != _board)
+            {
+                box.center = _board.InverseTransformPoint(renderer.transform.TransformPoint(local.center));
+                Vector3 size = renderer.transform.TransformVector(local.size);
+                size = _board.InverseTransformVector(size);
+                box.size = new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z));
+            }
+            else
+            {
+                box.center = local.center;
+                box.size = local.size;
+            }
+            _boardCollider = box;
+        }
+
+        private Vector3 BoardDeckNormal()
+        {
+            if (_board == null) return Vector3.up;
+            Renderer renderer = _board.GetComponent<Renderer>();
+            if (renderer == null) renderer = _board.GetComponentInChildren<Renderer>();
+            if (renderer == null) return _board.up;
+            Vector3 size = renderer.localBounds.size;
+            int thin = 0;
+            if (Mathf.Abs(size.y) < Mathf.Abs(size.x) && Mathf.Abs(size.y) <= Mathf.Abs(size.z)) thin = 1;
+            else if (Mathf.Abs(size.z) < Mathf.Abs(size.x) && Mathf.Abs(size.z) <= Mathf.Abs(size.y)) thin = 2;
+            Vector3 axis = thin == 0 ? Vector3.right : thin == 1 ? Vector3.up : Vector3.forward;
+            Vector3 normal = renderer.transform.TransformDirection(axis);
+            if (Vector3.Dot(normal, Vector3.up) < 0f) normal = -normal;
+            return normal.sqrMagnitude > 0.0004f ? normal.normalized : Vector3.up;
+        }
+
+        private void NoteHand(float snowY, Transform hand)
+        {
+            if (hand == null) return;
+            ClosestHandToSnow = Mathf.Min(ClosestHandToSnow, hand.position.y - snowY);
         }
 
         private void UpdateDrives()
@@ -476,7 +640,11 @@ namespace TrickyLines
                 else if (bone.name.IndexOf("Leg", System.StringComparison.OrdinalIgnoreCase) >= 0
                     || bone.name.IndexOf("Shin", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    target = Quaternion.Euler(12f, 0f, 0f);
+                    target = Quaternion.Euler(38f, 0f, 0f);
+                }
+                if (_leftHand != null && bone == _leftHand.parent && _crashType == RiderCrashType.ToeCatch)
+                {
+                    target = Quaternion.Euler(55f, 0f, 0f);
                 }
                 if (_crashType == RiderCrashType.HeelCatch || _crashType == RiderCrashType.ShortLanding)
                 {
@@ -489,7 +657,7 @@ namespace TrickyLines
         private void UpdateBoardFriction()
         {
             if (_board == null || _boardCollider == null) return;
-            float flat = Mathf.Abs(Vector3.Dot(_board.up, Vector3.up));
+            float flat = Mathf.Abs(Vector3.Dot(BoardDeckNormal(), Vector3.up));
             bool sliding = flat > 0.72f;
             _boardCollider.sharedMaterial = sliding ? _slideMat : _digMat;
         }
@@ -498,7 +666,7 @@ namespace TrickyLines
         {
             if (_boardBody == null || _board == null) return;
             float speed = RiderPhysics.GetVelocity(_boardBody).magnitude;
-            float edge = 1f - Mathf.Abs(Vector3.Dot(_board.up, Vector3.up));
+            float edge = 1f - Mathf.Abs(Vector3.Dot(BoardDeckNormal(), Vector3.up));
             if (speed > 10f && edge > 0.45f && _pelvisBody != null)
             {
                 _pelvisBody.AddTorque(_board.right * 1.8f, ForceMode.Acceleration);
@@ -861,7 +1029,21 @@ namespace TrickyLines
                     found = true;
                 }
             }
-            return found ? bestY : at.y;
+            if (found) return bestY;
+            count = Physics.RaycastNonAlloc(new Vector3(at.x, at.y + 40f, at.z), Vector3.down, SnowHits, 80f, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                Collider hitCollider = SnowHits[i].collider;
+                if (hitCollider == null) continue;
+                if (hitCollider.transform == transform || hitCollider.transform.IsChildOf(transform)) continue;
+                if (SnowHits[i].normal.y < 0.35f) continue;
+                if (!found || SnowHits[i].point.y > bestY)
+                {
+                    bestY = SnowHits[i].point.y;
+                    found = true;
+                }
+            }
+            return found ? bestY : 0f;
         }
 
         private Transform Bone(HumanBodyBones bone)
@@ -900,7 +1082,12 @@ namespace TrickyLines
 
         private void OnCollisionEnter(Collision collision)
         {
-            if (Owner != null) Owner.NotifyHit(collision);
+            if (Owner == null) return;
+            if (collision != null && collision.contactCount > 0 && collision.GetContact(0).normal.y > 0.45f)
+            {
+                Owner.NoteSnowContact(name);
+            }
+            Owner.NotifyHit(collision);
         }
     }
 }

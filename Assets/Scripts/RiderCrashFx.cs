@@ -71,7 +71,7 @@ namespace TrickyLines
             main.duration = 1f;
             main.startLifetime = life;
             main.startSpeed = speed;
-            main.startSize = 0.18f;
+            main.startSize = 0.28f;
             main.startColor = new Color(0.94f, 0.97f, 1f, 0.85f);
             main.maxParticles = max;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
@@ -84,9 +84,39 @@ namespace TrickyLines
             ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
             Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
             if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
-            if (shader != null) renderer.sharedMaterial = new Material(shader);
+            if (shader != null)
+            {
+                Material mat = new Material(shader);
+                mat.mainTexture = SoftDisc();
+                renderer.sharedMaterial = mat;
+            }
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
             ps.Play(true);
             return ps;
+        }
+
+        private static Texture2D _softDisc;
+
+        private static Texture2D SoftDisc()
+        {
+            if (_softDisc != null) return _softDisc;
+            const int size = 32;
+            _softDisc = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            _softDisc.wrapMode = TextureWrapMode.Clamp;
+            float mid = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - mid) / mid;
+                    float dy = (y - mid) / mid;
+                    float a = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
+                    a *= a;
+                    _softDisc.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            _softDisc.Apply(false, true);
+            return _softDisc;
         }
     }
 }

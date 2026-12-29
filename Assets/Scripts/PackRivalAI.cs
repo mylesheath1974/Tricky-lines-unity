@@ -106,6 +106,8 @@ namespace TrickyLines
             // Same ride-clip crouch as Jett, even if the rival bridge did not bind.
             BindVisualRoot();
             if (visualRoot == null) return;
+            RiderRagdoll ragdoll = GetComponent<RiderRagdoll>();
+            if (ragdoll != null && ragdoll.PoseLocked) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
             if (visualRoot != null)
@@ -148,6 +150,8 @@ namespace TrickyLines
 
         private void OnTriggerEnter(Collider other)
         {
+            RiderRagdoll ragdoll = GetComponent<RiderRagdoll>();
+            if (ragdoll != null && ragdoll.PoseLocked) return;
             if (other.CompareTag("Kicker") && _rb != null)
             {
                 KickerLaunch kicker = other.GetComponent<KickerLaunch>();

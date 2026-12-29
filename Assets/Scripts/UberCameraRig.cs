@@ -101,9 +101,17 @@ namespace TrickyLines
                 bool airborne = rider != null && rider.IsAirborne;
                 if (ragdoll != null && ragdoll.PoseLocked)
                 {
-                    desiredPos = follow + new Vector3(0f, 1.7f, -3.8f);
-                    if (desiredPos.y < follow.y + 0.8f) desiredPos.y = follow.y + 0.8f;
-                    if (desiredPos.y < 0.7f) desiredPos.y = 0.7f;
+                    desiredPos = follow + new Vector3(3.6f, 1.15f, -1.2f);
+                    if (desiredPos.y < follow.y + 0.7f) desiredPos.y = follow.y + 0.7f;
+                    if (desiredPos.y < 0.85f) desiredPos.y = 0.85f;
+                    RaycastHit block;
+                    if (Physics.Linecast(desiredPos, follow + Vector3.up * 0.3f, out block, ~0, QueryTriggerInteraction.Ignore)
+                        && block.collider != null
+                        && block.collider.transform != target
+                        && !block.collider.transform.IsChildOf(target))
+                    {
+                        desiredPos = follow + new Vector3(-3.4f, 1.4f, -0.6f);
+                    }
                 }
                 if (airborne && (ragdoll == null || !ragdoll.PoseLocked))
                 {

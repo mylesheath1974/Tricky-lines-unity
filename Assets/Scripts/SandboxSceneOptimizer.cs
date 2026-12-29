@@ -90,9 +90,10 @@ namespace TrickyLines
                     if (renderer == null) continue;
                     Vector3 closest = renderer.bounds.ClosestPoint(Vector3.Lerp(camPos, rider, 0.55f));
                     float along = Vector3.Dot(closest - camPos, viewDir);
-                    bool between = along > 0.2f && along < viewLen - 0.15f
-                        && renderer.bounds.SqrDistance(Vector3.Lerp(camPos, rider, 0.5f)) < 4.5f;
-                    renderer.enabled = !between;
+                    bool between = along > 0.15f && along < viewLen + 0.4f
+                        && renderer.bounds.SqrDistance(Vector3.Lerp(camPos, rider, 0.45f)) < 8f;
+                    bool overlapsRider = renderer.bounds.SqrDistance(rider) < 1.6f;
+                    renderer.enabled = !between && !overlapsRider;
                 }
             }
         }

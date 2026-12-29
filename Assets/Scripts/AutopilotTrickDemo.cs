@@ -312,6 +312,7 @@ namespace TrickyLines
                 {
                     shot = true;
                     yield return Shot(label.Replace(" ", ""));
+                    yield return ShotSide(label.Replace(" ", "") + "_side");
                 }
                 yield return null;
             }
@@ -326,11 +327,16 @@ namespace TrickyLines
             float dist = JettAnimatorBridge.PeakGrabHandDistance;
             bool bootsOk = BootsLocked();
             bool pass = dist >= 0f && dist < JettAnimatorBridge.GrabReachPassMeters && bootsOk
+                && JettAnimatorBridge.PeakLeftBinding < 0.08f && JettAnimatorBridge.PeakRightBinding < 0.08f
                 && !wiped && kind == requested && _player.IsGrounded
                 && peakYaw < 45f && peakPitch < 45f;
             LogResult(label, pass, "kind=" + kind + " handToBoard=" + dist.ToString("0.000")
-                + " leftBoot=" + JettAnimatorBridge.PeakLeftBootToBoard.ToString("0.000")
-                + " rightBoot=" + JettAnimatorBridge.PeakRightBootToBoard.ToString("0.000")
+                + " leftBind=" + JettAnimatorBridge.PeakLeftBinding.ToString("0.000")
+                + " rightBind=" + JettAnimatorBridge.PeakRightBinding.ToString("0.000")
+                + " hip=" + JettAnimatorBridge.PeakHipAboveDeck.ToString("0.000")
+                + " knee=" + JettAnimatorBridge.PeakKneeAboveDeck.ToString("0.000")
+                + " stance=" + JettAnimatorBridge.PeakAnkleSpacing.ToString("0.000")
+                + " through=" + JettAnimatorBridge.PeakBodyThroughBoard
                 + " yaw=" + peakYaw.ToString("0.0") + " pitch=" + peakPitch.ToString("0.0")
                 + " grounded=" + _player.IsGrounded + " wipeout=" + wiped);
             EndStepSlowMo();
@@ -373,6 +379,7 @@ namespace TrickyLines
                 {
                     shot = true;
                     yield return Shot("NOSEGRAB");
+                    yield return ShotSide("NOSEGRAB_side");
                 }
                 yield return null;
             }
@@ -600,6 +607,25 @@ namespace TrickyLines
             while (Time.unscaledTime < end && _player != null && !_player.IsAirborne) yield return null;
         }
 
+        private IEnumerator ShotSide(string step)
+        {
+            Camera cam = Camera.main;
+            if (cam == null || _player == null)
+            {
+                yield return Shot(step);
+                yield break;
+            }
+            Vector3 savedPos = cam.transform.position;
+            Quaternion savedRot = cam.transform.rotation;
+            Vector3 rider = _player.transform.position + Vector3.up * 0.7f;
+            Vector3 side = Vector3.Cross(Vector3.up, _player.CarveTravelDirection).normalized;
+            if (side.sqrMagnitude < 0.0004f) side = Vector3.right;
+            cam.transform.position = rider + side * 3.4f + Vector3.up * 0.35f;
+            cam.transform.LookAt(rider);
+            yield return Shot(step);
+            cam.transform.SetPositionAndRotation(savedPos, savedRot);
+        }
+
         private IEnumerator Shot(string step)
         {
             yield return new WaitForEndOfFrame();
@@ -688,10 +714,7 @@ namespace TrickyLines
 
         private static bool BootsLocked()
         {
-            return JettAnimatorBridge.PeakLeftBootToBoard >= 0f
-                && JettAnimatorBridge.PeakLeftBootToBoard < JettAnimatorBridge.BootLockPassMeters
-                && JettAnimatorBridge.PeakRightBootToBoard >= 0f
-                && JettAnimatorBridge.PeakRightBootToBoard < JettAnimatorBridge.BootLockPassMeters;
+            return JettAnimatorBridge.GrabPoseHonest();
         }
 
         private IEnumerator Pause(float seconds)

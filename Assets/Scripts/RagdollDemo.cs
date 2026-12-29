@@ -64,6 +64,8 @@ namespace TrickyLines
             yield return RivalCrash("Blaze");
             yield return RivalCrash("Vex");
             yield return RivalCrash("Torque");
+            yield return RivalCrash("Nova");
+            yield return RivalCrash("Kira");
             yield return ThreeCrash();
 
             Write("RAGDOLL DONE pass=" + _passes + " fail=" + _fails);
@@ -205,8 +207,8 @@ namespace TrickyLines
             int started = 0;
             PackRivalAI left = FindRival("Nova");
             PackRivalAI right = FindRival("Kira");
-            if (left != null) PlaceNearPlayer(left.transform, -2.2f);
-            if (right != null) PlaceNearPlayer(right.transform, 2.2f);
+            if (left != null) PlaceNearPlayer(left.transform, -4.2f);
+            if (right != null) PlaceNearPlayer(right.transform, 4.2f);
             yield return Wait(0.15f);
             TwistBoard(-40f);
             _player.ForceCrash(_player.ClassifyCrash(false, false));
@@ -228,7 +230,8 @@ namespace TrickyLines
         private void PlaceNearPlayer(Transform rider, float xOffset)
         {
             if (rider == null || _player == null) return;
-            Vector3 pos = _player.transform.position + new Vector3(xOffset, 0f, 3.5f);
+            Vector3 pos = _player.transform.position + new Vector3(xOffset, 0f, 4.5f);
+            pos.y = _player.transform.position.y;
             rider.position = pos;
             Rigidbody body = rider.GetComponent<Rigidbody>();
             if (body != null)
@@ -251,10 +254,10 @@ namespace TrickyLines
                 float fps = 1f / Mathf.Max(0.0001f, Time.unscaledDeltaTime);
                 if (fps < minFps) minFps = fps;
                 float t = Time.unscaledTime - start;
-                if (!shot01 && t >= 0.1f) { shot01 = true; yield return Shot(label.Replace(" ", "") + "_01"); }
-                if (!shot05 && t >= 0.5f) { shot05 = true; yield return Shot(label.Replace(" ", "") + "_05"); }
-                if (!shot12 && t >= 1.2f) { shot12 = true; yield return Shot(label.Replace(" ", "") + "_12"); }
-                if (!shotBlend && ragdoll.IsBlending) { shotBlend = true; yield return Shot(label.Replace(" ", "") + "_blend"); }
+                if (!shot01 && t >= 0.1f) { shot01 = true; yield return ShotSide(label.Replace(" ", "") + "_01"); }
+                if (!shot05 && t >= 0.5f) { shot05 = true; yield return ShotSide(label.Replace(" ", "") + "_05"); }
+                if (!shot12 && t >= 1.2f) { shot12 = true; yield return ShotSide(label.Replace(" ", "") + "_12"); }
+                if (!shotBlend && ragdoll.IsBlending) { shotBlend = true; yield return ShotSide(label.Replace(" ", "") + "_blend"); }
                 ragdoll.SampleMetrics();
                 yield return null;
             }
@@ -267,10 +270,14 @@ namespace TrickyLines
                 && !ragdoll.SawNaN
                 && ragdoll.BoardToBoot < 0.22f
                 && ragdoll.LastFirstFrameJump < 0.1f
+                && ragdoll.MaxFrameStep < 0.3f
                 && ragdoll.PeakHeightGain < 6f
                 && ragdoll.MaxTorsoTipDegrees > 28f
                 && ragdoll.LastRecoverSeconds > 1.1f
                 && ragdoll.Recovered
+                && ragdoll.MaxBlendBoardDrift < 0.35f
+                && !string.IsNullOrEmpty(ragdoll.FirstSnowContact)
+                && TypeLooksDifferent(expected, ragdoll)
                 && minFps >= 28f;
             string detail = "chosen=" + (ragdoll != null ? ragdoll.CrashType.ToString() : "none")
                 + " expected=" + expected
@@ -286,8 +293,43 @@ namespace TrickyLines
                 + " jump=" + (ragdoll != null ? ragdoll.LastFirstFrameJump.ToString("0.000") : "0")
                 + " rise=" + (ragdoll != null ? ragdoll.PeakHeightGain.ToString("0.00") : "0")
                 + " tip=" + (ragdoll != null ? ragdoll.MaxTorsoTipDegrees.ToString("0.0") : "0")
+                + " tilt=" + (ragdoll != null ? ragdoll.TorsoTiltSigned.ToString("0.00") : "0")
+                + " first=" + (ragdoll != null ? ragdoll.FirstSnowContact : "")
+                + " hand=" + (ragdoll != null ? ragdoll.ClosestHandToSnow.ToString("0.00") : "0")
+                + " step=" + (ragdoll != null ? ragdoll.MaxFrameStep.ToString("0.000") : "0")
+                + " blendBoard=" + (ragdoll != null ? ragdoll.MaxBlendBoardDrift.ToString("0.00") : "0")
+                + " forced=True"
                 + " nan=" + (ragdoll != null && ragdoll.SawNaN);
             Log(label, pass, detail);
+        }
+
+        private static bool TypeLooksDifferent(RiderCrashType expected, RiderRagdoll ragdoll)
+        {
+            if (ragdoll == null) return false;
+            if (expected == RiderCrashType.HeelCatch) return ragdoll.TorsoTiltSigned < -0.05f;
+            if (expected == RiderCrashType.ToeCatch) return ragdoll.TorsoTiltSigned > 0.05f && ragdoll.ClosestHandToSnow < 0.55f;
+            if (expected == RiderCrashType.NoseDive) return ragdoll.ClosestHandToSnow < 0.7f;
+            if (expected == RiderCrashType.Shove) return Mathf.Abs(ragdoll.TorsoTiltSigned) < 0.85f;
+            return ragdoll.MaxTorsoTipDegrees > 28f;
+        }
+
+        private IEnumerator ShotSide(string step)
+        {
+            Camera cam = Camera.main;
+            Transform focus = _player != null ? _player.transform : null;
+            if (cam == null || focus == null)
+            {
+                yield return Shot(step);
+                yield break;
+            }
+            RiderRagdoll ragdoll = focus.GetComponent<RiderRagdoll>();
+            Vector3 rider = ragdoll != null && ragdoll.Pelvis != null ? ragdoll.Pelvis.position : focus.position + Vector3.up * 0.6f;
+            Vector3 savedPos = cam.transform.position;
+            Quaternion savedRot = cam.transform.rotation;
+            cam.transform.position = rider + new Vector3(3.5f, 0.7f, -0.4f);
+            cam.transform.LookAt(rider);
+            yield return Shot(step);
+            cam.transform.SetPositionAndRotation(savedPos, savedRot);
         }
 
         private IEnumerator WaitUntilRecovered(RiderRagdoll ragdoll, float timeout)
@@ -299,7 +341,7 @@ namespace TrickyLines
         private void ResetPlayer()
         {
             if (_player == null) return;
-            _player.DemoRespawnBeforeKicker();
+            _player.DemoRespawnOpenSnow();
             _player.SetDemoDriving(true);
         }
 
