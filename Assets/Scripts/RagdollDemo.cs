@@ -15,6 +15,7 @@ namespace AlpineShred
     {
         private SnowboardController _player;
         private RiderRagdoll _watched;
+        public static bool IsRunning { get; private set; }
         private bool _running;
         private int _passes;
         private int _fails;
@@ -43,6 +44,7 @@ namespace AlpineShred
         private IEnumerator RunDemo()
         {
             _running = true;
+            IsRunning = true;
             _passes = 0;
             _fails = 0;
             Write("ragdoll demo start");
@@ -71,6 +73,7 @@ namespace AlpineShred
 
             Write("RAGDOLL DONE pass=" + _passes + " fail=" + _fails);
             _running = false;
+            IsRunning = false;
         }
 
         private IEnumerator CrashStep(string label, RiderCrashType expected, bool carve)
