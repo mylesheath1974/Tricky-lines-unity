@@ -1,4 +1,4 @@
-# Tricky Lines
+# Alpine Shred
 
 Gate 1 sandbox: `Assets/Scenes/Gate1_VerticalSlice.unity`.
 

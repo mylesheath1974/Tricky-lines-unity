@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Adrenaline/boost meter, 20-second Uber window, and TRICKY letters.

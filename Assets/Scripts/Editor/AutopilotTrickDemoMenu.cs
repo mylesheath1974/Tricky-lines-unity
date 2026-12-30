@@ -2,7 +2,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     public static class AutopilotTrickDemoMenu
     {

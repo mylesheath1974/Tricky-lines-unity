@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>Soft, transparent snow spray shared by every crashing rider.</summary>
     public class RiderCrashFx : MonoBehaviour

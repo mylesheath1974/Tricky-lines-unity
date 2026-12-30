@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Editor and development-build autopilot. T, or Alpine Shred / Run Trick Demo,

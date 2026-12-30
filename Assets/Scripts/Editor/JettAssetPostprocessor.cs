@@ -2,7 +2,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     /// <summary>
     /// Keeps Jett v2 FBX/textures import-clean: Humanoid avatar, looping locomotion clips,
@@ -91,7 +91,7 @@ namespace TrickyLines.Editor
 
             if (removed > 0)
             {
-                Debug.Log("[Tricky Lines] Removed " + removed + " missing script(s) from " + assetPath + ".");
+                Debug.Log("[Alpine Shred] Removed " + removed + " missing script(s) from " + assetPath + ".");
             }
         }
 

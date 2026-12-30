@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Play Mode pass that keeps the Gate 1 sandbox cheap: one camera, capped

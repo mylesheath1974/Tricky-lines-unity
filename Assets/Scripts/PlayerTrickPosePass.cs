@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Final LateUpdate write for air grabs and flip tucks. Runs after stance,

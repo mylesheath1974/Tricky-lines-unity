@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Active ragdoll for Jett and the pack.

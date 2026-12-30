@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Mobile-safe chromatic aberration pulse during Uber Boost / big air.

@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Bold SSX-style arcade trick callouts with pooled labels, scale-punch, float-up fade,

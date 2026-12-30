@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     public enum RiderCrashType
     {

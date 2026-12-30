@@ -1,7 +1,7 @@
 using System.Collections;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Arcade SSX shove/kick combat handler:

@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Builds the Gate 1 vertical slice SSX-inspired alpine slope:

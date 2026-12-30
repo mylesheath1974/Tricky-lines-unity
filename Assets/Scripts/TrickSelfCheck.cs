@@ -1,7 +1,7 @@
 using System.IO;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Play Mode stance assertion. Every 0.5s, Logs/trickdemo.txt records the

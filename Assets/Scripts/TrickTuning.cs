@@ -1,12 +1,12 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Tunable SSX-style trick, boost, and Uber values for the Gate 1 sandbox.
     /// Numeric defaults follow the Alpine Shred suggested spec.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tricky Lines/Trick Tuning", fileName = "TrickTuning")]
+    [CreateAssetMenu(menuName = "Alpine Shred/Trick Tuning", fileName = "TrickTuning")]
     public class TrickTuning : ScriptableObject
     {
         [Header("Meter")]

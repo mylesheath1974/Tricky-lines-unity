@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 #endif
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// SSX Tricky-inspired arcade snowboard controller:

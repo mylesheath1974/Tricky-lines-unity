@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Cheap per-system Stopwatch totals. Systems call Begin/End around their

@@ -8,7 +8,7 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.InputSystem;
 #endif
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Editor/device frame pacing, mid quality defaults, and a toggleable FPS overlay.

@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// R forces a crash. Y runs the ragdoll demo into Logs/ragdolldemo.txt.

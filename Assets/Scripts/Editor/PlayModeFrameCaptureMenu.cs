@@ -2,11 +2,11 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace TrickyLines.Editor
+namespace AlpineShred.Editor
 {
     public static class PlayModeFrameCaptureMenu
     {
-        [MenuItem("Tricky Lines/Capture Play Mode Frame")]
+        [MenuItem("Alpine Shred/Capture Play Mode Frame")]
         public static void CapturePlayModeFrame()
         {
             PlayModeFrameCapture.RequestCapture();

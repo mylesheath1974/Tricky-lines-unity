@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Procedural SSX Tricky alpine dressing:
@@ -393,7 +393,7 @@ namespace TrickyLines
 
         private void EnhanceStartFinishGates(Material trussMat, Material cyanGlow, Material orangeGlow, Material goldGlow)
         {
-            BuildGlowGateDressing("StartGateDressing", 8f, 34f, 11.5f, trussMat, orangeGlow, goldGlow, "TRICKY LINES");
+            BuildGlowGateDressing("StartGateDressing", 8f, 34f, 11.5f, trussMat, orangeGlow, goldGlow, "ALPINE SHRED");
             BuildGlowGateDressing("FinishGateDressing", 1150f, 38f, 13.5f, trussMat, cyanGlow, goldGlow, "FINISH");
         }
 
@@ -450,7 +450,7 @@ namespace TrickyLines
 
         private void BuildSponsorBanners(Material cyan, Material magenta, Material orange, Material glowCyan, Material glowMagenta, Material glowOrange)
         {
-            string[] labels = { "TRICKY LINES", "UBER", "BIG AIR", "TRICKY LINES", "UBER", "BIG AIR" };
+            string[] labels = { "ALPINE SHRED", "UBER", "BIG AIR", "ALPINE SHRED", "UBER", "BIG AIR" };
             Material[] fills = { cyan, magenta, orange, cyan, magenta, orange };
             Material[] glows = { glowCyan, glowMagenta, glowOrange, glowCyan, glowMagenta, glowOrange };
             float[] zs = { 90f, 250f, 470f, 640f, 820f, 1040f };

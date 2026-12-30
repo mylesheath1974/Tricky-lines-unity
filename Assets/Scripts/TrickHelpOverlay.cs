@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// H toggles the sandbox control list for carve, jump, tricks, boost, and Uber.

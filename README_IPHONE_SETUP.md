@@ -1,4 +1,4 @@
-# Tricky Lines — Gate 1 iPhone Vertical Slice ($0 Setup)
+# Alpine Shred — Gate 1 iPhone Vertical Slice ($0 Setup)
 
 Your Gate 1 Unity URP Mobile project is scaffolded and ready with Jett v2's upgraded Humanoid model, glossy cyan goggles, twin-tip snowboard, 6 animation clips, 5 pack rivals, a 1,200m SSX-inspired neon stadium slope (kickers, grind rails, checkpoints, finish archway), 0.35x slow-mo Uber Tricks, shove knockdowns, and iPhone touch controls.
 
@@ -11,8 +11,8 @@ Your Gate 1 Unity URP Mobile project is scaffolded and ready with Jett v2's upgr
 
 2. **Build the Playable Scene in 1 Click**
    - Once Unity opens, click the top menu bar:
-     **`Tricky Lines → Build Gate 1 Vertical Slice`**
-     (same builder is also available as **`Tricky Lines → Build Vertical Slice Scene`**)
+     **`Alpine Shred → Build Gate 1 Vertical Slice`**
+     (same builder is also available as **`Alpine Shred → Build Vertical Slice Scene`**)
    - This automatically:
      - Configures `jett_rigged_v2.fbx` as a **Humanoid** Avatar and imports `Idle_Lounge`, `Carve_Flow`, `Jump_Indy_Grab`, `Uber_Superman`, `Rail_Grind_Balance`, and `Shove_Check`
      - Builds `JettAnimator.controller` and binds `JettAnimatorBridge`

@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Smooth arcade chase camera that swings around and zooms in during 0.35x Uber Tricks.

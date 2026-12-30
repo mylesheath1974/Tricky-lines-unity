@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Keeps Time.timeScale and Time.fixedDeltaTime paired so hit-stop and Uber

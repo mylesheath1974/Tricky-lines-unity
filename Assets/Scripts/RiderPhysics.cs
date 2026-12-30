@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace TrickyLines
+namespace AlpineShred
 {
     /// <summary>
     /// Rigidbody and physics-material names that changed between Unity 2022.3 and Unity 6.

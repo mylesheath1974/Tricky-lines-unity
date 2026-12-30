@@ -6,7 +6,7 @@ PlayerSettings:
   serializedVersion: 26
   productGUID: 7c3d91a0e4f14b2a9d08112233445566
   companyName: Myles Heath
-  productName: Tricky Lines
+  productName: Alpine Shred
   defaultScreenWidth: 1280
   defaultScreenHeight: 720
   defaultInterfaceOrientation: 3
@@ -17,8 +17,8 @@ PlayerSettings:
   useOSAutorotation: 1
   activeInputHandler: 2
   applicationIdentifier:
-    iPhone: com.mylesheath.trickylines
-    Android: com.mylesheath.trickylines
+    iPhone: com.mylesheath.alpineshred
+    Android: com.mylesheath.alpineshred
   iOSManualSigningProvisioningProfileType: 0
   targetDevice: 2
   iOSTargetOSVersionString: 15.0
