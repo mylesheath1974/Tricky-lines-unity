@@ -22,6 +22,8 @@ namespace AlpineShred
         private bool _hasSnapped;
         private Vector3 _juiceOffset;
         private float _juicePitch;
+        private Vector3 _avalancheShakeOffset;
+        private float _avalancheShakeRoll;
         private Vector3 _followVelocity;
         private float _crashLook;
 
@@ -71,6 +73,12 @@ namespace AlpineShred
             _juicePitch = pitchDegrees;
         }
 
+        public void SetAvalancheShake(Vector3 worldOffset, float rollDegrees)
+        {
+            _avalancheShakeOffset = worldOffset;
+            _avalancheShakeRoll = rollDegrees;
+        }
+
         private void LateUpdate()
         {
             FrameTimingProbe.Begin(FrameTimingProbe.UberCameraRig);
@@ -98,7 +106,7 @@ namespace AlpineShred
                 Vector3 follow = target.position;
                 RiderRagdoll ragdoll = target.GetComponent<RiderRagdoll>();
                 if (ragdoll != null && ragdoll.PoseLocked && ragdoll.Pelvis != null) follow = ragdoll.Pelvis.position;
-                Vector3 desiredPos = follow + normalOffset + _juiceOffset;
+                Vector3 desiredPos = follow + normalOffset + _juiceOffset + _avalancheShakeOffset;
                 SnowboardController rider = target.GetComponent<SnowboardController>();
                 bool airborne = rider != null && rider.IsAirborne;
                 if (ragdoll != null && ragdoll.PoseLocked)
@@ -159,9 +167,9 @@ namespace AlpineShred
                     lookPoint = Vector3.Lerp(lookPoint, follow + Vector3.up * 0.9f, Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, _crashLook * 1.6f)));
                 }
                 transform.LookAt(lookPoint);
-                if (Mathf.Abs(_juicePitch) > 0.01f)
+                if (Mathf.Abs(_juicePitch) > 0.01f || Mathf.Abs(_avalancheShakeRoll) > 0.01f)
                 {
-                    transform.rotation *= Quaternion.Euler(_juicePitch, 0f, 0f);
+                    transform.rotation *= Quaternion.Euler(_juicePitch, 0f, _avalancheShakeRoll);
                 }
             }
         }

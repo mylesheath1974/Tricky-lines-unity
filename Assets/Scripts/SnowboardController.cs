@@ -537,6 +537,23 @@ namespace AlpineShred
             if (_rb != null) _rb.position = pos;
         }
 
+        public void ResetForAvalancheStart()
+        {
+            float startZ = 3f;
+            float startX = MountainCourse.GetMainCenterX(startZ);
+            float startY = MountainCourse.SampleHeight(startX, startZ) + 0.04f;
+            ResetRiderToCourse(new Vector3(startX, startY, startZ));
+            _raceTimer = 0f;
+            _totalScore = 0;
+            _comboMultiplier = 1;
+            _currentSpeed = baseDownhillSpeed;
+            if (_rb != null && !_rb.isKinematic)
+            {
+                MountainCourse.SampleSlopeDerivatives(startX, startZ, out _, out float dydz);
+                RiderPhysics.SetVelocity(_rb, new Vector3(0f, dydz * baseDownhillSpeed, baseDownhillSpeed));
+            }
+        }
+
         public void DemoRespawnOpenSnow()
         {
             float z = 290f;

@@ -118,6 +118,11 @@ namespace AlpineShred.Editor
             camObj.AddComponent<PlayModeFrameCapture>();
 
             UberCameraRig camRig = camObj.AddComponent<UberCameraRig>();
+
+            // 7b. Avalanche Escape Chase Director & HUD
+            GameObject avalancheObj = new GameObject("AvalancheChaseDirector");
+            avalancheObj.AddComponent<AvalancheChaseDirector>();
+            avalancheObj.AddComponent<AvalancheHUD>();
             camRig.target = playerObj.transform;
             camRig.normalOffset = ChaseOffset;
             camRig.lookAheadOffset = ChaseLookAhead;
