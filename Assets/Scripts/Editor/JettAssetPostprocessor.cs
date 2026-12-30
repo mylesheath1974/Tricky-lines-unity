@@ -10,6 +10,20 @@ namespace AlpineShred.Editor
     /// </summary>
     public class JettAssetPostprocessor : AssetPostprocessor
     {
+        public override uint GetVersion() { return 2; }
+
+        [InitializeOnLoadMethod]
+        private static void EnsureReadable()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                ModelImporter importer = AssetImporter.GetAtPath("Assets/Characters/Jett/jett_rigged_v2.fbx") as ModelImporter;
+                if (importer == null || importer.isReadable) return;
+                importer.isReadable = true;
+                importer.SaveAndReimport();
+            };
+        }
+
         private bool IsJettV2Model => assetPath.Replace("\\", "/").EndsWith("Characters/Jett/jett_rigged_v2.fbx");
 
         private bool IsJettModel
@@ -38,6 +52,8 @@ namespace AlpineShred.Editor
                 return;
             }
 
+            // RiderPoser samples the visible body mesh for sole and grip contact.
+            if (IsJettV2Model) importer.isReadable = true;
             importer.animationType = ModelImporterAnimationType.Human;
             importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             importer.importAnimation = true;

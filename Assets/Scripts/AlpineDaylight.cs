@@ -48,7 +48,12 @@ namespace AlpineShred
         public const float FogStart = 120f;
         public const float FogEnd = 450f;
 
-        public static readonly float[] KickerX = { 0f, -8f, 7f, 0f };
-        public static readonly float[] KickerZ = { 160f, 410f, 700f, 960f };
+        // Spaced about 220m apart so a ~32 m/s run hits one every 6-8 seconds.
+        // Size: 0 small, 1 medium, 2 large, 3 huge.
+        public static readonly float[] KickerX = { 0f, -5f, 4f, 0f, -3f };
+        public static readonly float[] KickerZ = { 200f, 420f, 640f, 860f, 1060f };
+        public static readonly int[] KickerSize = { 1, 0, 3, 2, 1 };
+        public static readonly float[] KickerLaunchSpeed = { 20.9f, 16.5f, 31.4f, 26.4f, 22.0f };
+        public static readonly float[] KickerAirtime = { 2.0f, 1.6f, 2.95f, 2.5f, 2.1f };
     }
 }

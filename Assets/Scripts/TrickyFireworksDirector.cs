@@ -145,6 +145,7 @@ namespace AlpineShred
             GameObject go = new GameObject(name);
             go.transform.SetParent(transform, false);
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
             var main = ps.main;
             main.playOnAwake = false;
@@ -154,7 +155,7 @@ namespace AlpineShred
             main.startSpeed = 9.5f;
             main.startSize = 0.38f;
             main.startColor = a;
-            main.maxParticles = 90;
+            main.maxParticles = 40;
             main.gravityModifier = 0.55f;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 

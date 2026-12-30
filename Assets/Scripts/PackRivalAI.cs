@@ -28,6 +28,9 @@ namespace AlpineShred
         private float _targetLaneX;
         private float _laneTimer;
         private float _personalBias;
+        private float _visualSteerX;
+        private Animator _cachedAnimator;
+        private float _recoverRamp;
 
         private void OnEnable()
         {
@@ -43,6 +46,7 @@ namespace AlpineShred
         {
             _rb = GetComponent<Rigidbody>();
             _shoveHandler = GetComponent<RagdollShoveHandler>();
+            RiderRagdoll.Ensure(gameObject);
             BindVisualRoot();
             _rb.constraints = RigidbodyConstraints.FreezeRotation;
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
@@ -76,29 +80,57 @@ namespace AlpineShred
             float dx = _targetLaneX - transform.position.x;
             float steerX = Mathf.Clamp(dx * 1.4f, -12f, 12f);
 
-            Vector3 vel = _rb.velocity;
-            vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
-            vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
-            _rb.velocity = vel;
-
-            if (visualRoot != null)
+            Vector3 vel = RiderPhysics.GetVelocity(_rb);
+            if (_recoverRamp > 0f)
             {
-                float roll = -Mathf.Clamp(steerX / 12f, -1f, 1f) * 22f;
-                visualRoot.localRotation = Quaternion.Slerp(
-                    visualRoot.localRotation,
-                    Quaternion.Euler(0f, steerX * 1.2f, roll),
-                    8f * Time.fixedDeltaTime);
+                _recoverRamp -= Time.fixedDeltaTime;
+                vel.z = Mathf.MoveTowards(vel.z, targetSpeed, 12f * Time.fixedDeltaTime);
             }
+            else vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
+            vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
+            RiderPhysics.SetVelocity(_rb, vel);
+            _visualSteerX = steerX;
+        }
+
+        public void NotifyRagdollRecovered(float speed)
+        {
+            _recoverRamp = 2.5f;
+            _visualSteerX = 0f;
         }
 
         private void LateUpdate()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.PackRivalAI);
+            LateUpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.PackRivalAI);
+        }
+
+        private void LateUpdateBody()
+        {
             // Same ride-clip crouch as Jett, even if the rival bridge did not bind.
             BindVisualRoot();
             if (visualRoot == null) return;
+            RiderRagdoll ragdoll = GetComponent<RiderRagdoll>();
+            if (ragdoll != null && ragdoll.PoseLocked) return;
             if (_shoveHandler != null && _shoveHandler.IsKnockedDown) return;
 
-            Animator animator = visualRoot.GetComponentInChildren<Animator>();
+            if (RiderPoser.For(transform) != null)
+            {
+                visualRoot.localRotation = Quaternion.identity;
+                return;
+            }
+
+            if (visualRoot != null)
+            {
+                float roll = -Mathf.Clamp(_visualSteerX / 12f, -1f, 1f) * 22f;
+                visualRoot.localRotation = Quaternion.Slerp(
+                    visualRoot.localRotation,
+                    Quaternion.Euler(0f, _visualSteerX * 1.2f, roll),
+                    8f * Time.deltaTime);
+            }
+
+            if (_cachedAnimator == null) _cachedAnimator = visualRoot.GetComponentInChildren<Animator>();
+            Animator animator = _cachedAnimator;
             Transform model = animator != null ? animator.transform : visualRoot;
             if (animator != null && animator.runtimeAnimatorController != null
                 && animator.HasState(0, Animator.StringToHash(JettAnimatorBridge.CarveFlow))
@@ -109,24 +141,39 @@ namespace AlpineShred
                 animator.Play(JettAnimatorBridge.CarveFlow, 0, 0f);
                 animator.Update(0f);
             }
-            JettAnimatorBridge.RebindSkinsToPosedHips(transform, animator);
             JettAnimatorBridge.ApplySnowboardStance(animator, model, transform.forward);
         }
 
         private void BindVisualRoot()
         {
-            if (visualRoot != null) return;
-            Transform found = transform.Find("VisualRoot");
-            if (found != null) visualRoot = found;
+            if (visualRoot == null)
+            {
+                Transform found = transform.Find("VisualRoot");
+                if (found != null) visualRoot = found;
+            }
+
+            if (visualRoot != null && _cachedAnimator == null)
+            {
+                _cachedAnimator = visualRoot.GetComponentInChildren<Animator>();
+            }
         }
 
         private void OnTriggerEnter(Collider other)
         {
+            RiderRagdoll ragdoll = GetComponent<RiderRagdoll>();
+            if (ragdoll != null && ragdoll.PoseLocked) return;
             if (other.CompareTag("Kicker") && _rb != null)
             {
-                Vector3 v = _rb.velocity;
-                v.y = 14f;
-                _rb.velocity = v;
+                KickerLaunch kicker = other.GetComponent<KickerLaunch>();
+                Vector3 v = RiderPhysics.GetVelocity(_rb);
+                v.y = kicker != null ? kicker.launchSpeed : 16f;
+                RiderPhysics.SetVelocity(_rb, v);
+                if (kicker != null && transform.position.y < kicker.lipHeight)
+                {
+                    Vector3 pos = transform.position;
+                    pos.y = kicker.lipHeight;
+                    transform.position = pos;
+                }
             }
         }
 

@@ -31,10 +31,25 @@ namespace AlpineShred
         private float _bannerTimer;
         private int _touchSteerDir;
         private bool _arcadePopupsActive;
+        private float _hudRefresh;
+        private int _lastSpeedMph = int.MinValue;
+        private int _lastRank = int.MinValue;
+        private int _lastScore = int.MinValue;
+        private int _lastCombo = int.MinValue;
+        private int _lastLit = int.MinValue;
+        private bool _lastUberReady;
 
         private void Start()
         {
             _arcadePopupsActive = FindObjectOfType<TrickPopupHUD>() != null;
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+                EventSystem.current.SetSelectedGameObject(null);
+            }
+            EnsureBoostButton();
+            EnsureBoostLabel();
+            EnsureFillButton();
             if (player != null)
             {
                 player.OnTrickLanded += HandleTrickLanded;
@@ -43,6 +58,8 @@ namespace AlpineShred
             }
             if (uberSystem != null)
             {
+                uberSystem.OnSandboxHint += HandleSandboxHint;
+                uberSystem.OnUberReady += HandleUberReady;
                 uberSystem.OnUberStarted += name =>
                 {
                     if (!_arcadePopupsActive) ShowBanner($"UBER TRICK: {name}!", 2.2f);
@@ -54,39 +71,81 @@ namespace AlpineShred
 
         private void Update()
         {
+            FrameTimingProbe.Begin(FrameTimingProbe.MobileTouchHud);
+            UpdateBody();
+            FrameTimingProbe.End(FrameTimingProbe.MobileTouchHud);
+        }
+
+        private void UpdateBody()
+        {
             if (player == null) return;
 
             player.touchSteerInput = _touchSteerDir;
 
-            if (speedText != null)
+            _hudRefresh += Time.unscaledDeltaTime;
+            bool refreshText = _hudRefresh >= 0.1f;
+            if (refreshText) _hudRefresh = 0f;
+
+            if (refreshText && speedText != null)
             {
-                speedText.text = $"{Mathf.RoundToInt(player.CurrentSpeedMph)} MPH";
+                int mph = Mathf.RoundToInt(player.CurrentSpeedMph);
+                if (mph != _lastSpeedMph)
+                {
+                    _lastSpeedMph = mph;
+                    speedText.text = mph + " MPH";
+                }
             }
 
-            if (placeText != null)
+            if (refreshText && placeText != null)
             {
                 int rank = PackRivalAI.ComputePlayerRank(player.DistanceDownSlope);
-                string suffix = rank == 1 ? "ST" : (rank == 2 ? "ND" : (rank == 3 ? "RD" : "TH"));
-                placeText.text = $"{rank}{suffix} / {PackRivalAI.ActiveRivals.Count + 1}";
+                if (rank != _lastRank)
+                {
+                    _lastRank = rank;
+                    string suffix = rank == 1 ? "ST" : (rank == 2 ? "ND" : (rank == 3 ? "RD" : "TH"));
+                    placeText.text = rank + suffix + " / " + (PackRivalAI.ActiveRivals.Count + 1);
+                }
             }
 
-            if (scoreText != null)
+            if (refreshText && scoreText != null)
             {
-                scoreText.text = $"{player.TotalScore:N0}  x{player.ComboMultiplier}";
+                if (player.TotalScore != _lastScore || player.ComboMultiplier != _lastCombo)
+                {
+                    _lastScore = player.TotalScore;
+                    _lastCombo = player.ComboMultiplier;
+                    scoreText.text = player.TotalScore.ToString("N0") + "  x" + player.ComboMultiplier;
+                }
             }
 
             if (uberSystem != null)
             {
-                if (trickyFillImage != null) trickyFillImage.fillAmount = uberSystem.MeterNormalized;
-                if (trickyLettersText != null)
+                if (trickyFillImage != null)
                 {
-                    const string word = "TRICKY";
+                    trickyFillImage.fillAmount = player.IsBoosting
+                        ? uberSystem.MeterNormalized
+                        : uberSystem.PendingNormalized;
+                    float meter = uberSystem.MeterNormalized;
+                    if (uberSystem.MeterFlash > 0f && Mathf.PingPong(Time.time * 10f, 1f) > 0.5f)
+                    {
+                        trickyFillImage.color = Color.white;
+                    }
+                    else if (meter >= 0.70f) trickyFillImage.color = new Color(0.95f, 0.22f, 0.18f, 0.95f);
+                    else if (meter >= 0.40f) trickyFillImage.color = new Color(1f, 0.55f, 0.12f, 0.95f);
+                    else trickyFillImage.color = new Color(0.95f, 0.86f, 0.18f, 0.95f);
+                }
+                if (refreshText && trickyLettersText != null)
+                {
                     int lit = uberSystem.FilledSegments;
-                    trickyLettersText.text = lit >= 6 ? "★ TRICKY READY! ★" : word.Substring(0, Mathf.Clamp(lit, 0, 6)).PadRight(6, '·');
+                    if (lit != _lastLit)
+                    {
+                        _lastLit = lit;
+                        trickyLettersText.text = lit >= 6 ? "★ TRICKY READY! ★" : TrickyLetters(lit);
+                    }
                 }
                 if (uberButton != null)
                 {
-                    uberButton.interactable = uberSystem.IsUberReady;
+                    uberButton.interactable = true;
+                    _lastUberReady = uberSystem.IsUberReady;
                 }
                 if (uberButtonBg != null)
                 {
@@ -133,19 +192,40 @@ namespace AlpineShred
             ShowBanner($"FINISH! #{rank}  |  {timeSec:0.0}s  |  SCORE {player.TotalScore:N0}", 10f);
         }
 
+        private void HandleSandboxHint(string msg)
+        {
+            ShowBanner(msg, 1.6f);
+        }
+
+        private void HandleUberReady()
+        {
+            ShowBanner("UBER READY  →  meter", 1.8f);
+        }
+
         private void ShowBanner(string msg, float duration)
         {
             if (trickBannerText != null) trickBannerText.text = msg;
             _bannerTimer = duration;
         }
 
+        private static string TrickyLetters(int lit)
+        {
+            const string word = "TRICKY";
+            char[] chars = { '·', '·', '·', '·', '·', '·' };
+            int count = Mathf.Clamp(lit, 0, 6);
+            for (int i = 0; i < count; i++) chars[i] = word[i];
+            return new string(chars);
+        }
+
         // Touch Button Callbacks
         public void SetSteerLeft(bool held) => _touchSteerDir = held ? -1 : (_touchSteerDir == -1 ? 0 : _touchSteerDir);
         public void SetSteerRight(bool held) => _touchSteerDir = held ? 1 : (_touchSteerDir == 1 ? 0 : _touchSteerDir);
         public void SetJumpHeld(bool held) { if (player != null) player.touchJumpHeld = held; }
+        public void SetBoostHeld(bool held) { if (player != null) player.touchBoostHeld = held; }
         public void PressShoveLeft() { if (player != null) player.TriggerShove(-1); }
         public void PressShoveRight() { if (player != null) player.TriggerShove(1); }
         public void PressUberTrick() { if (uberSystem != null) uberSystem.TryTriggerUberTrick(); }
+        public void PressFillMeter() { if (uberSystem != null) uberSystem.FillMeterForSandbox(); }
 
         /// <summary>
         /// Builds the complete iPhone-ready HUD Canvas programmatically so the scene works out-of-the-box.
@@ -185,6 +265,7 @@ namespace AlpineShred
             hud.trickyFillImage = fillImg;
 
             hud.trickyLettersText = MakeLabel(barBgObj.transform, "TrickyLetters", "······", font, 24, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(380, 34), Color.white, TextAnchor.MiddleCenter);
+            MakeLabel(canvasObj.transform, "BoostMeterLabel", "BOOST", font, 22, new Vector2(1f, 1f), new Vector2(-36, -78), new Vector2(380, 28), new Color(1f, 0.86f, 0.2f), TextAnchor.MiddleRight);
 
             // Center-Top: Live Trick Banner
             hud.trickBannerText = MakeLabel(canvasObj.transform, "TrickBanner", "", font, 44, new Vector2(0.5f, 1f), new Vector2(0f, -155f), new Vector2(1100, 68), new Color(1f, 0.85f, 0.15f), TextAnchor.MiddleCenter);
@@ -202,6 +283,7 @@ namespace AlpineShred
 
             // Bottom-Right: JUMP/GRAB, SHOVE L/R, and UBER TRICK
             MakeHoldButton(canvasObj.transform, "BtnJumpGrab", "JUMP /\nGRAB", font, new Vector2(1f, 0f), new Vector2(-54, 54), new Vector2(220, 150), new Color(0.05f, 0.65f, 0.88f, 0.82f), hud.SetJumpHeld);
+            MakeHoldButton(canvasObj.transform, "BtnBoost", "BOOST", font, new Vector2(1f, 0f), new Vector2(-54, 320), new Vector2(220, 72), new Color(0.95f, 0.55f, 0.08f, 0.86f), hud.SetBoostHeld);
             MakeClickButton(canvasObj.transform, "BtnShoveL", "SHOVE L", font, new Vector2(1f, 0f), new Vector2(-300, 54), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveLeft);
             MakeClickButton(canvasObj.transform, "BtnShoveR", "SHOVE R", font, new Vector2(1f, 0f), new Vector2(-300, 148), new Vector2(145, 78), new Color(0.88f, 0.34f, 0.10f, 0.82f), hud.PressShoveRight);
 
@@ -246,10 +328,36 @@ namespace AlpineShred
             return go;
         }
 
+        private void EnsureBoostButton()
+        {
+            if (transform.Find("BtnBoost") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeHoldButton(transform, "BtnBoost", "BOOST", font, new Vector2(1f, 0f), new Vector2(-54, 320), new Vector2(220, 72), new Color(0.95f, 0.55f, 0.08f, 0.86f), SetBoostHeld);
+        }
+
+        private void EnsureBoostLabel()
+        {
+            if (transform.Find("BoostMeterLabel") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeLabel(transform, "BoostMeterLabel", "BOOST", font, 22, new Vector2(1f, 1f), new Vector2(-36, -78), new Vector2(380, 28), new Color(1f, 0.86f, 0.2f), TextAnchor.MiddleRight);
+        }
+
+        private void EnsureFillButton()
+        {
+            if (!(Application.isEditor || Debug.isDebugBuild)) return;
+            if (transform.Find("BtnFillMeter") != null) return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            MakeClickButton(transform, "BtnFillMeter", "FILL", font, new Vector2(1f, 0f), new Vector2(-300, 240), new Vector2(145, 64), new Color(0.2f, 0.75f, 0.35f, 0.88f), PressFillMeter);
+        }
+
         private static Button MakeClickButton(Transform parent, string name, string label, Font font, Vector2 anchor, Vector2 offset, Vector2 dims, Color bg, UnityEngine.Events.UnityAction onClick)
         {
             GameObject go = MakePanel(parent, name, anchor, offset, dims, bg);
             Button btn = go.AddComponent<Button>();
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
             btn.onClick.AddListener(onClick);
             MakeLabel(go.transform, "Label", label, font, 26, new Vector2(0.5f, 0.5f), Vector2.zero, dims, Color.white, TextAnchor.MiddleCenter);
             return btn;

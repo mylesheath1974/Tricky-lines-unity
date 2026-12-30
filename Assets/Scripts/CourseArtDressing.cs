@@ -17,6 +17,33 @@ namespace AlpineShred
 
         public TrickyFireworksDirector Fireworks { get; private set; }
 
+        private Transform[] _pineChunks;
+        private Renderer[] _pineRenderers;
+        private float _nextCull;
+        private Transform _player;
+
+        private void Start()
+        {
+            if (Application.isPlaying) EnsureChunkedForest();
+        }
+
+        public void EnsureChunkedForest()
+        {
+            if (transform.Find("PineChunk_0") == null) Build();
+            CachePineChunks();
+        }
+
+        private void LateUpdate()
+        {
+            FrameTimingProbe.Begin(FrameTimingProbe.CourseArtDressing);
+            if (Time.unscaledTime >= _nextCull)
+            {
+                _nextCull = Time.unscaledTime + 0.2f;
+                CullPineChunks();
+            }
+            FrameTimingProbe.End(FrameTimingProbe.CourseArtDressing);
+        }
+
         public void Build()
         {
             ClearChildren();
@@ -78,47 +105,109 @@ namespace AlpineShred
             Mesh foliageMesh = BuildCone(7, 1f, 1f);
             Mesh snowMesh = BuildCone(7, 1f, 1f);
 
-            MeshAccum trunks = new MeshAccum();
-            MeshAccum foliageShade = new MeshAccum();
-            MeshAccum foliageSun = new MeshAccum();
-            MeshAccum snow = new MeshAccum();
+            const float chunkLength = 80f;
+            int chunkCount = Mathf.CeilToInt((slopeLength + 40f) / chunkLength);
+            MeshAccum[] trunks = new MeshAccum[chunkCount];
+            MeshAccum[] foliageShade = new MeshAccum[chunkCount];
+            MeshAccum[] foliageSun = new MeshAccum[chunkCount];
+            MeshAccum[] snow = new MeshAccum[chunkCount];
+            for (int c = 0; c < chunkCount; c++)
+            {
+                trunks[c] = new MeshAccum();
+                foliageShade[c] = new MeshAccum();
+                foliageSun[c] = new MeshAccum();
+                snow[c] = new MeshAccum();
+            }
 
             float berm = slopeWidth * 0.5f + 3.15f;
             int treeIndex = 0;
             for (float z = 6f; z < slopeLength + 24f; z += 8.5f)
             {
+                int chunk = Mathf.Clamp(Mathf.FloorToInt(z / chunkLength), 0, chunkCount - 1);
                 for (int side = -1; side <= 1; side += 2)
                 {
                     float wobble = Hash01(treeIndex * 17 + side * 9);
                     float px = side * (berm + wobble * 1.6f);
                     float pz = z + (Hash01(treeIndex * 31) - 0.5f) * 3.2f;
                     float scale = 0.95f + Hash01(treeIndex * 13 + 4) * 0.5f;
-                    MeshAccum front = (treeIndex % 2 == 0) ? foliageSun : foliageShade;
-                    AppendPine(trunks, front, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px, 0f, pz), scale, treeIndex);
+                    MeshAccum front = (treeIndex % 2 == 0) ? foliageSun[chunk] : foliageShade[chunk];
+                    AppendPine(trunks[chunk], front, snow[chunk], trunkMesh, foliageMesh, snowMesh, new Vector3(px, 0f, pz), scale, treeIndex);
 
                     if ((treeIndex % 2) == 0)
                     {
                         float px2 = side * (berm + 7.2f + Hash01(treeIndex * 7) * 2.4f);
                         float scale2 = 1.15f + Hash01(treeIndex * 19) * 0.65f;
-                        MeshAccum mid = (treeIndex % 4 == 0) ? foliageShade : foliageSun;
-                        AppendPine(trunks, mid, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px2, 0f, pz + 4.5f), scale2, treeIndex + 90);
+                        MeshAccum mid = (treeIndex % 4 == 0) ? foliageShade[chunk] : foliageSun[chunk];
+                        AppendPine(trunks[chunk], mid, snow[chunk], trunkMesh, foliageMesh, snowMesh, new Vector3(px2, 0f, pz + 4.5f), scale2, treeIndex + 90);
                     }
 
                     if ((treeIndex % 3) == 0)
                     {
                         float px3 = side * (berm + 13.5f + Hash01(treeIndex * 5) * 3f);
                         float scale3 = 1.35f + Hash01(treeIndex * 23) * 0.7f;
-                        AppendPine(trunks, foliageShade, snow, trunkMesh, foliageMesh, snowMesh, new Vector3(px3, 0f, pz + 2f), scale3, treeIndex + 140);
+                        AppendPine(trunks[chunk], foliageShade[chunk], snow[chunk], trunkMesh, foliageMesh, snowMesh, new Vector3(px3, 0f, pz + 2f), scale3, treeIndex + 140);
                     }
 
                     treeIndex++;
                 }
             }
 
-            CreateCombined("PineTrunks", trunks.ToMesh("PineTrunks"), trunkMat, true);
-            CreateCombined("PineFoliageShade", foliageShade.ToMesh("PineFoliageShade"), pineShade, true);
-            CreateCombined("PineFoliageSun", foliageSun.ToMesh("PineFoliageSun"), pineSun, true);
-            CreateCombined("PineSnowCaps", snow.ToMesh("PineSnowCaps"), snowCapMat, true);
+            for (int c = 0; c < chunkCount; c++)
+            {
+                GameObject chunkRoot = new GameObject("PineChunk_" + c);
+                chunkRoot.transform.SetParent(transform, false);
+                chunkRoot.isStatic = true;
+                CreateCombined(chunkRoot.transform, "PineTrunks", trunks[c].ToMesh("PineTrunks"), trunkMat, false);
+                CreateCombined(chunkRoot.transform, "PineFoliageShade", foliageShade[c].ToMesh("PineFoliageShade"), pineShade, false);
+                CreateCombined(chunkRoot.transform, "PineFoliageSun", foliageSun[c].ToMesh("PineFoliageSun"), pineSun, false);
+                CreateCombined(chunkRoot.transform, "PineSnowCaps", snow[c].ToMesh("PineSnowCaps"), snowCapMat, false);
+            }
+
+            CachePineChunks();
+        }
+
+        private void CachePineChunks()
+        {
+            int count = 0;
+            for (int i = 0; i < transform.childCount; i++)
+            {
+                if (transform.GetChild(i).name.StartsWith("PineChunk_")) count++;
+            }
+
+            _pineChunks = new Transform[count];
+            _pineRenderers = new Renderer[count * 4];
+            int w = 0;
+            int r = 0;
+            for (int i = 0; i < transform.childCount; i++)
+            {
+                Transform child = transform.GetChild(i);
+                if (!child.name.StartsWith("PineChunk_")) continue;
+                _pineChunks[w++] = child;
+                Renderer[] rends = child.GetComponentsInChildren<Renderer>(true);
+                for (int k = 0; k < rends.Length && r < _pineRenderers.Length; k++) _pineRenderers[r++] = rends[k];
+            }
+        }
+
+        private void CullPineChunks()
+        {
+            if (_pineChunks == null) return;
+            if (_player == null)
+            {
+                SnowboardController player = FindObjectOfType<SnowboardController>();
+                if (player != null) _player = player.transform;
+            }
+            if (_player == null) return;
+
+            float pz = _player.position.z;
+            for (int i = 0; i < _pineChunks.Length; i++)
+            {
+                Transform chunk = _pineChunks[i];
+                if (chunk == null) continue;
+                float chunkZ = i * 80f + 40f;
+                float dz = chunkZ - pz;
+                bool visible = dz > -50f && dz < 140f;
+                if (chunk.gameObject.activeSelf != visible) chunk.gameObject.SetActive(visible);
+            }
         }
 
         private static void AppendPine(
@@ -388,13 +477,16 @@ namespace AlpineShred
             for (int i = 0; i < kickerZ.Length; i++)
             {
                 Material glow = (i % 2 == 0) ? orangeGlow : cyanGlow;
+                int size = AlpineDaylight.KickerSize[i];
+                float length = 12f + size * 3.2f;
+                float height = 2.4f + size * 1.15f;
                 GameObject strip = CreateDecorCube(
                     transform,
                     $"KickerLipStrip_{i + 1}",
-                    new Vector3(kickerX[i], 3.82f, kickerZ[i] + 6.55f),
-                    new Vector3(11.6f, 0.22f, 0.55f),
+                    new Vector3(kickerX[i], height + 0.2f, kickerZ[i] + length * 0.46f),
+                    new Vector3(12.4f + size, 0.22f, 0.55f),
                     glow);
-                strip.transform.rotation = Quaternion.Euler(-20f, 0f, 0f);
+                strip.transform.rotation = Quaternion.Euler(-(16f + size * 3f), 0f, 0f);
             }
         }
 
@@ -443,10 +535,15 @@ namespace AlpineShred
 
         private void CreateCombined(string name, Mesh mesh, Material mat, bool castShadows)
         {
+            CreateCombined(transform, name, mesh, mat, castShadows);
+        }
+
+        private void CreateCombined(Transform parent, string name, Mesh mesh, Material mat, bool castShadows)
+        {
             if (mesh == null || mesh.vertexCount == 0) return;
 
             GameObject go = new GameObject(name);
-            go.transform.SetParent(transform, false);
+            go.transform.SetParent(parent, false);
             go.isStatic = true;
             MeshFilter filter = go.AddComponent<MeshFilter>();
             filter.sharedMesh = mesh;
@@ -469,8 +566,7 @@ namespace AlpineShred
         private static void DestroySafe(GameObject go)
         {
             if (go == null) return;
-            if (Application.isPlaying) Destroy(go);
-            else DestroyImmediate(go);
+            DestroyImmediate(go);
         }
 
         private static void DestroyCollider(GameObject go)

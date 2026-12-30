@@ -1,141 +1,380 @@
 using System;
-using System.Collections;
 using UnityEngine;
 
 namespace AlpineShred
 {
     /// <summary>
-    /// SSX Tricky segmented T-R-I-C-K-Y meter & 0.35x slow-motion Uber Trick system
-    /// with dynamic swing-around camera orbit and post-landing infinite boost aura.
+    /// Adrenaline/boost meter, 20-second Uber window, and TRICKY letters.
+    /// Letters light only after a landed Uber. Six letters grant infinite boost.
     /// </summary>
     public class UberTrickSystem : MonoBehaviour
     {
-        [Header("Tricky Meter")]
-        [Range(0f, 100f)] public float trickyMeter = 0f;
-        public float maxTrickyMeter = 100f;
-        public int totalSegments = 6; // T-R-I-C-K-Y
-
-        [Header("Uber Trick Settings")]
-        public float uberSlowMoScale = 0.35f;
-        public float uberDurationRealtime = 1.65f;
-        public float infiniteBoostDuration = 8f;
-        public int uberTrickPoints = 5000;
+        [Header("Tuning")]
+        public TrickTuning tuning;
 
         [Header("Camera Reference")]
         public UberCameraRig cameraRig;
 
-        public bool IsUberReady => trickyMeter >= maxTrickyMeter && !_isUberActive;
-        public bool IsUberActive => _isUberActive;
-        public bool HasInfiniteBoost => _infiniteBoostTimer > 0f;
-        public int FilledSegments => Mathf.FloorToInt((trickyMeter / maxTrickyMeter) * totalSegments);
-        public float MeterNormalized => Mathf.Clamp01(trickyMeter / maxTrickyMeter);
+        public float Meter => _meter;
+        public float PendingMeter => _pendingMeter;
+        public float MeterNormalized => Mathf.Clamp01(_meter / MaxMeter);
+        public float PendingNormalized => Mathf.Clamp01((_meter + _pendingMeter) / MaxMeter);
+        public int FilledSegments => _letters;
+        public int TrickyLetters => _letters;
+        public bool IsUberReady => (_uberWindow > 0f || HasInfiniteBoost) && !_uberActive;
+        public bool IsUberActive => _uberActive;
+        public bool HasInfiniteBoost => _letters >= 6;
+        public float UberWindowRemaining => _uberWindow;
+        public float UberWindowNormalized => tuningOrDefault.uberWindowSeconds <= 0.01f
+            ? 0f
+            : Mathf.Clamp01(_uberWindow / tuningOrDefault.uberWindowSeconds);
+        public string ActiveUberName => _uberName;
+        public float UberPoseT => _uberPoseT;
+        public int ActiveUberIndex => _uberIndexActive;
+        public TrickTuning tuningOrDefault => tuning != null ? tuning : TrickTuning.RuntimeDefault;
 
         public event Action<string> OnUberStarted;
         public event Action<string, int> OnUberCompleted;
+        public event Action OnUberReady;
+        public event Action<string> OnSandboxHint;
+        public event Action OnBoostStarted;
+
+        public float MeterFlash => _meterFlash;
+        public bool SandboxToolsEnabled => Application.isEditor || Debug.isDebugBuild;
 
         private static readonly string[] UberTrickNames =
         {
-            "SUPERMAN BOARD-SLAP",
-            "TRICKY HELICOPTER 900",
-            "METEOR TAIL-WHIP",
-            "ALPINE SKY-WALKER"
+            "BOARD SPIN",
+            "SUPERMAN",
+            "HANDSTAND SPIN"
         };
 
         private SnowboardController _controller;
-        private bool _isUberActive;
-        private float _infiniteBoostTimer;
+        private float _meter;
+        private float _pendingMeter;
+        private float _uberWindow;
+        private bool _uberActive;
+        private int _letters;
         private int _uberIndex;
+        private int _uberIndexActive;
+        private string _uberName = "";
+        private float _uberPoseT;
+        private float _uberElapsed;
+        private float _comboMul = 1f;
+        private float _comboTimer;
+        private string _lastTrickKey = "";
+        private float _sinceLandedTrick = 99f;
+        private float _boostBlend;
+        private bool _readyAnnounced;
+        private float _meterFlash;
+        private bool _boostHeldLast;
+        private bool _fillKeyHeld;
+        private bool _boostAnnounced;
+
+        private float MaxMeter => Mathf.Max(1f, tuningOrDefault.meterMax);
 
         private void Awake()
         {
             _controller = GetComponent<SnowboardController>();
+            if (tuning == null) tuning = TrickTuning.RuntimeDefault;
+            ApplySandboxStartMeter();
         }
 
         private void Update()
         {
-            if (_infiniteBoostTimer > 0f)
+            TrickTuning t = tuningOrDefault;
+            float dt = Time.deltaTime;
+
+            if (_meterFlash > 0f) _meterFlash -= dt;
+            HandleSandboxFillKey();
+            HandleBoostDeniedFeedback();
+
+            if (_comboTimer > 0f)
             {
-                _infiniteBoostTimer -= Time.deltaTime;
+                _comboTimer -= dt;
+                if (_comboTimer <= 0f) _comboMul = 1f;
+            }
+
+            if (_uberWindow > 0f && !HasInfiniteBoost)
+            {
+                _uberWindow -= dt;
+                if (_uberWindow < 0f) _uberWindow = 0f;
+            }
+
+            _sinceLandedTrick += dt;
+            if (!HasInfiniteBoost && _sinceLandedTrick > t.decayDelay && _meter > 0f && !_uberActive)
+            {
+                _meter = Mathf.Max(0f, _meter - t.decayPerSecond * dt);
+            }
+
+            if (_uberActive)
+            {
+                _uberElapsed += dt;
+                float duration = Mathf.Max(0.35f, t.uberGravitySeconds);
+                _uberPoseT = Mathf.Clamp01(_uberElapsed / duration);
+                // A missed landing must not leave Uber, low gravity, or slow-mo running.
+                if (_uberElapsed >= 4f)
+                {
+                    FailUber();
+                    TrickyTime.RestoreGameplay();
+                }
+            }
+
+            bool wantBoost = _controller != null && _controller.WantsBoost;
+            bool canBoost = HasInfiniteBoost || _meter >= t.boostMinMeter;
+            float targetBlend = wantBoost && canBoost && _controller != null && !_controller.IsAirborne ? 1f : 0f;
+            float ease = Mathf.Max(0.05f, t.boostEaseSeconds);
+            _boostBlend = Mathf.MoveTowards(_boostBlend, targetBlend, dt / ease);
+
+            if (_boostBlend > 0.01f && !HasInfiniteBoost)
+            {
+                _meter = Mathf.Max(0f, _meter - t.boostDrainPerSecond * _boostBlend * dt);
+            }
+
+            if (_boostBlend > 0.2f && !_boostAnnounced)
+            {
+                _boostAnnounced = true;
+                OnBoostStarted?.Invoke();
+            }
+            else if (_boostBlend < 0.05f)
+            {
+                _boostAnnounced = false;
+            }
+
+            if (_meter >= MaxMeter - 0.01f && !_readyAnnounced)
+            {
+                _uberWindow = t.uberWindowSeconds;
+                _readyAnnounced = true;
+                OnUberReady?.Invoke();
+            }
+            else if (_meter < MaxMeter - 0.5f)
+            {
+                _readyAnnounced = false;
+            }
+        }
+
+        public void SetPendingMeter(float pending)
+        {
+            _pendingMeter = Mathf.Max(0f, pending);
+        }
+
+        public float BoostBlend => _boostBlend;
+
+        public float CurrentBoostMultiplier()
+        {
+            if (_boostBlend <= 0.001f && !HasInfiniteBoost) return 1f;
+            float mul = BoostMultiplierForMeter();
+            if (HasInfiniteBoost && _controller != null && _controller.WantsBoost) mul = Mathf.Max(mul, tuningOrDefault.boostRedMul);
+            return Mathf.Lerp(1f, mul, HasInfiniteBoost && _controller != null && _controller.WantsBoost ? 1f : _boostBlend);
+        }
+
+        public float BoostMultiplierForMeter()
+        {
+            TrickTuning t = tuningOrDefault;
+            if (HasInfiniteBoost || _meter >= 70f) return t.boostRedMul;
+            if (_meter >= 40f) return t.boostOrangeMul;
+            if (_meter > 0.05f) return t.boostYellowMul;
+            return 1f;
+        }
+
+        public void AddMeter(float amount)
+        {
+            if (HasInfiniteBoost) return;
+            _meter = Mathf.Clamp(_meter + amount, 0f, MaxMeter);
+            if (_meter >= MaxMeter - 0.01f)
+            {
+                _uberWindow = tuningOrDefault.uberWindowSeconds;
             }
         }
 
         public void AddTrickyCharge(float amount)
         {
-            if (_isUberActive) return;
-            trickyMeter = Mathf.Clamp(trickyMeter + amount, 0f, maxTrickyMeter);
+            AddMeter(amount);
+        }
+
+        public float AwardLandedTrick(string trickKey, float basePoints, bool clean)
+        {
+            TrickTuning t = tuningOrDefault;
+            float points = Mathf.Max(0f, basePoints);
+            if (!string.IsNullOrEmpty(_lastTrickKey) && _lastTrickKey == trickKey)
+            {
+                points *= t.repeatScale;
+            }
+
+            if (_comboTimer > 0f) _comboMul = Mathf.Min(t.comboMax, _comboMul + t.comboStep);
+            else _comboMul = 1f;
+            _comboTimer = t.comboWindow;
+            _lastTrickKey = trickKey ?? "";
+            _sinceLandedTrick = 0f;
+            _pendingMeter = 0f;
+
+            float awarded = points * _comboMul * (clean ? 1f : 0.5f);
+            AddMeter(awarded);
+            return awarded;
+        }
+
+        public void NotifyWipeout()
+        {
+            TrickTuning t = tuningOrDefault;
+            _pendingMeter = 0f;
+            _comboMul = 1f;
+            _comboTimer = 0f;
+            _lastTrickKey = "";
+            if (!HasInfiniteBoost)
+            {
+                _meter = Mathf.Max(0f, _meter - t.wipeoutMeterLoss);
+            }
+            else
+            {
+                _letters = 0;
+            }
+
+            if (_uberActive)
+            {
+                FailUber();
+            }
         }
 
         public bool TryTriggerUberTrick()
         {
-            if (!IsUberReady) return false;
-            StartCoroutine(UberTrickRoutine());
+            if (_controller == null) _controller = GetComponent<SnowboardController>();
+            if (!IsUberReady)
+            {
+                FlashMeter();
+                OnSandboxHint?.Invoke("Fill the meter to unlock UBER");
+                return false;
+            }
+            if (_controller == null) return false;
+            if (!_controller.IsAirborne)
+            {
+                // Ground press during the window pops a jump, then the Uber starts.
+                _controller.ExecuteJump(1.2f);
+            }
+
+            _uberActive = true;
+            _uberElapsed = 0f;
+            _uberPoseT = 0f;
+            _uberIndexActive = _uberIndex % UberTrickNames.Length;
+            _uberIndex++;
+            _uberName = UberTrickNames[_uberIndexActive];
+            _controller.BeginUberAir(tuningOrDefault.uberGravityScale, tuningOrDefault.uberGravitySeconds);
+            OnUberStarted?.Invoke(_uberName);
             return true;
         }
 
-        private IEnumerator UberTrickRoutine()
+        public void NotifyUberLanded(bool clean)
         {
-            _isUberActive = true;
-            trickyMeter = 0f;
-
-            string trickName = UberTrickNames[_uberIndex % UberTrickNames.Length];
-            _uberIndex++;
-
-            // Pop rider high into the air if triggered on snow
-            if (_controller != null && _controller.IsGrounded)
+            if (!_uberActive) return;
+            if (!clean)
             {
-                _controller.ExecuteJump(1.35f);
+                FailUber();
+                return;
             }
 
-            OnUberStarted?.Invoke(trickName);
-
-            // Enter 0.35x dramatic slow-mo + swing-around camera zoom
-            Time.timeScale = uberSlowMoScale;
-            Time.fixedDeltaTime = 0.02f * Time.timeScale;
-
-            if (cameraRig != null)
+            _uberActive = false;
+            _uberPoseT = 0f;
+            if (_letters < 6) _letters++;
+            AddMeter(tuningOrDefault.uberMeterPoints);
+            if (_meter >= MaxMeter - 0.01f || HasInfiniteBoost)
             {
-                cameraRig.SetUberOrbitMode(true);
+                _uberWindow = tuningOrDefault.uberWindowSeconds;
             }
-
-            float elapsed = 0f;
-            Transform vis = _controller != null ? _controller.riderVisualRoot : null;
-            bool animatorDriven = vis != null && vis.GetComponentInChildren<JettAnimatorBridge>() != null;
-
-            while (elapsed < uberDurationRealtime)
-            {
-                elapsed += Time.unscaledDeltaTime;
-                if (vis != null && !animatorDriven)
-                {
-                    // Dramatic stylized 720 board-whip spin during slow-mo
-                    vis.Rotate(Vector3.up, 440f * Time.unscaledDeltaTime, Space.Self);
-                    vis.Rotate(Vector3.forward, 220f * Time.unscaledDeltaTime, Space.Self);
-                }
-                yield return null;
-            }
-
-            // Restore normal time & camera
-            Time.timeScale = 1f;
-            Time.fixedDeltaTime = 0.02f;
-
-            if (vis != null) vis.localRotation = Quaternion.identity;
-            if (cameraRig != null) cameraRig.SetUberOrbitMode(false);
-
-            _infiniteBoostTimer = infiniteBoostDuration;
-            _isUberActive = false;
-
-            if (_controller != null)
-            {
-                _controller.AwardTrick($"UBER: {trickName}", uberTrickPoints, 0f);
-            }
-
-            OnUberCompleted?.Invoke(trickName, uberTrickPoints);
+            if (_controller != null) _controller.EndUberAir(true);
+            TrickyTime.RestoreGameplay();
+            OnUberCompleted?.Invoke(_uberName, _letters);
         }
 
-        private void OnDestroy()
+        public void FailUber()
         {
-            // Safety reset in case scene reloads mid-Uber
-            Time.timeScale = 1f;
-            Time.fixedDeltaTime = 0.02f;
+            if (!_uberActive) return;
+            _uberActive = false;
+            _uberPoseT = 0f;
+            _uberWindow = 0f;
+            if (_controller != null) _controller.EndUberAir(false);
+            TrickyTime.RestoreGameplay();
+        }
+
+        public void ResetActiveUberForRespawn()
+        {
+            if (_uberActive)
+            {
+                _uberActive = false;
+                _uberPoseT = 0f;
+                if (_controller != null) _controller.EndUberAir(false);
+            }
+            TrickyTime.RestoreGameplay();
+        }
+
+        public void FillMeterForSandbox()
+        {
+            if (!SandboxToolsEnabled) return;
+            _meter = MaxMeter;
+            _uberWindow = tuningOrDefault.uberWindowSeconds;
+            _readyAnnounced = true;
+            OnUberReady?.Invoke();
+            OnSandboxHint?.Invoke("UBER READY");
+        }
+
+        public void ResetRun()
+        {
+            ApplySandboxStartMeter();
+            _pendingMeter = 0f;
+            _uberWindow = 0f;
+            _uberActive = false;
+            _letters = 0;
+            _comboMul = 1f;
+            _lastTrickKey = "";
+            _readyAnnounced = false;
+            _meterFlash = 0f;
+        }
+
+        private void ApplySandboxStartMeter()
+        {
+            _meter = Mathf.Clamp(tuningOrDefault.sandboxStartMeter, 0f, MaxMeter);
+            if (_meter >= MaxMeter - 0.01f)
+            {
+                _uberWindow = tuningOrDefault.uberWindowSeconds;
+                _readyAnnounced = true;
+            }
+        }
+
+        private void FlashMeter()
+        {
+            _meterFlash = 0.7f;
+        }
+
+        private void HandleBoostDeniedFeedback()
+        {
+            bool held = _controller != null && _controller.WantsBoost;
+            bool pressed = held && !_boostHeldLast;
+            _boostHeldLast = held;
+            if (!pressed) return;
+            if (HasInfiniteBoost || _meter >= tuningOrDefault.boostMinMeter) return;
+            FlashMeter();
+            OnSandboxHint?.Invoke("Land tricks to fill BOOST");
+        }
+
+        private void HandleSandboxFillKey()
+        {
+            if (!SandboxToolsEnabled) return;
+            bool down = FillKeyPressed();
+            if (down && !_fillKeyHeld) FillMeterForSandbox();
+            _fillKeyHeld = down;
+        }
+
+        private static bool FillKeyPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            if (UnityEngine.InputSystem.Keyboard.current != null &&
+                UnityEngine.InputSystem.Keyboard.current.uKey.isPressed)
+            {
+                return true;
+            }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (Input.GetKey(KeyCode.U)) return true;
+#endif
+            return false;
         }
     }
 }
