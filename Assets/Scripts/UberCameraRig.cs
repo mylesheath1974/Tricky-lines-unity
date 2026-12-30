@@ -120,6 +120,16 @@ namespace AlpineShred
                     // Stay close and look at the rider so a spin stays centered.
                     desiredPos = target.position + new Vector3(0f, 1.8f, -4.6f) + _juiceOffset * 0.35f;
                 }
+                // Keep camera smoothly inside the Ice Cave ceiling and above the sculpted snow floor
+                float camFloorY = MountainCourse.SampleHeight(desiredPos.x, desiredPos.z);
+                if (MountainCourse.IsInsideIceCave(desiredPos.x, desiredPos.z, out float cFloor, out float cCeil))
+                {
+                    desiredPos.y = Mathf.Clamp(desiredPos.y, cFloor + 1.35f, cCeil - 2.1f);
+                }
+                else
+                {
+                    desiredPos.y = Mathf.Max(desiredPos.y, camFloorY + 1.25f);
+                }
                 if (!_hasSnapped)
                 {
                     transform.position = desiredPos;
@@ -137,7 +147,10 @@ namespace AlpineShred
                         Time.deltaTime);
                 }
 
-                Vector3 lookPoint = airborne ? follow + Vector3.up * 0.85f : follow + lookAheadOffset;
+                Vector3 aheadPos = follow + lookAheadOffset;
+                float aheadSnowY = MountainCourse.SampleHeight(aheadPos.x, aheadPos.z);
+                aheadPos.y = Mathf.Min(aheadPos.y, aheadSnowY + 2.4f);
+                Vector3 lookPoint = airborne ? follow + Vector3.up * 0.85f : aheadPos;
                 if (ragdoll != null && ragdoll.PoseLocked) { lookPoint = follow + Vector3.up * 0.4f; _crashLook = 1f; }
                 else if (_crashLook > 0f)
                 {

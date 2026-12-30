@@ -4,16 +4,17 @@ using UnityEngine;
 namespace AlpineShred
 {
     /// <summary>
-    /// Procedural alpine course art: layered snow-laden pine forests, multi-ridge granite & snow
-    /// alpine peaks, rocky course-edge outcrops & snowbanks, safety netting, slalom flags,
-    /// high-contrast start/finish gates, sponsor banners, kicker lip strips, and fireworks.
+    /// Procedural alpine course art for the full 2,050m continuous downhill mountain:
+    /// Zone 1 Glacier Summit blue-ice walls, Zone 2 layered pine forest & glowing Ice Cave shortcut,
+    /// Zone 3 Halfpipe Canyon deck banners & rim markers, Zone 4 overhead Ski-Lift & Alpine Ski Village
+    /// timber chalets with warm glowing windows, multi-ridge distant alpine peaks, and fireworks.
     /// </summary>
     public class CourseArtDressing : MonoBehaviour
     {
-        public float slopeLength = 1200f;
+        public float slopeLength = MountainCourse.CourseLength;
         public float slopeWidth = 48f;
-        public float pineCullBehind = 38f;
-        public float pineCullAhead = 280f;
+        public float pineCullBehind = 50f;
+        public float pineCullAhead = 320f;
 
         public TrickyFireworksDirector Fireworks { get; private set; }
 
@@ -46,6 +47,7 @@ namespace AlpineShred
         {
             ClearChildren();
             HidePrototypePines();
+            slopeLength = MountainCourse.CourseLength;
 
             Material pineShade = CreateLitMat("AlpinePineShadeMat", AlpineDaylight.PineShadow, 0.78f, 0.0f);
             Material pineSun = CreateLitMat("AlpinePineSunMat", AlpineDaylight.PineSun, 0.72f, 0.0f);
@@ -53,8 +55,14 @@ namespace AlpineShred
             Material trunkMat = CreateLitMat("AlpineTrunkMat", new Color(0.27f, 0.17f, 0.10f), 0.84f, 0.0f);
             Material rockDark = CreateLitMat("AlpinePeakRockDarkMat", AlpineDaylight.GraniteDark, 0.82f, 0.04f);
             Material rockLight = CreateLitMat("AlpinePeakRockLightMat", AlpineDaylight.GraniteLight, 0.76f, 0.05f);
+            Material glacierIce = CreateEmissiveMat("GlacierBlueIceMat", AlpineDaylight.GlacierIce, 0.35f);
+            Material glacierDeep = CreateEmissiveMat("GlacierDeepIceMat", AlpineDaylight.GlacierDeep, 0.22f);
+            Material caveGlowIce = CreateEmissiveMat("IceCaveInteriorGlowMat", new Color(0.22f, 0.78f, 1.0f), 0.85f);
             Material metalMat = CreateLitMat("AlpineGateMetalMat", new Color(0.14f, 0.18f, 0.26f), 0.34f, 0.68f);
             Material woodMat = CreateLitMat("SlalomWoodMat", new Color(0.42f, 0.26f, 0.14f), 0.80f, 0.0f);
+            Material chaletWood = CreateLitMat("ChaletWoodMat", AlpineDaylight.ChaletWood, 0.76f, 0.0f);
+            Material chaletRoof = CreateLitMat("ChaletRoofMat", AlpineDaylight.ChaletRoof, 0.72f, 0.05f);
+            Material chaletWindow = CreateEmissiveMat("ChaletWarmWindowMat", AlpineDaylight.ChaletWindowWarm, 1.85f);
             Material cyanGlow = CreateEmissiveMat("DressingCyanNeon", AlpineDaylight.LineCyan, 1.9f);
             Material magentaGlow = CreateEmissiveMat("DressingMagentaNeon", new Color(0.98f, 0.24f, 0.66f), 1.8f);
             Material orangeGlow = CreateEmissiveMat("DressingOrangeNeon", AlpineDaylight.LineOrange, 1.85f);
@@ -74,6 +82,11 @@ namespace AlpineShred
 
             BuildPineForest(pineShade, pineSun, snowCapMat, trunkMat);
             BuildDistantMountains(rockDark, rockLight, snowCapMat);
+            BuildGlacierSummitWalls(glacierIce, glacierDeep, snowCapMat);
+            BuildIceCaveShortcut(glacierIce, glacierDeep, caveGlowIce, snowCapMat, metalMat, cyanGlow);
+            BuildHalfpipeCanyonDressing(bannerFrame, cyanGlow, orangeGlow, rockDark);
+            BuildSkiLiftLine(metalMat, orangeGlow, cyanGlow);
+            BuildSkiVillage(chaletWood, chaletRoof, chaletWindow, rockDark, snowCapMat, woodMat, goldGlow);
             BuildEdgeRocksAndSnowbanks(rockDark, rockLight, snowCapMat);
             BuildSafetyNettingAndSlalom(woodMat, netOrange, netCyan, flagOrange, flagCyan);
             EnhanceStartFinishGates(metalMat, cyanGlow, orangeGlow, goldGlow);
@@ -87,21 +100,428 @@ namespace AlpineShred
         {
             VerticalSliceSlope slope = FindObjectOfType<VerticalSliceSlope>();
             if (slope == null) return;
-
             Transform root = slope.transform;
             for (int i = root.childCount - 1; i >= 0; i--)
             {
                 Transform child = root.GetChild(i);
-                if (child.name == "AlpinePine")
+                if (child.name == "AlpinePine") DestroySafe(child.gameObject);
+            }
+        }
+
+        // ============================================================ ZONE 1: GLACIER SUMMIT WALLS
+        private void BuildGlacierSummitWalls(Material glacierIce, Material glacierDeep, Material snowCapMat)
+        {
+            Mesh spireHex = BuildTaperedCylinder(6, 1.0f, 0.14f, 1.0f);
+            Mesh spirePent = BuildTaperedCylinder(5, 1.0f, 0.18f, 1.0f);
+            Mesh snowDrift = BuildTaperedCylinder(7, 1.25f, 0.55f, 1.0f);
+            MeshAccum brightIce = new MeshAccum();
+            MeshAccum deepIce = new MeshAccum();
+            MeshAccum drifts = new MeshAccum();
+
+            int seed = 19001;
+            for (int i = 0; i < 26; i++)
+            {
+                float z = 10f + i * 17.2f;
+                MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+                for (int side = -1; side <= 1; side += 2)
                 {
-                    DestroySafe(child.gameObject);
+                    float r1 = Hash01(seed++);
+                    float r2 = Hash01(seed++);
+                    float r3 = Hash01(seed++);
+                    float x = (side < 0 ? minX : maxX) + side * (6.2f + r1 * 11.5f);
+                    float y = MountainCourse.SampleHeight(x, z);
+                    float h = Mathf.Lerp(9.0f, 22.0f, r2);
+                    float rad = Mathf.Lerp(3.2f, 6.4f, r1);
+                    Quaternion rot = Quaternion.Euler((r1 - 0.5f) * 14f, r2 * 360f, -side * (10f + r3 * 14f));
+                    Mesh m = (i % 2 == 0) ? spireHex : spirePent;
+                    MeshAccum bucket = ((i + (side > 0 ? 1 : 0)) % 2 == 0) ? brightIce : deepIce;
+                    bucket.AddMesh(m, Matrix4x4.TRS(new Vector3(x, y - 2.6f, z), rot, new Vector3(rad, h, rad * Mathf.Lerp(0.85f, 1.3f, r3))));
+
+                    // Secondary jagged crystal shard clustered beside main serac
+                    float sx = x + side * (2.4f + r3 * 3.0f);
+                    float sy = MountainCourse.SampleHeight(sx, z + 3.5f);
+                    float sh = h * Mathf.Lerp(0.55f, 0.82f, r1);
+                    MeshAccum bucket2 = (bucket == brightIce) ? deepIce : brightIce;
+                    bucket2.AddMesh(spirePent, Matrix4x4.TRS(new Vector3(sx, sy - 2.2f, z + 3.5f),
+                        Quaternion.Euler((r3 - 0.5f) * 18f, r1 * 360f, -side * (14f + r2 * 16f)),
+                        new Vector3(rad * 0.72f, sh, rad * 0.78f)));
+
+                    // Grounded wind-carved snow drift hugging the base of the glacier wall
+                    drifts.AddMesh(snowDrift, Matrix4x4.TRS(new Vector3(x - side * 1.4f, y - 1.2f, z), Quaternion.Euler(0f, r3 * 180f, 0f),
+                        new Vector3(rad * 1.15f, 2.8f + r1 * 2.0f, rad * 1.25f)));
+                }
+            }
+
+            CreateCombined("GlacierWallsBright", brightIce.ToMesh("GlacierWallsBright"), glacierIce, true);
+            CreateCombined("GlacierWallsDeep", deepIce.ToMesh("GlacierWallsDeep"), glacierDeep, true);
+            CreateCombined("GlacierWallSnowDrifts", drifts.ToMesh("GlacierWallSnowDrifts"), snowCapMat, false);
+        }
+
+        // ============================================================ ZONE 2: GLOWING ICE CAVE SHORTCUT
+        private void BuildIceCaveShortcut(
+            Material glacierIce, Material glacierDeep, Material caveGlowIce,
+            Material snowCapMat, Material metalMat, Material cyanGlow)
+        {
+            const float zStart = MountainCourse.CaveEntryZ;
+            const float zEnd = MountainCourse.CaveExitZ;
+            const float cx = MountainCourse.CaveCenterX;
+            const float hw = MountainCourse.CaveHalfWidth;
+            const float ceilH = MountainCourse.CaveCeilingHeight;
+
+            const int zSlices = 24;
+            const int arcSteps = 12;
+
+            var innerV = new List<Vector3>(); var innerN = new List<Vector3>(); var innerT = new List<int>();
+            var outerV = new List<Vector3>(); var outerN = new List<Vector3>(); var outerT = new List<int>();
+            var snowV = new List<Vector3>(); var snowN = new List<Vector3>(); var snowT = new List<int>();
+
+            Vector3[,] innerGrid = new Vector3[zSlices + 1, arcSteps + 1];
+            Vector3[,] outerGrid = new Vector3[zSlices + 1, arcSteps + 1];
+
+            for (int iz = 0; iz <= zSlices; iz++)
+            {
+                float tz = iz / (float)zSlices;
+                float z = Mathf.Lerp(zStart, zEnd, tz);
+                float baseFloorY = MountainCourse.SampleHeight(cx, z);
+
+                for (int ia = 0; ia <= arcSteps; ia++)
+                {
+                    float u = ia / (float)arcSteps; // 0 = left base .. 0.5 = crown .. 1 = right base
+                    float angle = Mathf.PI * (1f - u); // PI .. 0
+                    float cosA = Mathf.Cos(angle);
+                    float sinA = Mathf.Sin(angle);
+
+                    float jitter = (Hash01(7700 + iz * 37 + ia * 13) - 0.5f) * 1.15f;
+                    float ix = cx + cosA * (hw + 1.1f + jitter * 0.45f);
+                    float iy = baseFloorY + sinA * (ceilH + jitter * 0.55f) - (ia == 0 || ia == arcSteps ? 2.2f : 0f);
+                    innerGrid[iz, ia] = new Vector3(ix, iy, z);
+
+                    // Thick sculpted glacier-rock roof & exterior ridge
+                    float thickness = 3.8f + Hash01(8800 + iz * 29 + ia * 17) * 3.4f;
+                    float ox = cx + cosA * (hw + thickness + 1.4f);
+                    float oy = baseFloorY + sinA * (ceilH + thickness * 1.15f) - (ia == 0 || ia == arcSteps ? 3.5f : 0f);
+                    outerGrid[iz, ia] = new Vector3(ox, oy, z);
+                }
+            }
+
+            for (int iz = 0; iz < zSlices; iz++)
+            {
+                for (int ia = 0; ia < arcSteps; ia++)
+                {
+                    // Inner glowing ice tunnel walls (winding inward so rider sees them from inside!)
+                    AddFlatTri(innerV, innerN, innerT, innerGrid[iz, ia], innerGrid[iz, ia + 1], innerGrid[iz + 1, ia]);
+                    AddFlatTri(innerV, innerN, innerT, innerGrid[iz, ia + 1], innerGrid[iz + 1, ia + 1], innerGrid[iz + 1, ia]);
+
+                    // Outer glacier crust & snow-draped cave roof
+                    bool isRoof = ia >= 3 && ia <= arcSteps - 4;
+                    var tv = isRoof ? snowV : outerV;
+                    var tn = isRoof ? snowN : outerN;
+                    var tt = isRoof ? snowT : outerT;
+                    AddFlatTri(tv, tn, tt, outerGrid[iz, ia], outerGrid[iz + 1, ia], outerGrid[iz, ia + 1]);
+                    AddFlatTri(tv, tn, tt, outerGrid[iz, ia + 1], outerGrid[iz + 1, ia], outerGrid[iz + 1, ia + 1]);
+                }
+            }
+
+            // Close entrance & exit arch faces so the cave shell looks thick & solid from outside
+            for (int ia = 0; ia < arcSteps; ia++)
+            {
+                AddFlatTri(outerV, outerN, outerT, innerGrid[0, ia], outerGrid[0, ia], innerGrid[0, ia + 1]);
+                AddFlatTri(outerV, outerN, outerT, outerGrid[0, ia], outerGrid[0, ia + 1], innerGrid[0, ia + 1]);
+                AddFlatTri(outerV, outerN, outerT, innerGrid[zSlices, ia], innerGrid[zSlices, ia + 1], outerGrid[zSlices, ia]);
+                AddFlatTri(outerV, outerN, outerT, outerGrid[zSlices, ia], innerGrid[zSlices, ia + 1], outerGrid[zSlices, ia + 1]);
+            }
+
+            GameObject caveRoot = new GameObject("IceCaveShortcut");
+            caveRoot.transform.SetParent(transform, false);
+            CreateCombined(caveRoot.transform, "IceCaveInteriorWalls", MakeFacetMesh("IceCaveInteriorWalls", innerV, innerN, innerT), caveGlowIce, false);
+            CreateCombined(caveRoot.transform, "IceCaveExteriorShell", MakeFacetMesh("IceCaveExteriorShell", outerV, outerN, outerT), glacierDeep, true);
+            CreateCombined(caveRoot.transform, "IceCaveSnowRoof", MakeFacetMesh("IceCaveSnowRoof", snowV, snowN, snowT), snowCapMat, false);
+
+            // Hanging crystalline icicles along entrance mouth, interior ceiling ribs, and exit mouth
+            Mesh icicleMesh = BuildTaperedCylinder(5, 0.02f, 0.32f, 2.2f);
+            MeshAccum icicles = new MeshAccum();
+            int iSeed = 51200;
+            for (int r = 0; r <= 12; r++)
+            {
+                float z = Mathf.Lerp(zStart + 1f, zEnd - 1f, r / 12f);
+                float floorY = MountainCourse.SampleHeight(cx, z);
+                int count = (r == 0 || r == 12) ? 9 : 4;
+                for (int k = 0; k < count; k++)
+                {
+                    float frac = (k + 0.5f) / count;
+                    float angle = Mathf.Lerp(0.22f * Mathf.PI, 0.78f * Mathf.PI, frac);
+                    float ix = cx + Mathf.Cos(angle) * (hw + 0.4f);
+                    float iy = floorY + Mathf.Sin(angle) * (ceilH - 0.1f);
+                    float len = Mathf.Lerp(0.65f, 1.55f, Hash01(iSeed++));
+                    icicles.AddMesh(icicleMesh, Matrix4x4.TRS(new Vector3(ix, iy - len * 2.0f, z), Quaternion.identity, new Vector3(0.9f, len, 0.9f)));
+                }
+            }
+            CreateCombined(caveRoot.transform, "IceCaveIcicles", icicles.ToMesh("IceCaveIcicles"), glacierIce, false);
+
+            // Glowing glacial crystal clusters along the lower interior tunnel walls for dramatic depth perspective
+            Mesh crystalSpire = BuildTaperedCylinder(5, 0.55f, 0.08f, 3.2f);
+            MeshAccum wallCrystals = new MeshAccum();
+            for (int r = 1; r <= 10; r++)
+            {
+                float z = Mathf.Lerp(zStart + 14f, zEnd - 14f, r / 11f);
+                float floorY = MountainCourse.SampleHeight(cx, z);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float wx = cx + side * (hw + 0.15f);
+                    float len = Mathf.Lerp(0.85f, 1.45f, Hash01(iSeed++));
+                    wallCrystals.AddMesh(crystalSpire, Matrix4x4.TRS(
+                        new Vector3(wx, floorY - 0.2f, z),
+                        Quaternion.Euler(0f, r * 37f, side * 26f),
+                        new Vector3(0.95f, len, 0.95f)));
+                }
+            }
+            CreateCombined(caveRoot.transform, "IceCaveWallCrystals", wallCrystals.ToMesh("IceCaveWallCrystals"), cyanGlow, false);
+
+            // Rocky/icy divider ridge strictly between the main left forest run (cx ~ -24) and the right Ice Cave (left wall x = 7.5)
+            Mesh rockMesh = BuildBoulderMesh(9, 1.0f, 33);
+            MeshAccum divider = new MeshAccum();
+            for (int i = 0; i < 14; i++)
+            {
+                float z = Mathf.Lerp(zStart + 14f, zEnd - 14f, i / 13f);
+                float rx = -3.2f + (Hash01(6000 + i) - 0.5f) * 2.2f;
+                float ry = MountainCourse.SampleHeight(rx, z);
+                Vector3 sc = new Vector3(3.4f, 4.6f + Hash01(6100 + i) * 3.0f, 5.2f);
+                divider.AddMesh(rockMesh, Matrix4x4.TRS(new Vector3(rx, ry + sc.y * 0.25f - 1.4f, z), Quaternion.Euler(0f, i * 29f, 0f), sc));
+            }
+            CreateCombined(caveRoot.transform, "IceCaveDividerRidge", divider.ToMesh("IceCaveDividerRidge"), glacierDeep, true);
+
+            // Glowing entrance portal & bold "ICE CAVE SHORTCUT" sign so players spot the split path from afar!
+            float entryY = MountainCourse.SampleHeight(cx, zStart - 8f);
+            GameObject portal = new GameObject("IceCaveEntrancePortal");
+            portal.transform.SetParent(caveRoot.transform, false);
+            portal.transform.position = new Vector3(cx, entryY, zStart - 8f);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                CreateDecorCube(portal.transform, "PortalPillar", new Vector3(s * (hw + 1.2f), 5.2f, 0f), new Vector3(0.7f, 10.4f, 0.7f), metalMat);
+                CreateDecorCube(portal.transform, "PortalBeacon", new Vector3(s * (hw + 0.7f), 5.2f, -0.25f), new Vector3(0.24f, 9.8f, 0.24f), cyanGlow);
+            }
+            CreateDecorCube(portal.transform, "PortalCrossbar", new Vector3(0f, 10.2f, 0f), new Vector3(hw * 2f + 3.6f, 0.65f, 0.65f), metalMat);
+            CreateBanner(portal.transform, "IceCaveBanner", new Vector3(0f, 8.6f, -0.45f), new Vector2(15.5f, 2.5f), "ICE CAVE SHORTCUT",
+                new Color(0.10f, 0.96f, 1.0f, 1f), new Color(0.10f, 0.96f, 1.0f, 1f));
+        }
+
+        // ============================================================ ZONE 3: HALFPIPE CANYON DRESSING
+        private void BuildHalfpipeCanyonDressing(Material frameMat, Material cyanGlow, Material orangeGlow, Material rockDark)
+        {
+            GameObject root = new GameObject("HalfpipeCanyonDressing");
+            root.transform.SetParent(transform, false);
+
+            float[] bannerZs = { 990f, 1130f, 1280f, 1410f };
+            string[] labels = { "HALFPIPE", "ALPINE SHRED", "BIG AIR", "HALFPIPE" };
+
+            for (int i = 0; i < bannerZs.Length; i++)
+            {
+                float z = bannerZs[i];
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * (MountainCourse.HalfpipeTotalHalfWidth + 1.8f);
+                    float y = MountainCourse.SampleHeight(x, z);
+                    GameObject b = new GameObject($"HalfpipeDeckBanner_{i}_{side}");
+                    b.transform.SetParent(root.transform, false);
+                    b.transform.position = new Vector3(x, y, z);
+                    b.transform.rotation = Quaternion.Euler(0f, side * -84f, 0f);
+
+                    CreateDecorCube(b.transform, "PostL", new Vector3(-3.8f, 1.6f, 0f), new Vector3(0.26f, 3.6f, 0.26f), frameMat);
+                    CreateDecorCube(b.transform, "PostR", new Vector3(3.8f, 1.6f, 0f), new Vector3(0.26f, 3.6f, 0.26f), frameMat);
+                    Color ink = (side < 0) ? new Color(0.08f, 0.94f, 1.0f, 1f) : new Color(1.0f, 0.68f, 0.14f, 1f);
+                    CreateBanner(b.transform, "DeckSign", new Vector3(0f, 2.3f, 0f), new Vector2(8.4f, 2.1f), labels[i], ink, ink);
+                }
+            }
+
+            // Glowing lip-height marker pylons along both sides of the carved halfpipe
+            for (float z = 975f; z <= 1425f; z += 45f)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float x = side * (MountainCourse.HalfpipeTotalHalfWidth + 0.6f);
+                    float y = MountainCourse.SampleHeight(x, z);
+                    CreateDecorCube(root.transform, "PipeLipMarker", new Vector3(x, y + 0.55f, z),
+                        new Vector3(0.35f, 1.1f, 0.35f), side < 0 ? cyanGlow : orangeGlow);
                 }
             }
         }
 
+        // ============================================================ ZONE 4a: OVERHEAD SKI-LIFT / GONDOLA LINE
+        private void BuildSkiLiftLine(Material metalMat, Material orangeGlow, Material cyanGlow)
+        {
+            GameObject root = new GameObject("AlpineSkiLift");
+            root.transform.SetParent(transform, false);
+
+            // Lift line follows the right edge of the lower run, between the village chalets
+            Vector3[] towerTops = new Vector3[4];
+            float[] tz = { 1490f, 1643f, 1793f, 1943f };
+            float[] tx = { -34f, -12f, 14f, 36f };
+
+            for (int i = 0; i < tz.Length; i++)
+            {
+                MountainCourse.GetRideableBounds(tz[i], out _, out float liftRight);
+                float x = liftRight + 4.0f;
+                float y = MountainCourse.SampleHeight(x, tz[i]);
+                float h = 21f;
+                GameObject tower = new GameObject($"LiftTower_{i + 1}");
+                tower.transform.SetParent(root.transform, false);
+                tower.transform.position = new Vector3(x, y, tz[i]);
+
+                CreateDecorCube(tower.transform, "Mast", new Vector3(0f, h * 0.5f - 1f, 0f), new Vector3(0.95f, h + 2f, 0.95f), metalMat);
+                CreateDecorCube(tower.transform, "Crossarm", new Vector3(0f, h, 0f), new Vector3(8.5f, 0.55f, 0.55f), metalMat);
+                towerTops[i] = new Vector3(x, y + h, tz[i]);
+            }
+
+            // Steel haul cables + silhouetted gondola cabins between towers
+            for (int i = 0; i < towerTops.Length - 1; i++)
+            {
+                Vector3 a = towerTops[i];
+                Vector3 b = towerTops[i + 1];
+                Vector3 mid = (a + b) * 0.5f;
+                float dist = Vector3.Distance(a, b);
+                Quaternion dirRot = Quaternion.LookRotation((b - a).normalized, Vector3.up);
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 off = new Vector3(side * 3.2f, 0f, 0f);
+                    GameObject cable = CreateDecorCube(root.transform, $"LiftCable_{i}_{side}", mid + off, new Vector3(0.14f, 0.14f, dist), metalMat);
+                    cable.transform.rotation = dirRot;
+
+                    // Hang 2 gondola cabins per span
+                    for (int g = 0; g < 2; g++)
+                    {
+                        float t = (g == 0) ? 0.32f : 0.72f;
+                        Vector3 cp = Vector3.Lerp(a, b, t) + off;
+                        GameObject cabin = new GameObject($"Gondola_{i}_{side}_{g}");
+                        cabin.transform.SetParent(root.transform, false);
+                        cabin.transform.position = cp;
+                        CreateDecorCube(cabin.transform, "Hanger", new Vector3(0f, -1.6f, 0f), new Vector3(0.12f, 3.2f, 0.12f), metalMat);
+                        CreateDecorCube(cabin.transform, "CabinBody", new Vector3(0f, -3.8f, 0f), new Vector3(2.1f, 2.3f, 2.4f), metalMat);
+                        CreateDecorCube(cabin.transform, "CabinStripe", new Vector3(0f, -3.8f, 0f), new Vector3(2.18f, 0.55f, 2.48f), side < 0 ? orangeGlow : cyanGlow);
+                    }
+                }
+            }
+        }
+
+        // ============================================================ ZONE 4b: ALPINE SKI VILLAGE
+        private void BuildSkiVillage(
+            Material woodMat, Material roofMat, Material windowGlow,
+            Material stoneMat, Material snowCapMat, Material fenceWood, Material lampGlow)
+        {
+            GameObject village = new GameObject("AlpineSkiVillage");
+            village.transform.SetParent(transform, false);
+
+            Mesh roofMesh = BuildGableRoofMesh(1f, 1f, 1f);
+            MeshAccum foundations = new MeshAccum();
+            MeshAccum walls = new MeshAccum();
+            MeshAccum roofs = new MeshAccum();
+            MeshAccum roofSnow = new MeshAccum();
+            MeshAccum windows = new MeshAccum();
+            MeshAccum lampPosts = new MeshAccum();
+            MeshAccum lampBulbs = new MeshAccum();
+
+            GameObject tmpCube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Mesh cube = tmpCube.GetComponent<MeshFilter>().sharedMesh;
+            DestroySafe(tmpCube);
+
+            int seed = 82001;
+            // 16 timber-frame ski chalets lining both sides of the lower run & finish plaza (z = 1665..2030)
+            for (int i = 0; i < 8; i++)
+            {
+                float z = 1668f + i * 50f;
+                MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float r1 = Hash01(seed++);
+                    float r2 = Hash01(seed++);
+                    float r3 = Hash01(seed++);
+
+                    float w = Mathf.Lerp(9.5f, 14.0f, r1);
+                    float d = Mathf.Lerp(11.0f, 16.5f, r2);
+                    float h = Mathf.Lerp(6.2f, 9.5f, r3);
+                    float x = (side < 0 ? minX - w * 0.5f - 6.5f : maxX + w * 0.5f + 6.5f) + side * (r2 * 4.5f);
+                    float y = MountainCourse.SampleHeight(x, z);
+                    float yaw = (side < 0 ? 12f : -12f) + (r1 - 0.5f) * 14f;
+                    Quaternion rot = Quaternion.Euler(0f, yaw, 0f);
+                    Vector3 basePos = new Vector3(x, y, z);
+
+                    // Grounded stone foundation extending deep into sloped snow + timber balcony facing the run
+                    foundations.AddMesh(cube, Matrix4x4.TRS(basePos + new Vector3(0f, -2.0f, 0f), rot, new Vector3(w + 0.8f, 6.2f, d + 0.8f)));
+                    walls.AddMesh(cube, Matrix4x4.TRS(basePos + rot * new Vector3(-side * (w * 0.5f + 0.85f), h * 0.45f, 0f), rot, new Vector3(1.6f, 0.32f, d * 0.72f)));
+                    walls.AddMesh(cube, Matrix4x4.TRS(basePos + rot * new Vector3(-side * (w * 0.5f + 1.55f), h * 0.45f + 0.65f, 0f), rot, new Vector3(0.22f, 1.05f, d * 0.72f)));
+                    // Warm timber walls
+                    walls.AddMesh(cube, Matrix4x4.TRS(basePos + new Vector3(0f, h * 0.5f + 0.8f, 0f), rot, new Vector3(w, h, d)));
+                    // Steep pitched gable roof + thick snow cap
+                    Vector3 roofPos = basePos + new Vector3(0f, h + 0.8f, 0f);
+                    float roofH = h * 0.62f;
+                    roofs.AddMesh(roofMesh, Matrix4x4.TRS(roofPos, rot, new Vector3(w + 2.0f, roofH, d + 2.0f)));
+                    roofSnow.AddMesh(roofMesh, Matrix4x4.TRS(roofPos + new Vector3(0f, 0.38f, 0f), rot, new Vector3(w + 1.8f, roofH * 0.96f, d + 1.8f)));
+                    // Stone chimney
+                    foundations.AddMesh(cube, Matrix4x4.TRS(roofPos + rot * new Vector3(w * 0.25f, roofH * 0.65f, d * 0.15f), rot, new Vector3(1.4f, roofH * 0.9f, 1.4f)));
+
+                    // Warm glowing amber windows facing the snow run (2 floors x 3 windows)
+                    float faceX = -side * (w * 0.5f + 0.08f);
+                    for (int fl = 0; fl < 2; fl++)
+                    {
+                        float wy = 2.6f + fl * (h * 0.42f);
+                        for (int wi = -1; wi <= 1; wi++)
+                        {
+                            Vector3 wp = basePos + rot * new Vector3(faceX, wy, wi * (d * 0.28f));
+                            windows.AddMesh(cube, Matrix4x4.TRS(wp, rot, new Vector3(0.18f, 1.55f, 1.45f)));
+                        }
+                    }
+                    // Glowing front gable window facing uphill toward approaching riders!
+                    Vector3 gableWin = basePos + rot * new Vector3(0f, h * 0.62f + 0.6f, -(d * 0.5f + 0.08f));
+                    windows.AddMesh(cube, Matrix4x4.TRS(gableWin, rot, new Vector3(w * 0.36f, 1.8f, 0.18f)));
+
+                    // Warm village lamp post between chalet and run edge
+                    float lx = (side < 0 ? minX - 2.4f : maxX + 2.4f);
+                    float ly = MountainCourse.SampleHeight(lx, z);
+                    lampPosts.AddMesh(cube, Matrix4x4.TRS(new Vector3(lx, ly + 2.6f, z), Quaternion.identity, new Vector3(0.24f, 5.4f, 0.24f)));
+                    lampBulbs.AddMesh(cube, Matrix4x4.TRS(new Vector3(lx, ly + 5.4f, z), Quaternion.identity, new Vector3(0.75f, 0.75f, 0.75f)));
+                }
+            }
+
+            CreateCombined(village.transform, "VillageFoundations", foundations.ToMesh("VillageFoundations"), stoneMat, true);
+            CreateCombined(village.transform, "VillageTimberWalls", walls.ToMesh("VillageTimberWalls"), woodMat, true);
+            CreateCombined(village.transform, "VillageRoofs", roofs.ToMesh("VillageRoofs"), roofMat, true);
+            CreateCombined(village.transform, "VillageRoofSnow", roofSnow.ToMesh("VillageRoofSnow"), snowCapMat, false);
+            CreateCombined(village.transform, "VillageWarmWindows", windows.ToMesh("VillageWarmWindows"), windowGlow, false);
+            CreateCombined(village.transform, "VillageLampPosts", lampPosts.ToMesh("VillageLampPosts"), fenceWood, false);
+            CreateCombined(village.transform, "VillageLampBulbs", lampBulbs.ToMesh("VillageLampBulbs"), lampGlow, false);
+        }
+
+        private static Mesh BuildGableRoofMesh(float width, float height, float depth)
+        {
+            float hx = width * 0.5f;
+            float hz = depth * 0.5f;
+            var v = new List<Vector3>();
+            var n = new List<Vector3>();
+            var t = new List<int>();
+
+            Vector3 fl = new Vector3(-hx, 0f, -hz);
+            Vector3 fr = new Vector3(hx, 0f, -hz);
+            Vector3 bl = new Vector3(-hx, 0f, hz);
+            Vector3 br = new Vector3(hx, 0f, hz);
+            Vector3 ft = new Vector3(0f, height, -hz);
+            Vector3 bt = new Vector3(0f, height, hz);
+
+            // Left slope
+            AddFlatTri(v, n, t, fl, bl, ft);
+            AddFlatTri(v, n, t, bl, bt, ft);
+            // Right slope
+            AddFlatTri(v, n, t, fr, ft, br);
+            AddFlatTri(v, n, t, br, ft, bt);
+            // Front & back gable triangles
+            AddFlatTri(v, n, t, fl, ft, fr);
+            AddFlatTri(v, n, t, bl, br, bt);
+
+            return MakeFacetMesh("ChaletGableRoof", v, n, t);
+        }
+
+        // ============================================================ LAYERED PINE FOREST ALONG 2,050m MOUNTAIN
         private void BuildPineForest(Material pineShade, Material pineSun, Material snowCapMat, Material trunkMat)
         {
-            // Three distinct organic lobed bough silhouettes so trees look varied and natural
             Mesh trunkMesh = BuildTaperedCylinder(7, 0.28f, 0.10f, 3.6f);
             Mesh[] boughVariants =
             {
@@ -116,8 +536,8 @@ namespace AlpineShred
                 BuildLobedBoughTier(6, 0.88f, 0.56f, 0.30f, 53)
             };
 
-            const float chunkLength = 80f;
-            int chunkCount = Mathf.CeilToInt((slopeLength + 40f) / chunkLength);
+            const float chunkLength = 100f;
+            int chunkCount = Mathf.CeilToInt((slopeLength + 60f) / chunkLength);
             MeshAccum[] trunks = new MeshAccum[chunkCount];
             MeshAccum[] foliageShade = new MeshAccum[chunkCount];
             MeshAccum[] foliageSun = new MeshAccum[chunkCount];
@@ -130,66 +550,57 @@ namespace AlpineShred
                 snow[c] = new MeshAccum();
             }
 
-            float edgeX = slopeWidth * 0.5f;
             int seed = 104729;
-
-            // Near forest edge with natural clustering + varied heights
-            for (int row = 0; row < 118; row++)
+            // Near & mid forest along the full 2,050m curved valley
+            for (int row = 0; row < 168; row++)
             {
-                float z = -14f + row * 10.4f;
+                float z = -10f + row * 12.4f;
+                // Lighter treeline up on the high Glacier Summit, dense in Forest & Lower Timber, spaced around Village chalets
+                bool isGlacier = z < 360f;
+                bool isVillage = z > 1650f;
                 int chunk = Mathf.Clamp(Mathf.FloorToInt((z + 20f) / chunkLength), 0, chunkCount - 1);
+                MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+
                 for (int side = -1; side <= 1; side += 2)
                 {
                     float r1 = Hash01(seed++);
                     float r2 = Hash01(seed++);
                     float r3 = Hash01(seed++);
                     float r4 = Hash01(seed++);
-                    float x = side * (edgeX + 4.0f + r1 * 14.5f);
-                    float zJitter = z + (r2 - 0.5f) * 6.5f;
-                    float height = Mathf.Lerp(6.8f, 15.2f, r3);
-                    float width = height * Mathf.Lerp(0.32f, 0.44f, r4);
+                    if (isGlacier && r1 < 0.45f) continue;
+
+                    float margin = isVillage ? (21f + r1 * 18f) : (5.0f + r1 * 16.0f);
+                    float x = (side < 0 ? minX - margin : maxX + margin);
+                    float zJitter = z + (r2 - 0.5f) * 7.5f;
+
+                    // Strictly keep the entire Ice Cave tunnel + exterior shell clear of pines
+                    if (zJitter >= MountainCourse.CaveEntryZ - 28f && zJitter <= MountainCourse.CaveExitZ + 28f &&
+                        Mathf.Abs(x - MountainCourse.CaveCenterX) < MountainCourse.CaveHalfWidth + 7.5f) continue;
+
+                    float y = MountainCourse.SampleHeight(x, zJitter) - 0.45f;
+                    float height = Mathf.Lerp(7.0f, 15.5f, r3);
+                    float width = height * Mathf.Lerp(0.32f, 0.43f, r4);
                     int variant = (row + (side > 0 ? 1 : 0)) % boughVariants.Length;
                     float yaw = r1 * 360f;
-                    float leanX = (r2 - 0.5f) * 5.0f;
-                    float leanZ = (r4 - 0.5f) * 5.0f;
 
                     AppendPine(trunks[chunk], foliageShade[chunk], foliageSun[chunk], snow[chunk],
                         trunkMesh, boughVariants[variant], snowVariants[variant],
-                        new Vector3(x, -0.35f, zJitter), height, width, yaw, leanX, leanZ, seed++);
+                        new Vector3(x, y, zJitter), height, width, yaw, (r2 - 0.5f) * 4f, (r4 - 0.5f) * 4f, seed++);
 
-                    // Secondary clustered sapling / companion pine ~55% of the time
-                    if (r4 > 0.45f)
+                    if (!isGlacier && r4 > 0.42f)
                     {
-                        float cx = x + side * (2.6f + r3 * 4.5f);
-                        float cz = zJitter + (r1 - 0.5f) * 5.0f;
-                        float ch = height * Mathf.Lerp(0.55f, 0.82f, r2);
-                        float cw = ch * 0.39f;
-                        AppendPine(trunks[chunk], foliageShade[chunk], foliageSun[chunk], snow[chunk],
-                            trunkMesh, boughVariants[(variant + 1) % boughVariants.Length],
-                            snowVariants[(variant + 1) % snowVariants.Length],
-                            new Vector3(cx, -0.35f, cz), ch, cw, yaw + 47f, -leanX * 0.5f, leanZ * 0.5f, seed++);
+                        float cx = x + side * (3.2f + r3 * 5.2f);
+                        float cz = zJitter + (r1 - 0.5f) * 5.5f;
+                        if (!(cz >= MountainCourse.CaveEntryZ - 28f && cz <= MountainCourse.CaveExitZ + 28f && Mathf.Abs(cx - MountainCourse.CaveCenterX) < MountainCourse.CaveHalfWidth + 7.5f))
+                        {
+                            float cy = MountainCourse.SampleHeight(cx, cz) - 0.45f;
+                            float ch = height * Mathf.Lerp(0.58f, 0.84f, r2);
+                            AppendPine(trunks[chunk], foliageShade[chunk], foliageSun[chunk], snow[chunk],
+                                trunkMesh, boughVariants[(variant + 1) % boughVariants.Length],
+                                snowVariants[(variant + 1) % snowVariants.Length],
+                                new Vector3(cx, cy, cz), ch, ch * 0.39f, yaw + 53f, 0f, 0f, seed++);
+                        }
                     }
-                }
-            }
-
-            // Outer alpine forest backdrop
-            for (int row = 0; row < 54; row++)
-            {
-                float z = 0f + row * 22.5f;
-                int chunk = Mathf.Clamp(Mathf.FloorToInt((z + 20f) / chunkLength), 0, chunkCount - 1);
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    float r1 = Hash01(seed++);
-                    float r2 = Hash01(seed++);
-                    float r3 = Hash01(seed++);
-                    float x = side * (edgeX + 17f + r1 * 22f);
-                    float zJitter = z + (r2 - 0.5f) * 14f;
-                    float height = Mathf.Lerp(10.5f, 18.5f, r3);
-                    float width = height * 0.40f;
-                    int variant = row % boughVariants.Length;
-                    AppendPine(trunks[chunk], foliageShade[chunk], foliageSun[chunk], snow[chunk],
-                        trunkMesh, boughVariants[variant], snowVariants[variant],
-                        new Vector3(x, -0.35f, zJitter), height, width, r2 * 360f, 0f, 0f, seed++);
                 }
             }
 
@@ -210,7 +621,7 @@ namespace AlpineShred
         {
             var chunks = new List<Transform>();
             var centers = new List<float>();
-            const float chunkLength = 80f;
+            const float chunkLength = 100f;
             for (int i = 0; i < transform.childCount; i++)
             {
                 Transform child = transform.GetChild(i);
@@ -220,7 +631,6 @@ namespace AlpineShred
                 chunks.Add(child);
                 centers.Add(index * chunkLength + chunkLength * 0.5f - 20f);
             }
-
             _pineChunks = chunks.ToArray();
             _pineChunkCenterZ = centers.ToArray();
         }
@@ -240,7 +650,7 @@ namespace AlpineShred
             {
                 if (_pineChunks[i] == null) continue;
                 float dz = _pineChunkCenterZ[i] - pz;
-                bool visible = dz >= -(pineCullBehind + 40f) && dz <= (pineCullAhead + 40f);
+                bool visible = dz >= -(pineCullBehind + 55f) && dz <= (pineCullAhead + 55f);
                 if (_pineChunks[i].gameObject.activeSelf != visible)
                 {
                     _pineChunks[i].gameObject.SetActive(visible);
@@ -249,30 +659,18 @@ namespace AlpineShred
         }
 
         private static void AppendPine(
-            MeshAccum trunks,
-            MeshAccum foliageShade,
-            MeshAccum foliageSun,
-            MeshAccum snow,
-            Mesh trunkMesh,
-            Mesh boughMesh,
-            Mesh snowMesh,
-            Vector3 pos,
-            float height,
-            float width,
-            float yaw,
-            float leanX,
-            float leanZ,
-            int seed)
+            MeshAccum trunks, MeshAccum foliageShade, MeshAccum foliageSun, MeshAccum snow,
+            Mesh trunkMesh, Mesh boughMesh, Mesh snowMesh,
+            Vector3 pos, float height, float width, float yaw, float leanX, float leanZ, int seed)
         {
             Quaternion treeRot = Quaternion.Euler(leanX, yaw, leanZ);
             float trunkH = height * 0.34f;
             trunks.AddMesh(trunkMesh, Matrix4x4.TRS(pos, treeRot, new Vector3(width * 0.24f, trunkH / 3.6f, width * 0.24f)));
 
-            // 5 layered organic snow-laden bough tiers from lower skirt to crown
             const int tiers = 5;
             for (int t = 0; t < tiers; t++)
             {
-                float frac = t / (float)(tiers - 1); // 0 bottom .. 1 crown
+                float frac = t / (float)(tiers - 1);
                 float tierY = height * Mathf.Lerp(0.18f, 0.78f, frac);
                 float tierR = width * Mathf.Lerp(1.06f, 0.28f, Mathf.Pow(frac, 0.85f));
                 float tierH = height * Mathf.Lerp(0.32f, 0.24f, frac);
@@ -280,16 +678,15 @@ namespace AlpineShred
                 Quaternion tierRot = treeRot * Quaternion.Euler(0f, tierYaw - yaw, 0f);
                 Vector3 tierPos = pos + treeRot * new Vector3(0f, tierY, 0f);
 
-                // Lower/mid tiers use deep evergreen shadow, upper tiers catch alpine sun
                 MeshAccum target = (t <= 1) ? foliageShade : foliageSun;
                 target.AddMesh(boughMesh, Matrix4x4.TRS(tierPos, tierRot, new Vector3(tierR, tierH, tierR)));
 
-                // Sculpted snow-dusted bough cap sitting atop each tier
                 Vector3 snowPos = pos + treeRot * new Vector3(0f, tierY + tierH * 0.44f, 0f);
                 snow.AddMesh(snowMesh, Matrix4x4.TRS(snowPos, tierRot, new Vector3(tierR * 0.92f, tierH * 0.96f, tierR * 0.92f)));
             }
         }
 
+        // ============================================================ DISTANT MULTI-RIDGE ALPINE MOUNTAIN RANGE
         private void BuildDistantMountains(Material rockDark, Material rockLight, Material snowCapMat)
         {
             MeshAccum snow = new MeshAccum();
@@ -297,43 +694,36 @@ namespace AlpineShred
             MeshAccum lightRock = new MeshAccum();
             Vector3 toSun = AlpineDaylight.ToSun;
 
-            // Flanking jagged alpine valley walls along both sides of the run
             int seed = 7001;
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 18; i++)
             {
-                float z = 45f + i * 112f;
+                float z = 40f + i * 120f;
+                float baseY = MountainCourse.SampleBaseElevation(z) - 24f;
+                float cx = MountainCourse.GetMainCenterX(z);
                 for (int side = -1; side <= 1; side += 2)
                 {
                     float r1 = Hash01(seed++);
                     float r2 = Hash01(seed++);
                     float r3 = Hash01(seed++);
-                    float x = side * (158f + r1 * 82f);
-                    float radius = 70f + r2 * 42f;
-                    float height = 84f + r3 * 78f;
-                    AddAlpineMassif(snow, darkRock, lightRock, new Vector3(x, -6f, z), radius, height, seed++, toSun);
-
-                    // Secondary shoulder buttress for multi-ridge depth
-                    float bx = x + side * (42f + r2 * 35f);
-                    float bz = z + (r1 - 0.5f) * 65f;
-                    AddAlpineMassif(snow, darkRock, lightRock, new Vector3(bx, -6f, bz), radius * 0.78f, height * 0.74f, seed++, toSun);
+                    float x = cx + side * (162f + r1 * 80f);
+                    float radius = 74f + r2 * 44f;
+                    float height = 105f + r3 * 95f;
+                    AddAlpineMassif(snow, darkRock, lightRock, new Vector3(x, baseY, z), radius, height, seed++, toSun);
                 }
             }
 
-            // Dramatic towering high-alpine range framing the horizon
+            // Dramatic towering high-alpine range behind the Ski Village horizon
+            float horizonY = MountainCourse.SampleBaseElevation(2050f) - 28f;
             Vector3[] horizonPeaks =
             {
-                new Vector3(-340f, -8f, 1340f),
-                new Vector3(-195f, -8f, 1410f),
-                new Vector3(-65f, -8f, 1480f),
-                new Vector3(75f, -8f, 1450f),
-                new Vector3(215f, -8f, 1390f),
-                new Vector3(360f, -8f, 1330f),
-                new Vector3(-125f, -8f, 920f),
-                new Vector3(135f, -8f, 960f),
+                new Vector3(-360f, horizonY, 2340f),
+                new Vector3(-190f, horizonY, 2440f),
+                new Vector3(-20f, horizonY, 2520f),
+                new Vector3(150f, horizonY, 2460f),
+                new Vector3(330f, horizonY, 2360f),
             };
-            float[] horizonRadii = { 165f, 155f, 185f, 175f, 160f, 170f, 110f, 115f };
-            float[] horizonHeights = { 175f, 205f, 235f, 215f, 190f, 168f, 128f, 134f };
-
+            float[] horizonRadii = { 175f, 165f, 195f, 175f, 170f };
+            float[] horizonHeights = { 210f, 245f, 285f, 240f, 200f };
             for (int i = 0; i < horizonPeaks.Length; i++)
             {
                 AddAlpineMassif(snow, darkRock, lightRock, horizonPeaks[i], horizonRadii[i], horizonHeights[i], 9100 + i * 37, toSun);
@@ -342,6 +732,7 @@ namespace AlpineShred
             CreateCombined("AlpineMountainSnow", snow.ToMesh("AlpineMountainSnow"), snowCapMat, false);
             CreateCombined("AlpineMountainRockDark", darkRock.ToMesh("AlpineMountainRockDark"), rockDark, false);
             CreateCombined("AlpineMountainRockLight", lightRock.ToMesh("AlpineMountainRockLight"), rockLight, false);
+
         }
 
         private static void AddAlpineMassif(
@@ -521,7 +912,7 @@ namespace AlpineShred
 
         private void BuildSafetyNettingAndSlalom(Material woodMat, Material netOrange, Material netCyan, Material flagOrange, Material flagCyan)
         {
-            Mesh postMesh = BuildTaperedCylinder(6, 0.08f, 0.06f, 1.95f);
+            Mesh postMesh = BuildTaperedCylinder(6, 0.08f, 0.06f, 2.05f);
             Mesh netQuad = BuildDoubleQuad(8f, 1.45f, false);
             Mesh flagQuad = BuildDoubleQuad(1.35f, 0.85f, false);
 
@@ -531,14 +922,14 @@ namespace AlpineShred
             MeshAccum orangeFlags = new MeshAccum();
             MeshAccum cyanFlags = new MeshAccum();
 
-            float netX = slopeWidth * 0.5f + 1.35f;
             float[][] netSpans =
             {
-                new[] { 40f, 120f },
-                new[] { 220f, 300f },
-                new[] { 420f, 500f },
-                new[] { 680f, 760f },
-                new[] { 960f, 1060f }
+                new[] { 35f, 130f },
+                new[] { 230f, 320f },
+                new[] { 460f, 540f },
+                new[] { 865f, 940f },
+                new[] { 1500f, 1620f },
+                new[] { 1840f, 1970f }
             };
 
             for (int s = 0; s < netSpans.Length; s++)
@@ -548,29 +939,41 @@ namespace AlpineShred
                 for (int side = -1; side <= 1; side += 2)
                 {
                     MeshAccum netTarget = ((s + (side > 0 ? 1 : 0)) % 2 == 0) ? orangeNets : cyanNets;
-                    float x = side * netX;
                     for (float z = start; z <= end; z += 8f)
                     {
-                        posts.AddMesh(postMesh, Matrix4x4.TRS(new Vector3(x, 0f, z), Quaternion.identity, Vector3.one));
+                        MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+                        float x = (side < 0 ? minX - 1.35f : maxX + 1.35f);
+                        float y = MountainCourse.SampleHeight(x, z);
+                        posts.AddMesh(postMesh, Matrix4x4.TRS(new Vector3(x, y - 0.15f, z), Quaternion.identity, Vector3.one));
                         if (z + 8f <= end + 0.01f)
                         {
-                            Quaternion rot = Quaternion.Euler(0f, 90f, 0f);
-                            netTarget.AddMesh(netQuad, Matrix4x4.TRS(new Vector3(x, 0.92f, z + 4f), rot, Vector3.one));
+                            float zm = z + 4f;
+                            MountainCourse.GetRideableBounds(zm, out float mMinX, out float mMaxX);
+                            float xm = (side < 0 ? mMinX - 1.35f : mMaxX + 1.35f);
+                            float ym = MountainCourse.SampleHeight(xm, zm);
+                            MountainCourse.SampleSlopeDerivatives(xm, zm, out _, out float dydz);
+                            float pitch = -Mathf.Atan(dydz) * Mathf.Rad2Deg;
+                            Quaternion rot = Quaternion.Euler(0f, 90f, pitch);
+                            netTarget.AddMesh(netQuad, Matrix4x4.TRS(new Vector3(xm, ym + 0.92f, zm), rot, Vector3.one));
                         }
                     }
                 }
             }
 
-            float flagX = slopeWidth * 0.5f - 1.45f;
-            for (int i = 0; i < 20; i++)
+            for (int i = 0; i < 28; i++)
             {
-                float z = 48f + i * 54f;
+                float z = 55f + i * 68f;
+                if (z >= MountainCourse.HalfpipeStartZ && z <= MountainCourse.HalfpipeEndZ) continue;
                 int side = (i % 2 == 0) ? -1 : 1;
-                float x = side * flagX;
-                posts.AddMesh(postMesh, Matrix4x4.TRS(new Vector3(x, 0f, z), Quaternion.identity, new Vector3(0.85f, 1.35f, 0.85f)));
+                MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+                float x = (side < 0 ? minX + 1.2f : maxX - 1.2f);
+                if (z >= MountainCourse.CaveEntryZ - 40f && z <= MountainCourse.CaveExitZ + 45f &&
+                    Mathf.Abs(x - MountainCourse.CaveCenterX) < MountainCourse.CaveHalfWidth + 3f) continue;
+                float y = MountainCourse.SampleHeight(x, z);
+                posts.AddMesh(postMesh, Matrix4x4.TRS(new Vector3(x, y - 0.15f, z), Quaternion.identity, new Vector3(0.85f, 1.35f, 0.85f)));
                 MeshAccum flagTarget = (side < 0) ? cyanFlags : orangeFlags;
                 Quaternion rot = Quaternion.Euler(0f, side * 14f, 0f);
-                flagTarget.AddMesh(flagQuad, Matrix4x4.TRS(new Vector3(x + side * 0.72f, 2.05f, z), rot, Vector3.one));
+                flagTarget.AddMesh(flagQuad, Matrix4x4.TRS(new Vector3(x + side * 0.72f, y + 2.05f, z), rot, Vector3.one));
             }
 
             CreateCombined("CourseWoodPosts", posts.ToMesh("CourseWoodPosts"), woodMat, false);
@@ -584,7 +987,7 @@ namespace AlpineShred
         {
             BuildGlowGateDressing("StartGateDressing", 8f, 34f, 11.5f, trussMat, orangeGlow, goldGlow, "ALPINE SHRED",
                 new Color(0.06f, 0.92f, 1.0f, 1f), new Color(1.0f, 0.76f, 0.16f, 1f));
-            BuildGlowGateDressing("FinishGateDressing", 1150f, 38f, 13.5f, trussMat, cyanGlow, goldGlow, "FINISH",
+            BuildGlowGateDressing("FinishGateDressing", MountainCourse.FinishZ, 38f, 13.5f, trussMat, cyanGlow, goldGlow, "FINISH",
                 new Color(1.0f, 0.86f, 0.22f, 1f), new Color(0.06f, 0.92f, 1.0f, 1f));
         }
 
@@ -593,13 +996,18 @@ namespace AlpineShred
             Material trussMat, Material glowMat, Material accentMat,
             string label, Color textInk, Color borderColor)
         {
+            float cx = MountainCourse.GetMainCenterX(z);
+            float cy = MountainCourse.SampleHeight(cx, z);
             GameObject root = new GameObject(name);
             root.transform.SetParent(transform, false);
-            root.transform.position = new Vector3(0f, 0f, z);
+            root.transform.position = new Vector3(cx, cy, z);
 
             for (int s = -1; s <= 1; s += 2)
             {
-                CreateDecorCube(root.transform, "MetalSleeve", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.85f, height, 0.85f), trussMat);
+                float px = cx + s * width * 0.5f;
+                float py = MountainCourse.SampleHeight(px, z) - cy;
+                float pillarH = height - py + 1.4f;
+                CreateDecorCube(root.transform, "MetalSleeve", new Vector3(s * width * 0.5f, py + pillarH * 0.5f - 1.4f, 0f), new Vector3(0.85f, pillarH, 0.85f), trussMat);
                 CreateDecorCube(root.transform, "NeonPillar", new Vector3(s * (width * 0.5f - 0.45f), height * 0.5f, -0.22f), new Vector3(0.18f, height * 0.96f, 0.24f), glowMat);
             }
 
@@ -613,22 +1021,21 @@ namespace AlpineShred
             for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
                 Material glow = (i % 2 == 0) ? cyanGlow : magentaGlow;
-                BuildOverheadTruss($"KickerNeonArch_{i + 1}", AlpineDaylight.KickerZ[i] + 8f, 30f, 12.5f, trussMat, glow);
+                BuildOverheadTruss($"KickerNeonArch_{i + 1}", AlpineDaylight.KickerZ[i] + 10f, 32f, 12.5f, trussMat, glow);
             }
-
-            BuildOverheadTruss("FinishChuteArch_A", 1088f, 36f, 13.5f, trussMat, cyanGlow);
-            BuildOverheadTruss("FinishChuteArch_B", 1124f, 36f, 14.0f, trussMat, magentaGlow);
         }
 
         private void BuildOverheadTruss(string name, float z, float width, float height, Material trussMat, Material glowMat)
         {
+            float cx = MountainCourse.GetMainCenterX(z);
+            float cy = MountainCourse.SampleHeight(cx, z);
             GameObject root = new GameObject(name);
             root.transform.SetParent(transform, false);
-            root.transform.position = new Vector3(0f, 0f, z);
+            root.transform.position = new Vector3(cx, cy, z);
 
             for (int s = -1; s <= 1; s += 2)
             {
-                CreateDecorCube(root.transform, "ArchMetalPost", new Vector3(s * width * 0.5f, height * 0.5f, 0f), new Vector3(0.68f, height, 0.68f), trussMat);
+                CreateDecorCube(root.transform, "ArchMetalPost", new Vector3(s * width * 0.5f, height * 0.5f - 0.8f, 0f), new Vector3(0.68f, height + 1.6f, 0.68f), trussMat);
                 CreateDecorCube(root.transform, "ArchPillar", new Vector3(s * (width * 0.5f - 0.38f), height * 0.5f, -0.18f), new Vector3(0.16f, height * 0.94f, 0.22f), glowMat);
             }
 
@@ -644,7 +1051,7 @@ namespace AlpineShred
 
         private void BuildSponsorBanners(Material frameMat, Material glowCyan, Material glowMagenta, Material glowOrange)
         {
-            string[] labels = { "ALPINE SHRED", "UBER", "BIG AIR", "ALPINE SHRED", "UBER", "BIG AIR" };
+            string[] labels = { "ALPINE SHRED", "GLACIER DROP", "BIG AIR", "UBER", "SKI VILLAGE", "BIG AIR" };
             Material[] glows = { glowCyan, glowMagenta, glowOrange, glowCyan, glowMagenta, glowOrange };
             Color[] inks =
             {
@@ -655,17 +1062,20 @@ namespace AlpineShred
                 new Color(1.0f, 0.36f, 0.78f, 1f),
                 new Color(1.0f, 0.74f, 0.18f, 1f)
             };
-            float[] zs = { 72f, 250f, 470f, 640f, 820f, 1040f };
+            float[] zs = { 105f, 340f, 520f, 895f, 1620f, 1870f };
 
             for (int i = 0; i < labels.Length; i++)
             {
                 int side = (i % 2 == 0) ? -1 : 1;
+                MountainCourse.GetRideableBounds(zs[i], out float minX, out float maxX);
+                float bx = (side < 0 ? minX - 2.4f : maxX + 2.4f);
+                float by = MountainCourse.SampleHeight(bx, zs[i]);
                 GameObject root = new GameObject($"SponsorBanner_{labels[i]}_{i}");
                 root.transform.SetParent(transform, false);
-                root.transform.position = new Vector3(side * (slopeWidth * 0.5f + 2.4f), 0f, zs[i]);
+                root.transform.position = new Vector3(bx, by, zs[i]);
                 root.transform.rotation = Quaternion.Euler(0f, side * -18f, 0f);
 
-                CreateDecorCube(root.transform, "BannerPost", new Vector3(0f, 4.4f, 0f), new Vector3(0.32f, 8.8f, 0.32f), frameMat);
+                CreateDecorCube(root.transform, "BannerPost", new Vector3(0f, 4.0f, 0f), new Vector3(0.32f, 9.2f, 0.32f), frameMat);
                 CreateDecorCube(root.transform, "BannerBoard", new Vector3(-side * 2.7f, 6.6f, 0f), new Vector3(5.8f, 2.5f, 0.22f), frameMat);
                 CreateDecorCube(root.transform, "BannerNeon", new Vector3(-side * 2.7f, 7.98f, 0f), new Vector3(5.9f, 0.16f, 0.26f), glows[i]);
                 CreateBanner(root.transform, "BannerLabel", new Vector3(-side * 2.7f, 6.6f, -0.16f), new Vector2(5.4f, 2.1f), labels[i], inks[i], inks[i]);
@@ -686,22 +1096,22 @@ namespace AlpineShred
                 float height = 2.4f + size * 1.15f;
                 float width = 12f + size * 1.4f;
                 float pitch = 16f + size * 3f;
+                float baseY = MountainCourse.SampleHeight(kickerX[i], kickerZ[i]);
 
                 GameObject strip = CreateDecorCube(
                     transform,
                     $"KickerLipStrip_{i + 1}",
-                    new Vector3(kickerX[i], height + 0.22f, kickerZ[i] + length * 0.46f),
+                    new Vector3(kickerX[i], MountainCourse.SampleHeight(kickerX[i], kickerZ[i] + length * 0.46f) + height * 0.85f + 0.18f, kickerZ[i] + length * 0.46f),
                     new Vector3(width + 0.6f, 0.26f, 0.68f),
                     glow);
                 strip.transform.rotation = Quaternion.Euler(-pitch, 0f, 0f);
 
-                // Dark-slate side rails framing the snow kicker ramp so the jump reads clearly from afar
                 for (int s = -1; s <= 1; s += 2)
                 {
                     GameObject rail = CreateDecorCube(
                         transform,
                         $"KickerSideRail_{i + 1}_{s}",
-                        new Vector3(kickerX[i] + s * (width * 0.5f + 0.18f), height * 0.44f, kickerZ[i]),
+                        new Vector3(kickerX[i] + s * (width * 0.5f + 0.18f), baseY + height * 0.44f, kickerZ[i]),
                         new Vector3(0.32f, 0.85f, length),
                         darkEdge);
                     rail.transform.rotation = Quaternion.Euler(-pitch, 0f, 0f);
@@ -714,7 +1124,7 @@ namespace AlpineShred
             GameObject root = new GameObject("FireworksRig");
             root.transform.SetParent(transform, false);
             TrickyFireworksDirector director = root.AddComponent<TrickyFireworksDirector>();
-            director.finishPoint = new Vector3(0f, 14f, 1150f);
+            director.finishPoint = new Vector3(0f, MountainCourse.SampleHeight(0f, MountainCourse.FinishZ) + 14f, MountainCourse.FinishZ);
             director.BuildEmitters();
             return director;
         }
