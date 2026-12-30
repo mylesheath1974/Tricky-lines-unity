@@ -315,10 +315,10 @@ namespace AlpineShred
         {
             RaycastHit h;
             if (Ground(at, out h)) { _groundP = h.point; _groundN = h.normal; }
-            else { _groundP = new Vector3(at.x, 0f, at.z); _groundN = Vector3.up; }
+            else { _groundP = new Vector3(at.x, MountainCourse.SampleHeight(at.x, at.z), at.z); _groundN = MountainCourse.SampleNormal(at.x, at.z); }
             _ground = _groundP.y;
         }
-        float SampleSnowY(Vector3 at) { RaycastHit h; return Ground(at, out h) ? h.point.y : 0f; }
+        float SampleSnowY(Vector3 at) { RaycastHit h; return Ground(at, out h) ? h.point.y : MountainCourse.SampleHeight(at.x, at.z); }
         float Height(Vector3 p) { return Vector3.Dot(p - _groundP, _groundN); }
         Vector3 Above(Vector3 p, float r) { float h = Height(p); return h < r ? p + _groundN * (r - h) : p; }
 
@@ -715,7 +715,8 @@ namespace AlpineShred
             _active = false;
             _from = Current();
             SampleGround(_from.board);
-            Vector3 stand = new Vector3(Mathf.Clamp(_from.board.x, -21f, 21f), 0f, _from.board.z);
+            MountainCourse.GetRideableBounds(_from.board.z, out float recoverMinX, out float recoverMaxX);
+            Vector3 stand = new Vector3(Mathf.Clamp(_from.board.x, recoverMinX + 2f, recoverMaxX - 2f), 0f, _from.board.z);
             stand.y = SampleSnowY(new Vector3(stand.x, _ground + 0.5f, stand.z));
 
             // Move the root under the body without disturbing the pose.

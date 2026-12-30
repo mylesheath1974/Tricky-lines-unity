@@ -30,6 +30,11 @@ namespace AlpineShred
         public static readonly Color CobaltShadow = Hex(0x2E3F57);
         public static readonly Color GraniteDark = Hex(0x4C5C72);
         public static readonly Color GraniteLight = Hex(0x708299);
+        public static readonly Color GlacierIce = Hex(0x52B6F2);
+        public static readonly Color GlacierDeep = Hex(0x1B629E);
+        public static readonly Color ChaletWood = Hex(0x6E4226);
+        public static readonly Color ChaletRoof = Hex(0x3B2A22);
+        public static readonly Color ChaletWindowWarm = Hex(0xFFBE55);
         public static readonly Color SnowWhite = new Color(0.93f, 0.96f, 1.0f, 1f);
         public static readonly Color LineCyan = new Color(0.04f, 0.84f, 0.98f, 1f);
         public static readonly Color LineOrange = new Color(0.98f, 0.45f, 0.06f, 1f);
@@ -42,15 +47,16 @@ namespace AlpineShred
             get { return -(Quaternion.Euler(SunEuler) * Vector3.forward); }
         }
 
-        public const float FogStart = 140f;
-        public const float FogEnd = 680f;
+        public const float FogStart = 180f;
+        public const float FogEnd = 820f;
 
-        // Spaced about 220m apart so a ~32 m/s run hits one every 6-8 seconds.
-        // Size: 0 small, 1 medium, 2 large, 3 huge.
-        public static readonly float[] KickerX = { 0f, -5f, 4f, 0f, -3f };
-        public static readonly float[] KickerZ = { 200f, 420f, 640f, 860f, 1060f };
+        // Five main-run SSX kickers across the 2,050m downhill mountain (X matches MountainCourse.GetMainCenterX(z)):
+        // 0: Glacier Summit (z=190), 1: Forest Entry (z=500), 2: Main Forest Big Air (z=700, DemoKickerIndex=2),
+        // 3: Post-Halfpipe Drop (z=1500), 4: Ski Village Finale (z=1760).
+        public static readonly float[] KickerX = { 10.2f, -3.6f, -23.7f, 1.4f, 9.8f };
+        public static readonly float[] KickerZ = { 190f, 500f, 700f, 1500f, 1760f };
         public static readonly int[] KickerSize = { 1, 0, 3, 2, 1 };
-        public static readonly float[] KickerLaunchSpeed = { 20.9f, 16.5f, 31.4f, 26.4f, 22.0f };
+        public static readonly float[] KickerLaunchSpeed = { 21.5f, 17.5f, 32.0f, 26.8f, 22.5f };
         public static readonly float[] KickerAirtime = { 2.0f, 1.6f, 2.95f, 2.5f, 2.1f };
     }
 }

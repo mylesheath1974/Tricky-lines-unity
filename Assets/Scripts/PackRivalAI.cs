@@ -66,7 +66,9 @@ namespace AlpineShred
             if (_laneTimer <= 0f)
             {
                 _laneTimer = laneChangeInterval + Random.Range(-0.6f, 0.9f);
-                _targetLaneX = Random.Range(-slopeHalfWidth, slopeHalfWidth);
+                float cx = MountainCourse.GetMainCenterX(transform.position.z + 35f);
+                float hw = Mathf.Min(slopeHalfWidth, MountainCourse.GetMainHalfWidth(transform.position.z + 35f) - 4f);
+                _targetLaneX = cx + Random.Range(-hw, hw);
             }
 
             float targetSpeed = baseSpeed + _personalBias;
@@ -88,6 +90,17 @@ namespace AlpineShred
             }
             else vel.z = Mathf.Lerp(vel.z, targetSpeed, 4f * Time.fixedDeltaTime);
             vel.x = Mathf.Lerp(vel.x, steerX, 5f * Time.fixedDeltaTime);
+            MountainCourse.SampleSlopeDerivatives(transform.position.x, transform.position.z, out float dydx, out float dydz);
+            float surfY = MountainCourse.SampleHeight(transform.position.x, transform.position.z);
+            if (transform.position.y <= surfY + 1.1f)
+            {
+                vel.y = dydz * vel.z + dydx * vel.x - 2.0f;
+                if (transform.position.y < surfY - 0.1f)
+                {
+                    Vector3 rp = transform.position; rp.y = surfY + 0.05f;
+                    transform.position = rp; _rb.position = rp;
+                }
+            }
             RiderPhysics.SetVelocity(_rb, vel);
             _visualSteerX = steerX;
         }

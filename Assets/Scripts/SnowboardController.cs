@@ -380,19 +380,52 @@ namespace AlpineShred
             _lateralVelocity = Mathf.SmoothDamp(_lateralVelocity, targetLateral, ref _lateralVelocityRate, lateralSmooth, Mathf.Infinity, Time.fixedDeltaTime);
             vel.x = _lateralVelocity;
 
-            // Keep riders on the groomed run. Invisible berm guardrails are the hard stop.
-            if (transform.position.x < -slopeHalfWidth && vel.x < 0f)
+            // Follow curved mountain rideable bounds (including Ice Cave split path)
+            MountainCourse.GetRideableBounds(transform.position.z, out float minBoundX, out float maxBoundX);
+            if (transform.position.x < minBoundX + 1.2f && vel.x < 0f)
             {
                 vel.x = 0f;
                 _lateralVelocity = 0f;
             }
-            if (transform.position.x > slopeHalfWidth && vel.x > 0f)
+            if (transform.position.x > maxBoundX - 1.2f && vel.x > 0f)
             {
                 vel.x = 0f;
                 _lateralVelocity = 0f;
             }
 
+            // Halfpipe Canyon lip launch: carving high up a pipe wall launches cleanly back into the pipe
+            float hpBlend = MountainCourse.HalfpipeBlend(transform.position.z);
+            if (_isGrounded && _jumpLockTimer <= 0f && hpBlend > 0.55f)
+            {
+                float hpDx = transform.position.x - MountainCourse.GetMainCenterX(transform.position.z);
+                if (Mathf.Abs(hpDx) >= MountainCourse.HalfpipeTotalHalfWidth - 3.6f && hpDx * vel.x > 3.5f)
+                {
+                    vel.y = Mathf.Clamp(Mathf.Abs(vel.x) * 0.25f + 9.0f, 12.0f, 14.5f);
+                    vel.x = -Mathf.Sign(hpDx) * 9.0f;
+                    _lateralVelocity = vel.x;
+                    _isGrounded = false;
+                    _jumpLockTimer = 0.24f;
+                    _coyoteTimer = 0f;
+                    _airTime = 0.05f;
+                }
+            }
+
             bool airborne = !_isGrounded || _jumpLockTimer > 0f;
+            if (!airborne)
+            {
+                // Project grounded vertical velocity onto the real 3D downhill & halfpipe surface tangent
+                MountainCourse.SampleSlopeDerivatives(transform.position.x, transform.position.z, out float dydx, out float dydz);
+                float surfVelY = dydz * vel.z + dydx * vel.x;
+                vel.y = surfVelY - 2.2f;
+                float surfY = MountainCourse.SampleHeight(transform.position.x, transform.position.z);
+                if (transform.position.y < surfY - 0.12f)
+                {
+                    Vector3 p = transform.position;
+                    p.y = surfY + 0.05f;
+                    transform.position = p;
+                    if (_rb != null) _rb.position = p;
+                }
+            }
             if (airborne)
             {
                 TrickTuning jumpTune = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
@@ -403,7 +436,7 @@ namespace AlpineShred
                 TrySnapToNearbyRail();
             }
 
-            RiderPhysics.SetVelocity(_rb, vel);
+            if (_rb != null && !_rb.isKinematic) RiderPhysics.SetVelocity(_rb, vel);
         }
 
         private void SampleInput()
@@ -485,8 +518,10 @@ namespace AlpineShred
 
         public void DemoRespawnIfNeeded()
         {
-            if (!_raceFinished && transform.position.z < 1180f && transform.position.z > -20f
-                && transform.position.y > -2f && Mathf.Abs(transform.position.x) < 28f)
+            float surfY = MountainCourse.SampleHeight(transform.position.x, transform.position.z);
+            MountainCourse.GetRideableBounds(transform.position.z, out float minX, out float maxX);
+            if (!_raceFinished && transform.position.z < MountainCourse.FinishZ - 20f && transform.position.z > -20f
+                && transform.position.y > surfY - 6f && transform.position.x > minX - 8f && transform.position.x < maxX + 8f)
             {
                 return;
             }
@@ -497,16 +532,21 @@ namespace AlpineShred
         {
             Vector3 pos = transform.position;
             pos.z -= Mathf.Abs(meters);
+            pos.y = MountainCourse.SampleHeight(pos.x, pos.z) + 0.35f;
             transform.position = pos;
             if (_rb != null) _rb.position = pos;
         }
 
         public void DemoRespawnOpenSnow()
         {
-            Vector3 pos = new Vector3(-12f, 0.4f, 300f);
+            float z = 290f;
+            float x = MountainCourse.GetMainCenterX(z) - 4f;
+            float y = MountainCourse.SampleHeight(x, z) + 0.35f;
+            Vector3 pos = new Vector3(x, y, z);
             ResetRiderToCourse(pos);
             _currentSpeed = 18f;
-            if (_rb != null) RiderPhysics.SetVelocity(_rb, new Vector3(0f, 0f, 18f));
+            MountainCourse.SampleSlopeDerivatives(x, z, out _, out float dydz);
+            if (_rb != null) RiderPhysics.SetVelocity(_rb, new Vector3(0f, dydz * 18f, 18f));
         }
 
         public void DemoRespawnBeforeKicker()
@@ -514,7 +554,8 @@ namespace AlpineShred
             int index = Mathf.Clamp(DemoKickerIndex, 0, AlpineDaylight.KickerZ.Length - 1);
             float spawnZ = AlpineDaylight.KickerZ[index] - 36f;
             float spawnX = AlpineDaylight.KickerX[index];
-            ResetRiderToCourse(new Vector3(spawnX, 0.4f, spawnZ));
+            float spawnY = MountainCourse.SampleHeight(spawnX, spawnZ) + 0.35f;
+            ResetRiderToCourse(new Vector3(spawnX, spawnY, spawnZ));
         }
 
         public string NearestKickerName()
@@ -538,10 +579,13 @@ namespace AlpineShred
         {
             if (_ragdoll != null && _ragdoll.PoseLocked) return;
             Vector3 pos = transform.position;
-            bool off = pos.y < -2f || pos.z < -30f || pos.z > 1210f || Mathf.Abs(pos.x) > 30f;
+            float surfY = MountainCourse.SampleHeight(pos.x, pos.z);
+            MountainCourse.GetRideableBounds(pos.z, out float minX, out float maxX);
+            bool off = pos.y < surfY - 8f || pos.z < -30f || pos.z > MountainCourse.CourseLength + 20f || pos.x < minX - 10f || pos.x > maxX + 10f;
             if (!off) return;
-            float safeZ = Mathf.Clamp(pos.z, 12f, 1100f);
-            ResetRiderToCourse(new Vector3(0f, 0.4f, safeZ));
+            float safeZ = Mathf.Clamp(pos.z, 12f, MountainCourse.FinishZ - 40f);
+            float safeX = MountainCourse.GetMainCenterX(safeZ);
+            ResetRiderToCourse(new Vector3(safeX, MountainCourse.SampleHeight(safeX, safeZ) + 0.4f, safeZ));
         }
 
         private void ResetRiderToCourse(Vector3 pos)
@@ -603,7 +647,9 @@ namespace AlpineShred
             ClearAirTrickState();
             _grabPoseBlend = 0f;
             if (riderVisualRoot != null) { riderVisualRoot.localRotation = Quaternion.identity; riderVisualRoot.localPosition = Vector3.zero; }
-            if (transform.position.y < -2f || transform.position.z > 1210f || Mathf.Abs(transform.position.x) > 30f)
+            float recSurfY = MountainCourse.SampleHeight(transform.position.x, transform.position.z);
+            MountainCourse.GetRideableBounds(transform.position.z, out float rMinX, out float rMaxX);
+            if (transform.position.y < recSurfY - 6f || transform.position.z > MountainCourse.CourseLength + 20f || transform.position.x < rMinX - 8f || transform.position.x > rMaxX + 8f)
             {
                 RecoverIfOffCourse();
             }
@@ -825,6 +871,19 @@ namespace AlpineShred
                 if (hit == null || IsOwnCollider(hit)) continue;
                 _isGrounded = true;
                 break;
+            }
+
+            // Catch fast downhill landings that pass through the short ground ray.
+            Vector3 groundPos = transform.position;
+            float terrainY = MountainCourse.SampleHeight(groundPos.x, groundPos.z);
+            if (_rb != null && !_rb.isKinematic && groundPos.y < terrainY - 0.05f &&
+                RiderPhysics.GetVelocity(_rb).y <= 0f &&
+                groundPos.z >= -30f && groundPos.z <= MountainCourse.CourseLength + 60f)
+            {
+                groundPos.y = terrainY + 0.01f;
+                transform.position = groundPos;
+                _rb.position = groundPos;
+                _isGrounded = true;
             }
 
             if (_isGrounded)
@@ -1205,7 +1264,9 @@ namespace AlpineShred
             float halfLen = _activeRail.localScale.z * 0.5f;
             Vector3 nextPos = transform.position + Vector3.forward * (grindSpeed * Time.fixedDeltaTime);
             nextPos.x = railPos.x;
-            nextPos.y = railPos.y + 0.95f;
+            Vector3 railDir = _activeRail.forward;
+            float railSlope = railDir.y / Mathf.Max(0.001f, railDir.z);
+            nextPos.y = railPos.y + (nextPos.z - railPos.z) * railSlope + 0.95f;
             _rb.MovePosition(nextPos);
 
             if (riderVisualRoot != null)
@@ -1225,7 +1286,7 @@ namespace AlpineShred
             }
 
             // Clean dismount at end of rail
-            if (nextPos.z > railPos.z + halfLen)
+            if (nextPos.z > railPos.z + halfLen * Mathf.Max(0.001f, _activeRail.forward.z))
             {
                 FinishRailGrind(true);
             }
@@ -1693,15 +1754,33 @@ namespace AlpineShred
         {
             _predictedAirtime = 0.4f;
             if (_rb == null) return;
-            float height = Mathf.Max(0.05f, transform.position.y - 0.02f);
-            float vy = RiderPhysics.GetVelocity(_rb).y;
-            float g = 9.81f + extraGravity * _gravityScale;
-            // Solve y + vy t - 0.5 g t^2 = 0
-            float disc = vy * vy + 2f * g * height;
-            if (disc > 0f)
+            Vector3 p = transform.position;
+            Vector3 v = RiderPhysics.GetVelocity(_rb);
+            TrickTuning tuning = _uberSystem != null ? _uberSystem.tuningOrDefault : TrickTuning.RuntimeDefault;
+            // Simulate against the descending mountain surface instead of the old y = 0 plane.
+            const float dt = 0.02f;
+            float t = 0f;
+            float previous = p.y - MountainCourse.SampleHeight(p.x, p.z);
+            for (int i = 0; i < 400; i++)
             {
-                _predictedAirtime = (vy + Mathf.Sqrt(disc)) / Mathf.Max(0.1f, g);
+                float scale = v.y > tuning.apexVerticalSpeed ? tuning.riseGravityScale :
+                    (v.y < -tuning.apexVerticalSpeed ? tuning.fallGravityScale : tuning.apexGravityScale);
+                v.y -= (9.81f + extraGravity * _gravityScale * scale) * dt;
+                p.y += v.y * dt;
+                p.z += v.z * dt;
+                p.x += v.x * dt;
+                float relative = p.y - MountainCourse.SampleHeight(p.x, p.z);
+                // Ground detection uses a ray beginning 0.6 m above the rider and ending 0.55 m below.
+                if (v.y < 0f && relative <= 0f)
+                {
+                    float f = previous > relative ? Mathf.Clamp01(previous / (previous - relative)) : 1f;
+                    _predictedAirtime = Mathf.Max(0.01f, t + dt * f);
+                    return;
+                }
+                previous = relative;
+                t += dt;
             }
+            _predictedAirtime = t;
         }
 
         private void AssistLandingAlignment()

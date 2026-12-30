@@ -102,7 +102,7 @@ namespace AlpineShred.Editor
             Camera cam = camObj.AddComponent<Camera>();
             cam.fieldOfView = 66f;
             cam.nearClipPlane = 0.08f;
-            cam.farClipPlane = 2200f;
+            cam.farClipPlane = 2600f;
             cam.backgroundColor = AlpineDaylight.Horizon;
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             cam.allowHDR = false;
@@ -701,7 +701,7 @@ namespace AlpineShred.Editor
         {
             GameObject player = new GameObject("Jett_Player");
             // Feet on the snow, just uphill of the start gate at z = 8 so the arch, pines, and run are ahead.
-            player.transform.position = new Vector3(0f, RiderRootY, 3f);
+            player.transform.position = new Vector3(0f, MountainCourse.SampleHeight(0f, 3f) + RiderRootY, 3f);
             player.transform.rotation = Quaternion.identity;
 
             CapsuleCollider col = player.AddComponent<CapsuleCollider>();
@@ -1057,7 +1057,7 @@ namespace AlpineShred.Editor
                 GameObject rival = new GameObject($"Rival_{name}");
                 rival.tag = "Rival";
                 rival.transform.SetParent(rivalsParent.transform, false);
-                rival.transform.position = new Vector3(startX[i], RiderRootY, startZ[i]);
+                rival.transform.position = new Vector3(startX[i], MountainCourse.SampleHeight(startX[i], startZ[i]) + RiderRootY, startZ[i]);
                 rival.transform.rotation = Quaternion.identity;
 
                 CapsuleCollider col = rival.AddComponent<CapsuleCollider>();

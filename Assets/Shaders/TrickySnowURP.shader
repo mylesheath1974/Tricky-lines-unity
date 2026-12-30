@@ -4,6 +4,7 @@ Shader "TrickyLines/TrickySnowURP"
     {
         _BaseColor ("Snow Albedo", Color) = (0.93, 0.96, 1.0, 1)
         _ShadowTint ("Shadow Tint", Color) = (0.40, 0.56, 0.78, 1)
+        _GlacierTint ("Glacier Ice Tint", Color) = (0.72, 0.90, 1.0, 1)
         _RimColor ("Rim Color", Color) = (0.82, 0.93, 1.0, 1)
         _RimPower ("Rim Power", Range(0.5, 8)) = 3.2
         _SparkleIntensity ("Sparkle Intensity", Range(0, 4)) = 1.05
@@ -16,10 +17,10 @@ Shader "TrickyLines/TrickySnowURP"
         _CourseHalfWidth ("Course Half Width", Float) = 24
         _LineColorA ("Cyan Line", Color) = (0.04, 0.84, 0.98, 1)
         _LineColorB ("Orange Line", Color) = (0.98, 0.46, 0.06, 1)
-        _KickerX ("Kicker X", Vector) = (0, -8, 7, 0)
-        _KickerZ ("Kicker Z", Vector) = (200, 420, 640, 860)
-        _KickerX5 ("Kicker X 5", Float) = -3
-        _KickerZ5 ("Kicker Z 5", Float) = 1060
+        _KickerX ("Kicker X", Vector) = (10.2, -3.6, -23.7, 1.4)
+        _KickerZ ("Kicker Z", Vector) = (190, 500, 700, 1500)
+        _KickerX5 ("Kicker X 5", Float) = 9.8
+        _KickerZ5 ("Kicker Z 5", Float) = 1760
     }
 
     SubShader
@@ -50,6 +51,7 @@ Shader "TrickyLines/TrickySnowURP"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor;
                 float4 _ShadowTint;
+                float4 _GlacierTint;
                 float4 _RimColor;
                 float _RimPower;
                 float _SparkleIntensity;
@@ -72,6 +74,7 @@ Shader "TrickyLines/TrickySnowURP"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
+                float2 uv : TEXCOORD0;
             };
 
             struct Varyings
@@ -80,6 +83,7 @@ Shader "TrickyLines/TrickySnowURP"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
                 float fogFactor : TEXCOORD2;
+                float2 courseUV : TEXCOORD3;
             };
 
             float Hash21(float2 p)
@@ -120,6 +124,7 @@ Shader "TrickyLines/TrickySnowURP"
                 output.positionWS = posInputs.positionWS;
                 output.normalWS = nrmInputs.normalWS;
                 output.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
+                output.courseUV = input.uv;
                 return output;
             }
 
@@ -144,27 +149,34 @@ Shader "TrickyLines/TrickySnowURP"
                 float camDist = length(toCam);
                 float3 viewDirWS = toCam / max(camDist, 0.0001);
 
-                // Groomed corduroy in center of run, soft wind-rippled powder on outer shoulders & berms
-                float distFromCenter = abs(xz.x);
-                float powderMask = smoothstep(_CourseHalfWidth - 6.0, _CourseHalfWidth - 1.2, distFromCenter);
+                // courseUV.x holds signed normalized lateral distance [-1..1] along the curved mountain run
+                // (for non-terrain meshes with _Markings == 0, powderMask defaults cleanly)
+                float laneSigned = input.courseUV.x;
+                float laneAbs = abs(laneSigned);
+                float glacierTint = saturate(input.courseUV.y) * _Markings;
+
+                float powderMask = _Markings > 0.5
+                    ? smoothstep(0.76, 0.98, laneAbs)
+                    : 0.5;
                 float groomMask = (1.0 - powderMask) * _Markings;
 
-                // Distance-faded procedural normals (zero distant moiré/aliasing!)
-                float detailFade = saturate(1.0 - (camDist - 25.0) / 90.0);
+                // Distance-faded procedural snow normals
+                float detailFade = saturate(1.0 - (camDist - 25.0) / 95.0);
                 float eps = 0.30;
                 float hC = SnowHeight(xz, powderMask);
                 float hX = SnowHeight(xz + float2(eps, 0.0), powderMask);
                 float hZ = SnowHeight(xz + float2(0.0, eps), powderMask);
-                float bumpAmp = lerp(0.32, 0.68, powderMask) * _DetailStrength * detailFade;
+                float bumpAmp = lerp(0.30, 0.66, powderMask) * _DetailStrength * detailFade;
                 float3 procPerturb = float3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * bumpAmp;
 
-                // Smooth groomed corduroy tracks fading cleanly with distance
+                // Curved corduroy following laneSigned * _CourseHalfWidth
                 float cordFade = saturate(1.0 - (camDist - 18.0) / 68.0);
-                float cordPhase = xz.x * _CorduroyScale + sin(xz.y * 0.065) * 0.30;
+                float cordCoord = (_Markings > 0.5 ? laneSigned * _CourseHalfWidth : xz.x);
+                float cordPhase = cordCoord * _CorduroyScale + sin(xz.y * 0.065) * 0.25;
                 float groove = cos(cordPhase);
                 float grooveSlope = -sin(cordPhase);
                 float cordStrength = _CorduroyStrength * groomMask * cordFade;
-                float3 cordPerturb = float3(grooveSlope * 0.11 * cordStrength, 0.0, 0.0);
+                float3 cordPerturb = float3(grooveSlope * 0.10 * cordStrength, 0.0, 0.0);
 
                 float3 snowNormal = normalize(baseNormal + procPerturb + cordPerturb);
 
@@ -174,16 +186,15 @@ Shader "TrickyLines/TrickySnowURP"
                 float rawNdotl = saturate(dot(baseNormal, mainLight.direction));
                 float shadow = mainLight.shadowAttenuation;
 
-                // Subtle cool-blue valley shading + crisp groomed track modulation
                 float valley = smoothstep(0.26, 0.78, hC);
                 float cordShade = lerp(0.93, 1.02, groove * 0.5 + 0.5);
-                float surfaceDetail = lerp(1.0, cordShade, cordStrength * 0.78);
+                float surfaceDetail = lerp(1.0, cordShade, cordStrength * 0.75);
                 surfaceDetail *= lerp(0.94, 1.03, valley);
 
                 float bermShade = lerp(1.0, 0.94, powderMask * 0.65);
-                float3 albedo = _BaseColor.rgb * surfaceDetail * bermShade;
+                float3 baseAlb = lerp(_BaseColor.rgb, _BaseColor.rgb * _GlacierTint.rgb, glacierTint * 0.65);
+                float3 albedo = baseAlb * surfaceDetail * bermShade;
 
-                // Bright sunlit alpine snow + clean cool slate-blue cast shadows (never blown out, never neon cyan!)
                 float3 directLight = mainLight.color * (ndotl * shadow * 0.94);
                 float3 ambient = SampleSH(snowNormal) * 0.52;
                 float litFactor = saturate(shadow * smoothstep(0.05, 0.52, rawNdotl));
@@ -192,12 +203,13 @@ Shader "TrickyLines/TrickySnowURP"
 
                 float3 color = albedo * (directLight + indirectLight);
 
-                // Clean ice-sheen specular on sunlit snow facets
-                float3 halfDir = normalize(mainLight.direction + viewDirWS);
-                float spec = pow(saturate(dot(snowNormal, halfDir)), lerp(28.0, 96.0, _Smoothness));
-                color += spec * mainLight.color * shadow * 0.16;
+                // Subtle icy glow bounce inside the Ice Cave floor
+                color += float3(0.06, 0.24, 0.38) * max(0.0, glacierTint - 0.55) * 0.55;
 
-                // Fine close-range crystal glints (faded past 38m so zero dotted lines!)
+                float3 halfDir = normalize(mainLight.direction + viewDirWS);
+                float spec = pow(saturate(dot(snowNormal, halfDir)), lerp(28.0, 96.0, _Smoothness + glacierTint * 0.25));
+                color += spec * mainLight.color * shadow * (0.16 + glacierTint * 0.12);
+
                 float sparkleFade = saturate(1.0 - (camDist - 6.0) / 32.0);
                 if (_SparkleIntensity > 0.01 && sparkleFade > 0.01)
                 {
@@ -209,14 +221,12 @@ Shader "TrickyLines/TrickySnowURP"
                     color += sparkleGate * (0.25 + sparkleSpec * 1.1) * _SparkleIntensity * sparkleFade * shadow * float3(1.0, 0.99, 0.96);
                 }
 
-                // Subtle cool alpine rim sheen
                 float fresnel = pow(1.0 - saturate(dot(snowNormal, viewDirWS)), _RimPower);
                 color += _RimColor.rgb * fresnel * 0.14 * shadow;
 
-                // Crisp course boundary lines (cyan left, orange right)
-                float edge = _CourseHalfWidth - abs(xz.x);
-                float edgeLine = saturate(1.0 - abs(edge - 1.15) / 0.24) * _Markings;
-                float side = step(0.0, xz.x);
+                // Curved course boundary lines (cyan left, orange right) following the mountain S-curves & halfpipe lips!
+                float edgeLine = saturate(1.0 - abs(laneAbs - 0.94) / 0.016) * _Markings;
+                float side = step(0.0, laneSigned);
                 float3 lineCol = lerp(_LineColorA.rgb, _LineColorB.rgb, side);
                 color = lerp(color, lineCol * (0.82 + 0.30 * shadow), edgeLine * 0.88);
 

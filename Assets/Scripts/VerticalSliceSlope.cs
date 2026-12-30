@@ -1,25 +1,25 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace AlpineShred
 {
     /// <summary>
-    /// Builds the Gate 1 vertical slice SSX-inspired alpine slope:
-    /// 1,200m groomed snow run, low sculpted snow berms with invisible guardrails,
-    /// a glowing Start Gate, 4 Big Air kickers, grind rails, checkpoint arches,
-    /// and a checkered finish. Pines, peaks, and race netting live on CourseArtDressing.
+    /// Procedurally constructs the continuous 2,050m 3D Alpine Shred downhill mountain:
+    /// sculpted terrain mesh & MeshCollider (Glacier Summit, Forest + Ice Cave Shortcut,
+    /// carved U-shaped Halfpipe Canyon, Ski Village Finish), sloped kickers, grind rails,
+    /// checkpoint arches, start/finish gates, and ambient falling snow.
     /// </summary>
     public class VerticalSliceSlope : MonoBehaviour
     {
-        [Header("Slope Dimensions")]
-        public float slopeLength = 1200f;
+        public float slopeLength = MountainCourse.CourseLength;
         public float slopeWidth = 48f;
-        public float slopeDropAngleDeg = 14f;
 
         private void Start()
         {
-            if (!Application.isPlaying) return;
-            if (GetComponentInChildren<KickerLaunch>() != null && CountKickers() >= AlpineDaylight.KickerZ.Length) return;
-            BuildSlopeGeometry();
+            if (transform.Find("SnowSlopeFloor") == null || CountKickers() < AlpineDaylight.KickerZ.Length)
+            {
+                BuildSlopeGeometry();
+            }
         }
 
         private int CountKickers()
@@ -34,14 +34,15 @@ namespace AlpineShred
 
         public void BuildSlopeGeometry()
         {
-            // Clear existing children if rebuilt
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
                 DestroyImmediate(transform.GetChild(i).gameObject);
             }
 
-            Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.48f, true);
-            Material bermMat = CreateSnowMat("BermSnowMat", new Color(0.84f, 0.90f, 0.97f, 1f), 0.52f, false);
+            slopeLength = MountainCourse.CourseLength;
+
+            Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.46f, true);
+            Material bermMat = CreateSnowMat("BermSnowMat", new Color(0.90f, 0.94f, 0.99f, 1f), 0.44f, false);
             Material brightMetal = CreateLitMat("AlpineMetalMat", new Color(0.14f, 0.18f, 0.26f), 0.34f, 0.68f);
             Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", AlpineDaylight.LineCyan, 1.9f);
             Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", AlpineDaylight.LineOrange, 1.85f);
@@ -49,34 +50,34 @@ namespace AlpineShred
             Material railMat = CreateLitMat("GrindRailMat", new Color(0.86f, 0.91f, 0.97f), 0.16f, 0.88f);
             Material finishMat = CreateEmissiveMat("FinishBannerMat", new Color(1f, 0.82f, 0.22f), 1.7f);
 
-            // 1. Main wide snow run (flat in physics space; downhill speed driven cleanly by arcade controller)
-            GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            ground.name = "SnowSlopeFloor";
+            // 1. Continuous sculpted 3D downhill mountain mesh (Glacier -> Forest/Cave -> Halfpipe -> Ski Village)
+            GameObject ground = new GameObject("SnowSlopeFloor");
             ground.tag = "SnowGround";
             ground.transform.SetParent(transform, false);
-            ground.transform.position = new Vector3(0f, -0.5f, slopeLength * 0.5f - 20f);
-            ground.transform.localScale = new Vector3(slopeWidth, 1f, slopeLength + 80f);
-            Renderer groundRenderer = ground.GetComponent<Renderer>();
+            Mesh mountainMesh = BuildMountainTerrainMesh();
+            MeshFilter mf = ground.AddComponent<MeshFilter>();
+            mf.sharedMesh = mountainMesh;
+            MeshRenderer groundRenderer = ground.AddComponent<MeshRenderer>();
             groundRenderer.sharedMaterial = snowMat;
             groundRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             groundRenderer.receiveShadows = true;
+            MeshCollider mc = ground.AddComponent<MeshCollider>();
+            mc.sharedMesh = mountainMesh;
 
-            // 2. Low sculpted snow berms. Course lines live in the snow shader.
-            //    Invisible guardrails keep riders on the run without a concrete chute.
-            BuildSnowBerms(bermMat);
-            BuildInvisibleGuardrails();
+            // 2. Illuminated START GATE at Glacier Summit (Z = 8m)
+            BuildArchway("StartGate", 8f, 34f, 10.5f, brightMetal, orangeGlowMat, magentaGlowMat, false, null);
 
-            // 3. Illuminated START GATE at Z = 8m
-            BuildArchway("StartGate", 8f, slopeWidth * 0.65f, 10f, brightMetal, orangeGlowMat, magentaGlowMat, false, null);
-
-            // 4. Five SSX kickers, mixed sizes, spaced for a hit every 6-8 seconds.
+            // 3. Five main-run SSX kickers seated on the real 3D mountain surface
             for (int i = 0; i < AlpineDaylight.KickerZ.Length; i++)
             {
                 Material lip = (i % 2 == 0) ? orangeGlowMat : cyanGlowMat;
                 int size = AlpineDaylight.KickerSize[i];
+                float kx = AlpineDaylight.KickerX[i];
+                float kz = AlpineDaylight.KickerZ[i];
+                float ky = MountainCourse.SampleHeight(kx, kz);
                 BuildKicker(
                     $"BigAirKicker_{i + 1}",
-                    new Vector3(AlpineDaylight.KickerX[i], 0f, AlpineDaylight.KickerZ[i]),
+                    new Vector3(kx, ky, kz),
                     bermMat,
                     lip,
                     size,
@@ -84,87 +85,86 @@ namespace AlpineShred
                     AlpineDaylight.KickerAirtime[i]);
             }
 
-            // 5. Three Elevated Grind Rails
-            BuildGrindRail("GrindRail_1", new Vector3(8.5f, 1.3f, 270f), 42f, railMat, cyanGlowMat);
-            BuildGrindRail("GrindRail_2", new Vector3(-7.5f, 1.5f, 560f), 50f, railMat, orangeGlowMat);
-            BuildGrindRail("GrindRail_3", new Vector3(0f, 1.6f, 840f), 56f, railMat, cyanGlowMat);
+            // 3b. Ice Cave Shortcut Exit Kicker (launches riders back out of the glowing ice tunnel!)
+            float caveExitZ = MountainCourse.CaveExitZ + 6f;
+            float caveExitX = MountainCourse.CaveCenterX;
+            BuildKicker(
+                "IceCaveExitKicker",
+                new Vector3(caveExitX, MountainCourse.SampleHeight(caveExitX, caveExitZ), caveExitZ),
+                bermMat,
+                cyanGlowMat,
+                1,
+                22.0f,
+                2.0f);
 
-            // 6. Five Glowing Checkpoint Arches
-            for (int c = 1; c <= 5; c++)
+            // 4. Four Elevated Grind Rails following the local downhill slope
+            BuildSlopedGrindRail("GrindRail_Glacier", MountainCourse.GetMainCenterX(310f) + 6f, 310f, 40f, railMat, cyanGlowMat);
+            BuildSlopedGrindRail("GrindRail_Forest", MountainCourse.GetMainCenterX(860f) - 5f, 860f, 46f, railMat, orangeGlowMat);
+            BuildSlopedGrindRail("GrindRail_Halfpipe", 0f, 1180f, 52f, railMat, cyanGlowMat);
+            BuildSlopedGrindRail("GrindRail_Village", MountainCourse.GetMainCenterX(1620f) - 6f, 1620f, 44f, railMat, orangeGlowMat);
+
+            // 5. Five Checkpoint Arches across the 2,000m descent
+            float[] cpZ = { 420f, 920f, 1460f, 1680f };
+            for (int c = 0; c < cpZ.Length; c++)
             {
-                float cz = c * 200f;
-                Material glow = (c % 2 == 0) ? magentaGlowMat : cyanGlowMat;
-                BuildArchway($"CheckpointArch_{c}", cz, 26f, 9.5f, brightMetal, glow, orangeGlowMat, true, "Checkpoint");
+                Material glow = (c % 2 == 0) ? cyanGlowMat : magentaGlowMat;
+                BuildArchway($"CheckpointArch_{c + 1}", cpZ[c], 28f, 10f, brightMetal, glow, orangeGlowMat, true, "Checkpoint");
             }
 
-            // 7. Checkered FINISH ARCHWAY at Z = 1150m
-            BuildArchway("FinishArchway", 1150f, 34f, 12f, brightMetal, finishMat, cyanGlowMat, true, "FinishGate");
+            // 6. Grand FINISH ARCHWAY at Alpine Ski Village Plaza (Z = 2000m)
+            BuildArchway("FinishArchway", MountainCourse.FinishZ, 38f, 12.5f, brightMetal, finishMat, cyanGlowMat, true, "FinishGate");
 
-            // 8. Ambient Falling Snow Particle System
+            // 7. Ambient Falling Snow Particle System
             BuildAmbientSnow();
         }
 
-        private void BuildSnowBerms(Material snowMat)
+        private Mesh BuildMountainTerrainMesh()
         {
-            CreateBermObject("LeftSnowBerm", BuildBermMesh(-1), snowMat);
-            CreateBermObject("RightSnowBerm", BuildBermMesh(1), snowMat);
-        }
+            const float zStart = -30f;
+            const float zEnd = MountainCourse.CourseLength + 60f;
+            const float zStep = 3f;
+            const int xSteps = 68; // 69 vertices across width -> silky-smooth halfpipe U-walls & berms
 
-        private void CreateBermObject(string name, Mesh mesh, Material snowMat)
-        {
-            GameObject go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            go.isStatic = true;
-            MeshFilter filter = go.AddComponent<MeshFilter>();
-            filter.sharedMesh = mesh;
-            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = snowMat;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            renderer.receiveShadows = true;
-        }
+            int zCount = Mathf.CeilToInt((zEnd - zStart) / zStep) + 1;
+            int xCount = xSteps + 1;
+            int vertCount = zCount * xCount;
 
-        private Mesh BuildBermMesh(int side)
-        {
-            float half = slopeWidth * 0.5f;
-            float z0 = -30f;
-            float z1 = slopeLength + 50f;
-            const int zSteps = 90;
-            const int xSteps = 7;
-            float[] xOff = { -0.35f, 0.45f, 1.25f, 2.15f, 3.05f, 4.05f, 5.35f };
-            float[] yBase = { 0.02f, 0.35f, 0.95f, 1.65f, 2.15f, 1.05f, 0.04f };
+            var verts = new Vector3[vertCount];
+            var norms = new Vector3[vertCount];
+            var uvs = new Vector2[vertCount];
+            var tris = new int[(zCount - 1) * xSteps * 6];
 
-            int vertCount = (zSteps + 1) * xSteps;
-            Vector3[] verts = new Vector3[vertCount];
-            Vector2[] uvs = new Vector2[vertCount];
-            int[] tris = new int[zSteps * (xSteps - 1) * 6];
-
-            for (int z = 0; z <= zSteps; z++)
+            for (int iz = 0; iz < zCount; iz++)
             {
-                float t = z / (float)zSteps;
-                float pz = Mathf.Lerp(z0, z1, t);
-                float wave = 0.5f + 0.5f * Mathf.Sin(pz * 0.031f + side * 1.4f);
-                float crest = Mathf.Lerp(1.5f, 2.5f, wave);
-                float crestScale = crest / 2.15f;
+                float z = zStart + iz * zStep;
+                MountainCourse.GetRideableBounds(z, out float minX, out float maxX);
+                float leftX = minX - 20f;
+                float rightX = maxX + 20f;
 
-                for (int x = 0; x < xSteps; x++)
+                for (int ix = 0; ix < xCount; ix++)
                 {
-                    float py = (x == 0 || x == xSteps - 1) ? yBase[x] : yBase[x] * crestScale;
-                    float px = side * (half + xOff[x]);
-                    int i = z * xSteps + x;
-                    verts[i] = new Vector3(px, py, pz);
-                    uvs[i] = new Vector2(x / (float)(xSteps - 1), t * 12f);
+                    float u = ix / (float)xSteps;
+                    float x = Mathf.Lerp(leftX, rightX, u);
+                    float y = MountainCourse.SampleHeight(x, z);
+                    int idx = iz * xCount + ix;
+                    verts[idx] = new Vector3(x, y, z);
+                    norms[idx] = MountainCourse.SampleNormal(x, z);
+                    uvs[idx] = new Vector2(
+                        MountainCourse.SampleLaneNormalizedX(x, z),
+                        MountainCourse.SampleGlacierTint(x, z));
                 }
             }
 
             int ti = 0;
-            for (int z = 0; z < zSteps; z++)
+            for (int iz = 0; iz < zCount - 1; iz++)
             {
-                for (int x = 0; x < xSteps - 1; x++)
+                for (int ix = 0; ix < xSteps; ix++)
                 {
-                    int i0 = z * xSteps + x;
+                    int i0 = iz * xCount + ix;
                     int i1 = i0 + 1;
-                    int i2 = i0 + xSteps;
+                    int i2 = i0 + xCount;
                     int i3 = i2 + 1;
+
                     tris[ti++] = i0;
                     tris[ti++] = i2;
                     tris[ti++] = i1;
@@ -174,43 +174,14 @@ namespace AlpineShred
                 }
             }
 
-            Mesh mesh = new Mesh { name = side < 0 ? "LeftSnowBerm" : "RightSnowBerm" };
+            Mesh mesh = new Mesh { name = "AlpineMountainTerrainMesh" };
             mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.vertices = verts;
+            mesh.normals = norms;
             mesh.uv = uvs;
             mesh.triangles = tris;
-            mesh.RecalculateNormals();
-            Vector3[] normals = mesh.normals;
-            float up = 0f;
-            for (int i = 0; i < normals.Length; i++) up += normals[i].y;
-            if (up < 0f)
-            {
-                for (int i = 0; i < tris.Length; i += 3)
-                {
-                    int swap = tris[i];
-                    tris[i] = tris[i + 1];
-                    tris[i + 1] = swap;
-                }
-
-                mesh.triangles = tris;
-                mesh.RecalculateNormals();
-            }
-
             mesh.RecalculateBounds();
             return mesh;
-        }
-
-        private void BuildInvisibleGuardrails()
-        {
-            for (int side = -1; side <= 1; side += 2)
-            {
-                GameObject rail = new GameObject(side < 0 ? "LeftGuardrail" : "RightGuardrail");
-                rail.transform.SetParent(transform, false);
-                float x = side * (slopeWidth * 0.5f + 4.15f);
-                rail.transform.position = new Vector3(x, 2.5f, slopeLength * 0.5f - 20f);
-                BoxCollider box = rail.AddComponent<BoxCollider>();
-                box.size = new Vector3(1.35f, 5.4f, slopeLength + 110f);
-            }
         }
 
         private void BuildKicker(string objName, Vector3 pos, Material frameMat, Material glowMat, int size, float launchSpeed, float airtime)
@@ -219,69 +190,66 @@ namespace AlpineShred
             root.transform.SetParent(transform, false);
             root.transform.position = pos;
 
+            MountainCourse.SampleSlopeDerivatives(pos.x, pos.z, out _, out float dydz);
+            float slopePitchDeg = -Mathf.Atan(dydz) * Mathf.Rad2Deg; // positive = downhill tilt
+
             float length = 12f + size * 3.2f;
             float height = 2.4f + size * 1.15f;
             float width = 12f + size * 1.4f;
-            float pitch = 16f + size * 3f;
+            float pitch = (16f + size * 3f) - slopePitchDeg * 0.45f;
 
             GameObject ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
             ramp.name = "RampDeck";
             ramp.transform.SetParent(root.transform, false);
-            ramp.transform.localPosition = new Vector3(0f, height * 0.42f, 0f);
+            ramp.transform.localPosition = new Vector3(0f, height * 0.35f, 0f);
             ramp.transform.localRotation = Quaternion.Euler(-pitch, 0f, 0f);
-            ramp.transform.localScale = new Vector3(width, 0.7f, length);
+            ramp.transform.localScale = new Vector3(width, 1.4f, length);
             Renderer deck = ramp.GetComponent<Renderer>();
             deck.sharedMaterial = frameMat;
             deck.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             deck.receiveShadows = true;
-            // Trigger deck so the rider keeps speed instead of catching the ramp collider.
             ramp.GetComponent<Collider>().isTrigger = true;
 
+            float lipZ = length * 0.46f;
+            float lipY = MountainCourse.SampleHeight(pos.x, pos.z + lipZ) - pos.y + height * 0.85f;
             GameObject lipGlow = GameObject.CreatePrimitive(PrimitiveType.Cube);
             lipGlow.name = "LaunchLipGlow";
             lipGlow.transform.SetParent(root.transform, false);
-            lipGlow.transform.localPosition = new Vector3(0f, height + 0.15f, length * 0.46f);
+            lipGlow.transform.localPosition = new Vector3(0f, lipY, lipZ);
             lipGlow.transform.localScale = new Vector3(width + 0.4f, 0.45f, 0.9f);
             DestroyCollider(lipGlow);
             lipGlow.GetComponent<Renderer>().sharedMaterial = glowMat;
 
-            for (int a = 0; a < 3; a++)
-            {
-                GameObject arrow = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                arrow.name = "KickerArrow";
-                arrow.transform.SetParent(root.transform, false);
-                arrow.transform.localPosition = new Vector3(0f, 0.35f + a * 0.08f, -length * 0.15f + a * 1.6f);
-                arrow.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
-                arrow.transform.localScale = new Vector3(1.6f, 0.12f, 1.6f);
-                DestroyCollider(arrow);
-                arrow.GetComponent<Renderer>().sharedMaterial = glowMat;
-            }
-
             GameObject trig = new GameObject("KickerTrigger");
             trig.tag = "Kicker";
             trig.transform.SetParent(root.transform, false);
-            trig.transform.localPosition = new Vector3(0f, height * 0.7f, length * 0.28f);
+            trig.transform.localPosition = new Vector3(0f, height * 0.55f, length * 0.25f);
             BoxCollider bc = trig.AddComponent<BoxCollider>();
             bc.isTrigger = true;
-            bc.size = new Vector3(width + 0.6f, height + 1.6f, length * 0.7f);
+            bc.size = new Vector3(width + 0.8f, height + 2.2f, length * 0.78f);
             KickerLaunch launch = trig.AddComponent<KickerLaunch>();
             launch.launchSpeed = launchSpeed;
-            launch.lipHeight = height + 0.35f;
+            launch.lipHeight = MountainCourse.SampleHeight(pos.x, pos.z + lipZ) + height * 0.85f + 0.35f;
             launch.sizeIndex = size;
             launch.targetAirtime = airtime;
         }
 
-        private void BuildGrindRail(string objName, Vector3 pos, float length, Material railMat, Material glowMat)
+        private void BuildSlopedGrindRail(string objName, float x, float zCenter, float length, Material railMat, Material glowMat)
         {
+            float yStart = MountainCourse.SampleHeight(x, zCenter - length * 0.5f) + 1.35f;
+            float yEnd = MountainCourse.SampleHeight(x, zCenter + length * 0.5f) + 1.35f;
+            float yMid = (yStart + yEnd) * 0.5f;
+            float pitchDeg = -Mathf.Atan2(yEnd - yStart, length) * Mathf.Rad2Deg;
+
             GameObject rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
             rail.name = objName;
             rail.tag = "GrindRail";
             rail.transform.SetParent(transform, false);
-            rail.transform.position = pos;
+            rail.transform.position = new Vector3(x, yMid, zCenter);
+            rail.transform.rotation = Quaternion.Euler(pitchDeg, 0f, 0f);
             rail.transform.localScale = new Vector3(0.45f, 0.28f, length);
             rail.GetComponent<Renderer>().sharedMaterial = railMat;
 
-            // Thin glowing top edge strip
             GameObject topStrip = GameObject.CreatePrimitive(PrimitiveType.Cube);
             topStrip.name = "RailGlowStrip";
             topStrip.transform.SetParent(rail.transform, false);
@@ -290,7 +258,6 @@ namespace AlpineShred
             DestroyCollider(topStrip);
             topStrip.GetComponent<Renderer>().sharedMaterial = glowMat;
 
-            // Grounded dark-steel support stanchions
             Material supportMat = CreateLitMat("GrindSupportMat", new Color(0.14f, 0.18f, 0.24f), 0.42f, 0.65f);
             for (int p = -2; p <= 2; p++)
             {
@@ -306,17 +273,24 @@ namespace AlpineShred
 
         private void BuildArchway(string objName, float zPos, float width, float height, Material metalMat, Material glowMat, Material accentMat, bool addTrigger, string triggerTag)
         {
+            float cx = MountainCourse.GetMainCenterX(zPos);
+            float cy = MountainCourse.SampleHeight(cx, zPos);
+
             GameObject root = new GameObject(objName);
             root.transform.SetParent(transform, false);
-            root.transform.position = new Vector3(0f, 0f, zPos);
+            root.transform.position = new Vector3(cx, cy, zPos);
 
             for (int s = -1; s <= 1; s += 2)
             {
+                float px = cx + s * width * 0.5f;
+                float py = MountainCourse.SampleHeight(px, zPos);
+                float pillarH = height + Mathf.Max(0f, cy - py) + 1.5f;
+
                 GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 pillar.name = "MetalSleeve";
                 pillar.transform.SetParent(root.transform, false);
-                pillar.transform.localPosition = new Vector3(s * width * 0.5f, height * 0.5f, 0f);
-                pillar.transform.localScale = new Vector3(0.78f, height, 0.78f);
+                pillar.transform.localPosition = new Vector3(s * width * 0.5f, (py - cy) + pillarH * 0.5f - 1.0f, 0f);
+                pillar.transform.localScale = new Vector3(0.78f, pillarH, 0.78f);
                 DestroyCollider(pillar);
                 pillar.GetComponent<Renderer>().sharedMaterial = metalMat;
 
@@ -324,6 +298,7 @@ namespace AlpineShred
                 strip.name = "NeonPillar";
                 strip.transform.SetParent(root.transform, false);
                 strip.transform.localPosition = new Vector3(s * (width * 0.5f - 0.42f), height * 0.5f, -0.18f);
+
                 strip.transform.localScale = new Vector3(0.18f, height * 0.96f, 0.24f);
                 DestroyCollider(strip);
                 strip.GetComponent<Renderer>().sharedMaterial = glowMat;

@@ -232,7 +232,7 @@ namespace AlpineShred
         {
             if (rider == null || _player == null) return;
             Vector3 pos = _player.transform.position + new Vector3(xOffset, 0f, 4.5f);
-            pos.y = _player.transform.position.y;
+            pos.y = MountainCourse.SampleHeight(pos.x, pos.z) + 0.2f;
             rider.position = pos;
             Rigidbody body = rider.GetComponent<Rigidbody>();
             if (body != null)
