@@ -17,6 +17,8 @@ namespace AlpineShred
         private Button _modeButton;
         private Text _modeButtonText;
         private Image _modeButtonBg;
+        private Text _audioButtonText;
+        private Image _audioButtonBg;
 
         private GameObject _dangerRoot;
         private Image _dangerBg;
@@ -67,6 +69,17 @@ namespace AlpineShred
             _modeButtonText = MakeText(btnObj.transform, "Label", "AVALANCHE MODE [V]", font, 21,
                 new Color(0.18f, 0.94f, 1f), TextAnchor.MiddleCenter);
             Stretch(_modeButtonText.rectTransform);
+
+            // 1b. Tidy Audio / Music toggle button right beneath Mode button (zero overlap!)
+            GameObject audObj = MakePanel(canvasObj.transform, "AudioModeToggle",
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(36f, -210f), new Vector2(268f, 40f), new Color(0.08f, 0.16f, 0.28f, 0.84f));
+            _audioButtonBg = audObj.GetComponent<Image>();
+            Button audBtn = audObj.AddComponent<Button>();
+            audBtn.onClick.AddListener(() => { if (AlpineAudioDirector.Instance != null) AlpineAudioDirector.Instance.CycleAudioMode(); });
+            _audioButtonText = MakeText(audObj.transform, "AudioLabel", "AUDIO: ON [M]", font, 19,
+                new Color(0.86f, 0.96f, 1f), TextAnchor.MiddleCenter);
+            Stretch(_audioButtonText.rectTransform);
 
             // 2. Top-center Danger Readout + Progress Track
             _dangerRoot = MakePanel(canvasObj.transform, "AvalancheDangerPanel",
@@ -160,6 +173,16 @@ namespace AlpineShred
 
             AvalancheState st = _director.State;
             bool active = st != AvalancheState.Off;
+
+            if (_audioButtonText != null && AlpineAudioDirector.Instance != null)
+            {
+                _audioButtonText.text = AlpineAudioDirector.Instance.AudioModeLabel();
+                _audioButtonBg.color = AlpineAudioDirector.Instance.IsMuted
+                    ? new Color(0.32f, 0.14f, 0.16f, 0.86f)
+                    : (AlpineAudioDirector.Instance.IsMusicMuted
+                        ? new Color(0.24f, 0.20f, 0.08f, 0.86f)
+                        : new Color(0.08f, 0.16f, 0.28f, 0.84f));
+            }
 
             if (_modeButtonText != null)
             {

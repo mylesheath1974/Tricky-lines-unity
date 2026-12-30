@@ -123,6 +123,10 @@ namespace AlpineShred.Editor
             GameObject avalancheObj = new GameObject("AvalancheChaseDirector");
             avalancheObj.AddComponent<AvalancheChaseDirector>();
             avalancheObj.AddComponent<AvalancheHUD>();
+
+            // 7c. SSX-Style Arcade Audio & Soundtrack Director
+            GameObject audioObj = new GameObject("AlpineAudioDirector");
+            audioObj.AddComponent<AlpineAudioDirector>();
             camRig.target = playerObj.transform;
             camRig.normalOffset = ChaseOffset;
             camRig.lookAheadOffset = ChaseLookAhead;
