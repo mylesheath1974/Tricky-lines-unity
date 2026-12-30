@@ -32,7 +32,7 @@ namespace AlpineShred
 
         public void BuildEmitters()
         {
-            _uberBurst = CreateBurst("UberFireworkBurst", new Color(0.15f, 0.95f, 1f), new Color(0.95f, 0.25f, 0.85f));
+            _uberBurst = CreateBurst("UberFireworkBurst", new Color(0.08f, 0.95f, 1f), new Color(1f, 0.22f, 0.78f));
             _finishBurstA = CreateBurst("FinishFireworkCyan", new Color(0.12f, 0.92f, 1f), Color.white);
             _finishBurstB = CreateBurst("FinishFireworkMagenta", new Color(0.95f, 0.28f, 0.82f), new Color(1f, 0.85f, 0.2f));
             _finishBurstC = CreateBurst("FinishFireworkGold", new Color(1f, 0.82f, 0.18f), new Color(1f, 0.45f, 0.12f));
@@ -120,7 +120,7 @@ namespace AlpineShred
         public void PlayUberBurst()
         {
             Vector3 pos = followTarget != null
-                ? followTarget.position + new Vector3(0f, 6.5f, 4f)
+                ? followTarget.position + new Vector3(0f, 4.2f, 14f)
                 : transform.position + Vector3.up * 8f;
             PlayAt(_uberBurst, pos);
         }
@@ -152,8 +152,8 @@ namespace AlpineShred
             main.loop = false;
             main.duration = 1.4f;
             main.startLifetime = 1.15f;
-            main.startSpeed = 9.5f;
-            main.startSize = 0.38f;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(7.5f, 13.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.75f, 1.35f);
             main.startColor = a;
             main.maxParticles = 40;
             main.gravityModifier = 0.55f;
@@ -189,7 +189,7 @@ namespace AlpineShred
             size.enabled = true;
             size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0.05f));
 
-            VerticalSliceSlope.ApplyUrpParticleMaterial(go.GetComponent<ParticleSystemRenderer>(), a);
+            VerticalSliceSlope.ApplyUrpParticleMaterial(go.GetComponent<ParticleSystemRenderer>(), Color.white);
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             return ps;
         }

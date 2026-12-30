@@ -2,17 +2,17 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
 {
     Properties
     {
-        _ZenithColor ("Zenith Color", Color) = (0.07843, 0.39216, 0.82353, 1)
-        _MidColor ("Sky Cyan", Color) = (0.38824, 0.72157, 1, 1)
-        _HorizonColor ("Horizon Color", Color) = (0.86667, 0.94902, 1, 1)
-        _SunColor ("Sun Glow", Color) = (1, 0.90980, 0.70980, 1)
-        _CloudColor ("Cloud Color", Color) = (0.96, 0.98, 1, 1)
-        _SunDirection ("Sun Direction", Vector) = (-0.20, 0.64, 0.74, 0)
-        _CloudCoverage ("Cloud Coverage", Range(0, 1)) = 0.46
-        _CloudIntensity ("Cloud Intensity", Range(0, 2)) = 0.85
-        _SunDiscPower ("Sun Disc Power", Range(32, 4000)) = 900
-        _SunGlow ("Sun Glare", Range(0, 3)) = 1.15
-        _Exposure ("Exposure", Range(0.2, 3)) = 1.08
+        _ZenithColor ("Zenith Color", Color) = (0.04, 0.21, 0.54, 1)
+        _MidColor ("Sky Azure", Color) = (0.18, 0.48, 0.88, 1)
+        _HorizonColor ("Horizon Color", Color) = (0.74, 0.87, 0.98, 1)
+        _SunColor ("Sun Glow", Color) = (1.0, 0.91, 0.72, 1)
+        _CloudColor ("Cloud Color", Color) = (0.95, 0.97, 1.0, 1)
+        _SunDirection ("Sun Direction", Vector) = (-0.38, 0.59, 0.71, 0)
+        _CloudCoverage ("Cloud Coverage", Range(0, 1)) = 0.62
+        _CloudIntensity ("Cloud Intensity", Range(0, 2)) = 0.92
+        _SunDiscPower ("Sun Disc Power", Range(32, 4000)) = 1600
+        _SunGlow ("Sun Glare", Range(0, 3)) = 0.55
+        _Exposure ("Exposure", Range(0.2, 3)) = 0.96
     }
 
     SubShader
@@ -83,11 +83,19 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
+            float CloudFbm(float2 p)
+            {
+                float v = 0.0;
+                v += Noise21(p) * 0.55;
+                v += Noise21(p * 2.15 + 3.7) * 0.30;
+                v += Noise21(p * 4.55 - 2.4) * 0.15;
+                return v;
+            }
+
             Varyings Vert(Attributes input)
             {
                 Varyings output;
                 output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
-                // Metal + URP reversed-Z clips a skybox that is not pinned to the far plane.
 #if defined(UNITY_REVERSED_Z)
                 output.positionCS.z = 1.0e-4 * output.positionCS.w;
 #else
@@ -104,26 +112,33 @@ Shader "TrickyLines/TrickyAlpineSkyboxURP"
                 float sunDot = saturate(dot(dir, sunDir));
                 float height = saturate(dir.y);
 
-                float3 sky = lerp(_HorizonColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.32, height));
-                sky = lerp(sky, _ZenithColor.rgb, smoothstep(0.16, 0.88, height));
-                // Keep the bowl below the horizon the same ice-bright color as the haze.
-                sky = lerp(_HorizonColor.rgb, sky, saturate(dir.y * 10.0 + 0.15));
+                // Crisp high-altitude gradient: luminous alpine horizon -> vibrant azure -> deep cobalt zenith
+                float3 sky = lerp(_HorizonColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.28, height));
+                sky = lerp(sky, _ZenithColor.rgb, smoothstep(0.18, 0.85, height));
+                sky = lerp(_HorizonColor.rgb * 0.92, sky, saturate(dir.y * 8.0 + 0.20));
 
-                float horizon = pow(saturate(1.0 - abs(dir.y) * 2.35), 2.2);
-                sky += _SunColor.rgb * horizon * (0.18 + pow(sunDot, 1.35) * 0.55);
+                // Controlled sunlit horizon warmth (no white washout)
+                float horizonBand = pow(saturate(1.0 - abs(dir.y) * 2.6), 2.5);
+                sky += _SunColor.rgb * horizonBand * (0.08 + pow(sunDot, 2.2) * 0.26);
 
-                float sunDisc = pow(sunDot, _SunDiscPower);
-                float sunGlare = pow(sunDot, 7.0) * _SunGlow;
-                sky += _SunColor.rgb * (sunDisc * 6.0 + sunGlare);
+                // Sharp alpine sun disc + tight aureole halo
+                float sunDisc = smoothstep(0.9982, 0.9994, sunDot);
+                float sunCorona = pow(sunDot, 36.0) * 0.55;
+                float sunGlare = pow(sunDot, 6.0) * (_SunGlow * 0.32);
+                sky += _SunColor.rgb * (sunDisc * 3.2 + sunCorona + sunGlare);
 
-                // _TimeParameters is the SRP clock. Built-in _Time is not always declared for Metal.
-                float drift = _TimeParameters.x * 0.008;
-                float2 cloudUv = dir.xz / max(0.22, dir.y + 0.42);
-                float n1 = Noise21(cloudUv * 1.7 + drift);
-                float n2 = Noise21(cloudUv * 3.6 - drift * 1.4 + 4.2);
-                float cloud = saturate(n1 * 0.65 + n2 * 0.5 - (1.05 - _CloudCoverage));
-                cloud *= smoothstep(0.02, 0.22, dir.y);
-                float3 cloudCol = lerp(_CloudColor.rgb, _SunColor.rgb, pow(sunDot, 2.2) * 0.55);
+                // High-altitude wispy alpine clouds with sunlit tops and cool shadow undersides
+                float drift = _TimeParameters.x * 0.006;
+                float2 cloudUv = dir.xz / max(0.18, dir.y + 0.34);
+                float cMain = CloudFbm(cloudUv * float2(1.15, 1.65) + float2(drift, drift * 0.35));
+                float cLit = CloudFbm(cloudUv * float2(1.15, 1.65) + float2(drift, drift * 0.35) + sunDir.xz * 0.08);
+                float cloud = smoothstep(0.92 - _CloudCoverage * 0.58, 0.92 - _CloudCoverage * 0.58 + 0.28, cMain);
+                cloud *= smoothstep(0.02, 0.20, dir.y) * (1.0 - smoothstep(0.68, 0.95, dir.y) * 0.5);
+
+                float cloudShade = saturate((cLit - cMain) * 2.6 + 0.65);
+                float3 cloudShadowCol = float3(0.62, 0.75, 0.90);
+                float3 cloudLitCol = lerp(_CloudColor.rgb, _SunColor.rgb, pow(sunDot, 3.0) * 0.45);
+                float3 cloudCol = lerp(cloudShadowCol, cloudLitCol, cloudShade);
                 sky = lerp(sky, cloudCol, cloud * _CloudIntensity);
 
                 sky *= _Exposure;

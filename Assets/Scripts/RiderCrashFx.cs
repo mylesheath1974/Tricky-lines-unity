@@ -3,12 +3,14 @@ using UnityEngine.Rendering;
 
 namespace AlpineShred
 {
-    /// <summary>Soft, transparent snow spray shared by every crashing rider.</summary>
+    /// <summary>Soft, transparent snow spray shared by every crashing rider, plus soft glowing particles for boost & fireworks.</summary>
     public class RiderCrashFx : MonoBehaviour
     {
         ParticleSystem _ps;
         static RiderCrashFx _instance;
         static Material _sprayMaterial;
+        static Material _glowMaterial;
+        static Texture2D _softDiscTex;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void SoftenSceneSpray()
@@ -18,34 +20,64 @@ namespace AlpineShred
             {
                 ParticleSystem ps = systems[i];
                 if (ps == null) continue;
-                bool ambient = ps.gameObject.name == "AmbientSnowFX";
-                if (!ambient && ps.gameObject.name.IndexOf("SnowSpray", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string n = ps.gameObject.name ?? "";
+                bool ambient = n == "AmbientSnowFX";
+                bool spray = n.IndexOf("SnowSpray", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                bool boost = n.IndexOf("BoostTrail", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                bool firework = n.IndexOf("Firework", System.StringComparison.OrdinalIgnoreCase) >= 0;
+
                 ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
                 if (renderer == null) continue;
+
+                if (boost || firework)
+                {
+                    renderer.renderMode = ParticleSystemRenderMode.Billboard;
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
+                    renderer.receiveShadows = false;
+                    renderer.sharedMaterial = SharedGlowMaterial();
+                    if (boost)
+                    {
+                        var main = ps.main;
+                        main.startSize = new ParticleSystem.MinMaxCurve(0.48f, 0.82f);
+                        main.startLifetime = 0.38f;
+                        main.startColor = new Color(0.08f, 0.92f, 1.0f, 0.95f);
+                        var col = ps.colorOverLifetime;
+                        col.enabled = true;
+                        Gradient bg = new Gradient();
+                        bg.SetKeys(
+                            new[] { new GradientColorKey(new Color(0.25f, 0.95f, 1f), 0f), new GradientColorKey(new Color(1f, 0.72f, 0.18f), 0.6f), new GradientColorKey(Color.white, 1f) },
+                            new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.60f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                        col.color = bg;
+                    }
+                    continue;
+                }
+
+                if (!ambient && !spray) continue;
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
                 renderer.sharedMaterial = SharedSprayMaterial();
                 if (ambient) continue;
-                // Soft puffs need more size and a cooler tint to read against white snow.
-                var main = ps.main;
-                main.startSize = new ParticleSystem.MinMaxCurve(0.4f, 0.65f);
-                main.startColor = new Color(0.66f, 0.79f, 0.96f, 1f);
-                main.maxParticles = 90;
-                main.startLifetime = 0.45f;
-                main.startSpeed = 2.5f;
-                main.gravityModifier = 0.3f;
+
+                // Soft powdery snow spray puffs that read cleanly against sculpted alpine snow.
+                var smain = ps.main;
+                smain.startSize = new ParticleSystem.MinMaxCurve(0.54f, 0.90f);
+                smain.startColor = new Color(0.72f, 0.84f, 0.98f, 1f);
+                smain.maxParticles = 95;
+                smain.startLifetime = 0.48f;
+                smain.startSpeed = 2.7f;
+                smain.gravityModifier = 0.28f;
                 ps.transform.localPosition += Vector3.up * 0.15f;
                 var inherit = ps.inheritVelocity;
                 inherit.enabled = true;
                 inherit.mode = ParticleSystemInheritVelocityMode.Initial;
-                inherit.curveMultiplier = 0.75f;
+                inherit.curveMultiplier = 0.72f;
                 Gradient g = new Gradient();
-                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                    new[] { new GradientAlphaKey(0.55f, 0f), new GradientAlphaKey(0.35f, 0.5f), new GradientAlphaKey(0f, 1f) });
-                var col = ps.colorOverLifetime;
-                col.enabled = true;
-                col.color = g;
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(0.82f, 0.91f, 1f), 1f) },
+                    new[] { new GradientAlphaKey(0.84f, 0f), new GradientAlphaKey(0.52f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                var scol = ps.colorOverLifetime;
+                scol.enabled = true;
+                scol.color = g;
             }
         }
 
@@ -106,26 +138,32 @@ namespace AlpineShred
                 Vector3 o = Random.insideUnitSphere;
                 e.position = point + new Vector3(o.x * 0.4f, 0.1f + Mathf.Abs(o.y) * 0.15f, o.z * 0.4f);
                 e.velocity = velocity * 0.45f + new Vector3(o.x, Mathf.Abs(o.y) + 0.4f, o.z) * spread;
-                e.startSize = Random.Range(0.25f, 0.55f);
+                e.startSize = Random.Range(0.28f, 0.58f);
                 e.startLifetime = Random.Range(0.4f, 0.8f);
-                e.startColor = new Color(0.86f, 0.92f, 1f, Random.Range(0.25f, 0.45f));
+                e.startColor = new Color(0.88f, 0.94f, 1f, Random.Range(0.32f, 0.55f));
                 _ps.Emit(e, 1);
             }
         }
 
-        static Material SharedSprayMaterial()
+        public static Material SharedSprayMaterial()
         {
-            if (_sprayMaterial == null) _sprayMaterial = MakeMaterial();
+            if (_sprayMaterial == null) _sprayMaterial = MakeMaterial("CrashSpray", false);
             return _sprayMaterial;
         }
 
-        static Material MakeMaterial()
+        public static Material SharedGlowMaterial()
+        {
+            if (_glowMaterial == null) _glowMaterial = MakeMaterial("TrickySoftGlow", false);
+            return _glowMaterial;
+        }
+
+        static Material MakeMaterial(string matName, bool additive)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
             bool urp = shader != null;
             if (shader == null) shader = Shader.Find("Sprites/Default");
             if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
-            Material m = new Material(shader) { name = "CrashSpray" };
+            Material m = new Material(shader) { name = matName };
             Texture2D tex = SoftDisc();
             m.mainTexture = tex;
             if (urp)
@@ -133,21 +171,23 @@ namespace AlpineShred
                 m.SetTexture("_BaseMap", tex);
                 m.SetColor("_BaseColor", Color.white);
                 m.SetFloat("_Surface", 1f);
-                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_Blend", additive ? 2f : 0f);
                 m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_DstBlend", (float)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
                 if (m.HasProperty("_SrcBlendAlpha")) m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
                 if (m.HasProperty("_DstBlendAlpha")) m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
                 m.SetFloat("_ZWrite", 0f);
                 m.SetOverrideTag("RenderType", "Transparent");
                 m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                if (additive) m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
                 m.renderQueue = (int)RenderQueue.Transparent;
             }
             return m;
         }
 
-        static Texture2D SoftDisc()
+        public static Texture2D SoftDisc()
         {
+            if (_softDiscTex != null) return _softDiscTex;
             const int n = 64;
             Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
             for (int y = 0; y < n; y++)
@@ -158,7 +198,8 @@ namespace AlpineShred
                     t.SetPixel(x, y, new Color(1f, 1f, 1f, a * a * (3f - 2f * a)));
                 }
             t.Apply(false, true);
-            return t;
+            _softDiscTex = t;
+            return _softDiscTex;
         }
     }
 }

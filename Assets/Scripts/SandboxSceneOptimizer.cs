@@ -142,13 +142,13 @@ namespace AlpineShred
                 bool main = cam == keep;
                 cam.enabled = main;
                 if (!main) continue;
-                cam.allowHDR = false;
+                cam.allowHDR = true;
                 cam.allowMSAA = true;
                 UniversalAdditionalCameraData data = cam.GetUniversalAdditionalCameraData();
                 if (data == null) continue;
                 data.renderShadows = true;
-                data.renderPostProcessing = false;
-                data.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+                data.renderPostProcessing = true;
+                data.antialiasing = AntialiasingMode.None;
             }
 
             AudioListener[] listeners = FindObjectsOfType<AudioListener>();
@@ -191,20 +191,20 @@ namespace AlpineShred
 
         private static void TunePipeline()
         {
-            QualitySettings.shadowDistance = 40f;
+            QualitySettings.shadowDistance = 75f;
             QualitySettings.shadowCascades = 2;
             UniversalRenderPipelineAsset urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (urp == null) urp = QualitySettings.renderPipeline as UniversalRenderPipelineAsset;
             if (urp == null) return;
 
-            urp.shadowDistance = 40f;
-            urp.supportsHDR = false;
+            urp.shadowDistance = 75f;
+            urp.supportsHDR = true;
             urp.supportsCameraDepthTexture = false;
             urp.supportsCameraOpaqueTexture = false;
             urp.msaaSampleCount = 2;
 
             bool retina = Application.isEditor && (Screen.dpi >= 140f || Screen.width >= 1800 || Screen.height >= 1100);
-            urp.renderScale = retina ? 0.75f : 1f;
+            urp.renderScale = 1f;
         }
 
         private static void EnableInstancingAndStatic()
@@ -275,9 +275,9 @@ namespace AlpineShred
                 float dz = Mathf.Abs(renderer.bounds.center.z - pz);
                 if (rider)
                 {
-                    renderer.shadowCastingMode = dz > 40f ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                    renderer.shadowCastingMode = dz > 75f ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 }
-                else if (dz > 40f)
+                else if (dz > 75f)
                 {
                     renderer.shadowCastingMode = ShadowCastingMode.Off;
                 }

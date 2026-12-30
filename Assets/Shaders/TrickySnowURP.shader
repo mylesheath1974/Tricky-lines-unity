@@ -2,20 +2,20 @@ Shader "TrickyLines/TrickySnowURP"
 {
     Properties
     {
-        _BaseColor ("Snow Albedo", Color) = (0.95, 0.98, 1.0, 1)
-        _ShadowTint ("Shadow Tint", Color) = (0.55, 0.74, 0.98, 1)
-        _RimColor ("Rim Color", Color) = (0.70, 0.90, 1.0, 1)
-        _RimPower ("Rim Power", Range(0.5, 8)) = 3.0
-        _SparkleIntensity ("Sparkle Intensity", Range(0, 4)) = 1.6
-        _SparkleScale ("Sparkle Scale", Range(8, 180)) = 84
-        _DetailStrength ("Slope Detail", Range(0, 1)) = 0.32
-        _Smoothness ("Smoothness", Range(0, 1)) = 0.48
-        _CorduroyStrength ("Corduroy Strength", Range(0, 1)) = 0.22
+        _BaseColor ("Snow Albedo", Color) = (0.93, 0.96, 1.0, 1)
+        _ShadowTint ("Shadow Tint", Color) = (0.40, 0.56, 0.78, 1)
+        _RimColor ("Rim Color", Color) = (0.82, 0.93, 1.0, 1)
+        _RimPower ("Rim Power", Range(0.5, 8)) = 3.2
+        _SparkleIntensity ("Sparkle Intensity", Range(0, 4)) = 1.05
+        _SparkleScale ("Sparkle Scale", Range(8, 180)) = 72
+        _DetailStrength ("Slope Detail", Range(0, 1)) = 0.42
+        _Smoothness ("Smoothness", Range(0, 1)) = 0.46
+        _CorduroyStrength ("Corduroy Strength", Range(0, 1)) = 0.42
         _CorduroyScale ("Corduroy Scale", Range(1, 24)) = 6.5
         _Markings ("Course Markings", Range(0, 1)) = 1
         _CourseHalfWidth ("Course Half Width", Float) = 24
-        _LineColorA ("Cyan Line", Color) = (0.05, 0.92, 1, 1)
-        _LineColorB ("Orange Line", Color) = (1, 0.48, 0.06, 1)
+        _LineColorA ("Cyan Line", Color) = (0.04, 0.84, 0.98, 1)
+        _LineColorB ("Orange Line", Color) = (0.98, 0.46, 0.06, 1)
         _KickerX ("Kicker X", Vector) = (0, -8, 7, 0)
         _KickerZ ("Kicker Z", Vector) = (200, 420, 640, 860)
         _KickerX5 ("Kicker X 5", Float) = -3
@@ -89,6 +89,28 @@ Shader "TrickyLines/TrickySnowURP"
                 return frac(p.x * p.y);
             }
 
+            float ValueNoise(float2 p)
+            {
+                float2 i = floor(p);
+                float2 f = frac(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float a = Hash21(i);
+                float b = Hash21(i + float2(1.0, 0.0));
+                float c = Hash21(i + float2(0.0, 1.0));
+                float d = Hash21(i + float2(1.0, 1.0));
+                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+            }
+
+            float SnowHeight(float2 xz, float powderMask)
+            {
+                float macro = ValueNoise(xz * float2(0.08, 0.05)) * 0.65
+                            + ValueNoise(xz * float2(0.20, 0.13) + 7.3) * 0.35;
+                float2 windUv = float2(xz.x * 0.30 + xz.y * 0.13, xz.y * 0.17 - xz.x * 0.08);
+                float ripple = ValueNoise(windUv * 1.4) * 0.6 + ValueNoise(windUv * 3.0 + 4.1) * 0.4;
+                float micro = ValueNoise(xz * 2.1 + 13.7);
+                return macro * 0.58 + ripple * (0.26 + 0.52 * powderMask) + micro * 0.10;
+            }
+
             Varyings Vert(Attributes input)
             {
                 Varyings output;
@@ -116,48 +138,89 @@ Shader "TrickyLines/TrickySnowURP"
 
             half4 Frag(Varyings input) : SV_Target
             {
-                float3 normalWS = normalize(input.normalWS);
-                float groove = cos(input.positionWS.x * _CorduroyScale);
-                float3 groomNormal = normalize(normalWS + float3(groove, 0.0, 0.0) * (0.09 * _CorduroyStrength));
-                float3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                float3 baseNormal = normalize(input.normalWS);
+                float2 xz = input.positionWS.xz;
+                float3 toCam = _WorldSpaceCameraPos - input.positionWS;
+                float camDist = length(toCam);
+                float3 viewDirWS = toCam / max(camDist, 0.0001);
 
-                // Per-pixel shadow coords. The run is one huge quad, so a vertex-interpolated
-                // cascade coordinate would smear tree shadows across the whole slope.
+                // Groomed corduroy in center of run, soft wind-rippled powder on outer shoulders & berms
+                float distFromCenter = abs(xz.x);
+                float powderMask = smoothstep(_CourseHalfWidth - 6.0, _CourseHalfWidth - 1.2, distFromCenter);
+                float groomMask = (1.0 - powderMask) * _Markings;
+
+                // Distance-faded procedural normals (zero distant moiré/aliasing!)
+                float detailFade = saturate(1.0 - (camDist - 25.0) / 90.0);
+                float eps = 0.30;
+                float hC = SnowHeight(xz, powderMask);
+                float hX = SnowHeight(xz + float2(eps, 0.0), powderMask);
+                float hZ = SnowHeight(xz + float2(0.0, eps), powderMask);
+                float bumpAmp = lerp(0.32, 0.68, powderMask) * _DetailStrength * detailFade;
+                float3 procPerturb = float3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * bumpAmp;
+
+                // Smooth groomed corduroy tracks fading cleanly with distance
+                float cordFade = saturate(1.0 - (camDist - 18.0) / 68.0);
+                float cordPhase = xz.x * _CorduroyScale + sin(xz.y * 0.065) * 0.30;
+                float groove = cos(cordPhase);
+                float grooveSlope = -sin(cordPhase);
+                float cordStrength = _CorduroyStrength * groomMask * cordFade;
+                float3 cordPerturb = float3(grooveSlope * 0.11 * cordStrength, 0.0, 0.0);
+
+                float3 snowNormal = normalize(baseNormal + procPerturb + cordPerturb);
+
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
-                float ndotl = saturate(dot(groomNormal, mainLight.direction));
+                float ndotl = saturate(dot(snowNormal, mainLight.direction));
+                float rawNdotl = saturate(dot(baseNormal, mainLight.direction));
                 float shadow = mainLight.shadowAttenuation;
-                float3 ambient = SampleSH(normalWS);
 
-                float cord = lerp(0.90, 1.0, groove * 0.5 + 0.5);
-                float grain = Hash21(floor(input.positionWS.xz * 14.0));
-                float detail = lerp(1.0, cord, _CorduroyStrength);
-                detail *= lerp(1.0, 0.94 + grain * 0.10, _DetailStrength);
+                // Subtle cool-blue valley shading + crisp groomed track modulation
+                float valley = smoothstep(0.26, 0.78, hC);
+                float cordShade = lerp(0.93, 1.02, groove * 0.5 + 0.5);
+                float surfaceDetail = lerp(1.0, cordShade, cordStrength * 0.78);
+                surfaceDetail *= lerp(0.94, 1.03, valley);
 
-                float3 albedo = _BaseColor.rgb * detail;
-                float3 color = albedo * (mainLight.color * ndotl * shadow + ambient);
+                float bermShade = lerp(1.0, 0.94, powderMask * 0.65);
+                float3 albedo = _BaseColor.rgb * surfaceDetail * bermShade;
 
-                float shadowMask = saturate(1.0 - shadow * max(ndotl, 0.15));
-                color = lerp(color, color * _ShadowTint.rgb, shadowMask * 0.62);
+                // Bright sunlit alpine snow + clean cool slate-blue cast shadows (never blown out, never neon cyan!)
+                float3 directLight = mainLight.color * (ndotl * shadow * 0.94);
+                float3 ambient = SampleSH(snowNormal) * 0.52;
+                float litFactor = saturate(shadow * smoothstep(0.05, 0.52, rawNdotl));
+                float3 shadowBounce = _ShadowTint.rgb * 0.68;
+                float3 indirectLight = lerp(shadowBounce, ambient, litFactor);
 
+                float3 color = albedo * (directLight + indirectLight);
+
+                // Clean ice-sheen specular on sunlit snow facets
                 float3 halfDir = normalize(mainLight.direction + viewDirWS);
-                float spec = pow(saturate(dot(groomNormal, halfDir)), lerp(16.0, 72.0, _Smoothness));
-                color += spec * mainLight.color * shadow * 0.22;
+                float spec = pow(saturate(dot(snowNormal, halfDir)), lerp(28.0, 96.0, _Smoothness));
+                color += spec * mainLight.color * shadow * 0.16;
 
-                float sparkleCell = Hash21(floor(input.positionWS.xz * _SparkleScale) + floor(viewDirWS.xz * 10.0));
-                float sparkleGate = smoothstep(0.955, 0.992, sparkleCell);
-                float sparkleView = pow(saturate(dot(viewDirWS, reflect(-mainLight.direction, groomNormal))), 36.0);
-                color += sparkleGate * sparkleView * _SparkleIntensity * float3(0.92, 0.97, 1.0);
+                // Fine close-range crystal glints (faded past 38m so zero dotted lines!)
+                float sparkleFade = saturate(1.0 - (camDist - 6.0) / 32.0);
+                if (_SparkleIntensity > 0.01 && sparkleFade > 0.01)
+                {
+                    float2 spCell = floor(xz * _SparkleScale);
+                    float2 spView = floor(viewDirWS.xz * 9.0);
+                    float sparkleHash = Hash21(spCell + spView * 1.9);
+                    float sparkleGate = smoothstep(0.976, 0.997, sparkleHash);
+                    float sparkleSpec = pow(saturate(dot(viewDirWS, reflect(-mainLight.direction, baseNormal))), 14.0);
+                    color += sparkleGate * (0.25 + sparkleSpec * 1.1) * _SparkleIntensity * sparkleFade * shadow * float3(1.0, 0.99, 0.96);
+                }
 
-                float fresnel = pow(1.0 - saturate(dot(normalWS, viewDirWS)), _RimPower);
-                color += _RimColor.rgb * fresnel * 0.28 * shadow;
+                // Subtle cool alpine rim sheen
+                float fresnel = pow(1.0 - saturate(dot(snowNormal, viewDirWS)), _RimPower);
+                color += _RimColor.rgb * fresnel * 0.14 * shadow;
 
-                float edge = _CourseHalfWidth - abs(input.positionWS.x);
-                float edgeLine = saturate(1.0 - abs(edge - 1.15) / 0.22) * _Markings;
-                float side = step(0.0, input.positionWS.x);
+                // Crisp course boundary lines (cyan left, orange right)
+                float edge = _CourseHalfWidth - abs(xz.x);
+                float edgeLine = saturate(1.0 - abs(edge - 1.15) / 0.24) * _Markings;
+                float side = step(0.0, xz.x);
                 float3 lineCol = lerp(_LineColorA.rgb, _LineColorB.rgb, side);
-                color = lerp(color, lineCol * 1.25, edgeLine * 0.94);
+                color = lerp(color, lineCol * (0.82 + 0.30 * shadow), edgeLine * 0.88);
 
+                // Kicker approach chevrons
                 float c0 = ChevronMask(input.positionWS, _KickerX.x, _KickerZ.x);
                 float c1 = ChevronMask(input.positionWS, _KickerX.y, _KickerZ.y);
                 float c2 = ChevronMask(input.positionWS, _KickerX.z, _KickerZ.z);
@@ -168,7 +231,7 @@ Shader "TrickyLines/TrickySnowURP"
                 chevronCol = lerp(chevronCol, _LineColorA.rgb, step(0.01, c1));
                 chevronCol = lerp(chevronCol, _LineColorB.rgb, step(0.01, c2));
                 chevronCol = lerp(chevronCol, _LineColorA.rgb, step(0.01, c3));
-                color = lerp(color, chevronCol * 1.3, saturate(chevron) * 0.9);
+                color = lerp(color, chevronCol * 0.98, saturate(chevron) * 0.86);
 
                 color = MixFog(color, input.fogFactor);
                 return half4(color, 1);

@@ -40,14 +40,14 @@ namespace AlpineShred
                 DestroyImmediate(transform.GetChild(i).gameObject);
             }
 
-            Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.36f, true);
-            Material bermMat = CreateSnowMat("BermSnowMat", new Color(0.97f, 0.99f, 1f, 1f), 0.18f, false);
-            Material brightMetal = CreateLitMat("AlpineMetalMat", new Color(0.78f, 0.84f, 0.90f), 0.32f, 0.62f);
-            Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", AlpineDaylight.LineCyan, 3.6f);
-            Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", AlpineDaylight.LineOrange, 3.4f);
-            Material magentaGlowMat = CreateEmissiveMat("MagentaAccentMat", new Color(1f, 0.28f, 0.72f), 3.2f);
-            Material railMat = CreateLitMat("GrindRailMat", new Color(0.90f, 0.95f, 1.0f), 0.18f, 0.85f);
-            Material finishMat = CreateEmissiveMat("FinishBannerMat", new Color(0.85f, 0.98f, 1.0f), 2.4f);
+            Material snowMat = CreateSnowMat("SnowRunMat", AlpineDaylight.SnowWhite, 0.48f, true);
+            Material bermMat = CreateSnowMat("BermSnowMat", new Color(0.84f, 0.90f, 0.97f, 1f), 0.52f, false);
+            Material brightMetal = CreateLitMat("AlpineMetalMat", new Color(0.14f, 0.18f, 0.26f), 0.34f, 0.68f);
+            Material cyanGlowMat = CreateEmissiveMat("CyanNeonMat", AlpineDaylight.LineCyan, 1.9f);
+            Material orangeGlowMat = CreateEmissiveMat("OrangeAccentMat", AlpineDaylight.LineOrange, 1.85f);
+            Material magentaGlowMat = CreateEmissiveMat("MagentaAccentMat", new Color(0.98f, 0.24f, 0.66f), 1.8f);
+            Material railMat = CreateLitMat("GrindRailMat", new Color(0.86f, 0.91f, 0.97f), 0.16f, 0.88f);
+            Material finishMat = CreateEmissiveMat("FinishBannerMat", new Color(1f, 0.82f, 0.22f), 1.7f);
 
             // 1. Main wide snow run (flat in physics space; downhill speed driven cleanly by arcade controller)
             GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -77,7 +77,7 @@ namespace AlpineShred
                 BuildKicker(
                     $"BigAirKicker_{i + 1}",
                     new Vector3(AlpineDaylight.KickerX[i], 0f, AlpineDaylight.KickerZ[i]),
-                    snowMat,
+                    bermMat,
                     lip,
                     size,
                     AlpineDaylight.KickerLaunchSpeed[i],
@@ -281,16 +281,26 @@ namespace AlpineShred
             rail.transform.localScale = new Vector3(0.45f, 0.28f, length);
             rail.GetComponent<Renderer>().sharedMaterial = railMat;
 
-            // Support posts
-            for (int p = -1; p <= 1; p++)
+            // Thin glowing top edge strip
+            GameObject topStrip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            topStrip.name = "RailGlowStrip";
+            topStrip.transform.SetParent(rail.transform, false);
+            topStrip.transform.localPosition = new Vector3(0f, 0.52f, 0f);
+            topStrip.transform.localScale = new Vector3(0.55f, 0.22f, 1.0f);
+            DestroyCollider(topStrip);
+            topStrip.GetComponent<Renderer>().sharedMaterial = glowMat;
+
+            // Grounded dark-steel support stanchions
+            Material supportMat = CreateLitMat("GrindSupportMat", new Color(0.14f, 0.18f, 0.24f), 0.42f, 0.65f);
+            for (int p = -2; p <= 2; p++)
             {
-                GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                GameObject post = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 post.name = "SupportPost";
                 post.transform.SetParent(rail.transform, false);
-                post.transform.localPosition = new Vector3(0f, -2.5f, p * 0.42f);
-                post.transform.localScale = new Vector3(0.55f, 2.5f, 0.015f);
+                post.transform.localPosition = new Vector3(0f, -3.2f, p * 0.22f);
+                post.transform.localScale = new Vector3(0.45f, 6.4f, 0.012f);
                 DestroyCollider(post);
-                post.GetComponent<Renderer>().sharedMaterial = glowMat;
+                post.GetComponent<Renderer>().sharedMaterial = supportMat;
             }
         }
 
@@ -303,29 +313,29 @@ namespace AlpineShred
             for (int s = -1; s <= 1; s += 2)
             {
                 GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                pillar.name = "NeonPillar";
+                pillar.name = "MetalSleeve";
                 pillar.transform.SetParent(root.transform, false);
                 pillar.transform.localPosition = new Vector3(s * width * 0.5f, height * 0.5f, 0f);
-                pillar.transform.localScale = new Vector3(0.72f, height, 0.72f);
+                pillar.transform.localScale = new Vector3(0.78f, height, 0.78f);
                 DestroyCollider(pillar);
-                pillar.GetComponent<Renderer>().sharedMaterial = glowMat;
+                pillar.GetComponent<Renderer>().sharedMaterial = metalMat;
 
-                GameObject sleeve = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                sleeve.name = "MetalSleeve";
-                sleeve.transform.SetParent(root.transform, false);
-                sleeve.transform.localPosition = new Vector3(s * (width * 0.5f + 0.62f), height * 0.5f, 0f);
-                sleeve.transform.localScale = new Vector3(0.28f, height, 0.28f);
-                DestroyCollider(sleeve);
-                sleeve.GetComponent<Renderer>().sharedMaterial = metalMat;
+                GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                strip.name = "NeonPillar";
+                strip.transform.SetParent(root.transform, false);
+                strip.transform.localPosition = new Vector3(s * (width * 0.5f - 0.42f), height * 0.5f, -0.18f);
+                strip.transform.localScale = new Vector3(0.18f, height * 0.96f, 0.24f);
+                DestroyCollider(strip);
+                strip.GetComponent<Renderer>().sharedMaterial = glowMat;
             }
 
             GameObject crossbar = GameObject.CreatePrimitive(PrimitiveType.Cube);
             crossbar.name = "NeonHeader";
             crossbar.transform.SetParent(root.transform, false);
             crossbar.transform.localPosition = new Vector3(0f, height, 0f);
-            crossbar.transform.localScale = new Vector3(width + 2.2f, 0.72f, 0.72f);
+            crossbar.transform.localScale = new Vector3(width + 2.2f, 0.85f, 0.78f);
             DestroyCollider(crossbar);
-            crossbar.GetComponent<Renderer>().sharedMaterial = glowMat;
+            crossbar.GetComponent<Renderer>().sharedMaterial = metalMat;
 
             GameObject accent = GameObject.CreatePrimitive(PrimitiveType.Cube);
             accent.name = "AccentHeader";
@@ -394,11 +404,11 @@ namespace AlpineShred
 
             Material mat = new Material(snowShader) { name = name };
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
-            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.55f, 0.76f, 0.99f, 1f));
+            if (mat.HasProperty("_ShadowTint")) mat.SetColor("_ShadowTint", new Color(0.40f, 0.56f, 0.78f, 1f));
             if (mat.HasProperty("_RimColor")) mat.SetColor("_RimColor", new Color(0.72f, 0.90f, 1f, 1f));
-            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", courseMarkings ? 1.7f : 1.15f);
+            if (mat.HasProperty("_SparkleIntensity")) mat.SetFloat("_SparkleIntensity", courseMarkings ? 1.35f : 0.95f);
             if (mat.HasProperty("_DetailStrength")) mat.SetFloat("_DetailStrength", detail);
-            if (mat.HasProperty("_CorduroyStrength")) mat.SetFloat("_CorduroyStrength", courseMarkings ? 0.24f : 0.08f);
+            if (mat.HasProperty("_CorduroyStrength")) mat.SetFloat("_CorduroyStrength", courseMarkings ? 0.52f : 0.08f);
             if (mat.HasProperty("_Markings")) mat.SetFloat("_Markings", courseMarkings ? 1f : 0f);
             if (mat.HasProperty("_CourseHalfWidth")) mat.SetFloat("_CourseHalfWidth", slopeWidth * 0.5f);
             if (mat.HasProperty("_LineColorA")) mat.SetColor("_LineColorA", AlpineDaylight.LineCyan);
@@ -421,13 +431,10 @@ namespace AlpineShred
         public static void ApplyUrpParticleMaterial(ParticleSystemRenderer renderer, Color color)
         {
             if (renderer == null) return;
-            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
-                            ?? Shader.Find("Universal Render Pipeline/Particles/Simple Lit")
-                            ?? Shader.Find("Particles/Standard Unlit")
-                            ?? Shader.Find("Sprites/Default");
-            if (shader == null) return;
-
-            Material mat = new Material(shader) { name = "TrickyParticleURP" };
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            Material mat = new Material(RiderCrashFx.SharedGlowMaterial()) { name = "TrickyParticleURP" };
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
             renderer.sharedMaterial = mat;

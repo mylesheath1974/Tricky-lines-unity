@@ -36,16 +36,21 @@ namespace AlpineShred.Editor
         [MenuItem("Alpine Shred/Build Gate 1 Vertical Slice")]
         public static void BuildGate1VerticalSlice()
         {
-            BuildVerticalSliceInternal();
+            BuildVerticalSliceInternal(true);
+        }
+
+        public static void BuildGate1Silent()
+        {
+            BuildVerticalSliceInternal(false);
         }
 
         [MenuItem("Alpine Shred/Build Vertical Slice Scene")]
         public static void BuildVerticalSliceScene()
         {
-            BuildVerticalSliceInternal();
+            BuildVerticalSliceInternal(true);
         }
 
-        private static void BuildVerticalSliceInternal()
+        private static void BuildVerticalSliceInternal(bool showDialog = true)
         {
             // URP must be active before any URP Lit / snow / skybox material is created,
             // otherwise Shader.Find falls back to Built-in and every material imports magenta.
@@ -158,7 +163,7 @@ namespace AlpineShred.Editor
             Selection.activeGameObject = playerObj;
             FrameStartGateInSceneView(playerObj.transform);
             Debug.Log("[Alpine Shred] Gate 1 Vertical Slice built cleanly! Press Play to test or File > Build Settings > iOS to run on iPhone.");
-            EditorUtility.DisplayDialog(
+            if (showDialog) EditorUtility.DisplayDialog(
                 "Alpine Shred — Gate 1 Ready!",
                 "Gate 1 Vertical Slice built cleanly at Assets/Scenes/Gate1_VerticalSlice.unity.\n\n" +
                 "• Bluebird alpine daylight, ice-blue fog, and a sunlit sky\n" +
@@ -195,8 +200,8 @@ namespace AlpineShred.Editor
             sun.type = LightType.Directional;
             sun.intensity = AlpineDaylight.SunIntensity;
             sun.color = AlpineDaylight.SunColor;
-            sun.shadows = LightShadows.Hard;
-            sun.shadowStrength = 0.72f;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.78f;
             sunObj.transform.rotation = Quaternion.Euler(AlpineDaylight.SunEuler);
 
             // Soft sky fill so Lit pines and riders pick up ice-blue bounce. Kept well under the sun
@@ -204,7 +209,7 @@ namespace AlpineShred.Editor
             GameObject fillObj = new GameObject("AlpineSkyFill");
             Light fill = fillObj.AddComponent<Light>();
             fill.type = LightType.Directional;
-            fill.intensity = 0.28f;
+            fill.intensity = 0.44f;
             fill.color = AlpineDaylight.AmbientSky;
             fill.shadows = LightShadows.None;
             fillObj.transform.rotation = Quaternion.Euler(18f, -20f, 0f);
@@ -214,14 +219,15 @@ namespace AlpineShred.Editor
 
         private static void RaiseAlpineShadowDistance()
         {
-            QualitySettings.shadowDistance = 40f;
+            QualitySettings.shadowDistance = 75f;
             QualitySettings.shadowCascades = 2;
-            QualitySettings.shadows = UnityEngine.ShadowQuality.HardOnly;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.All;
             QualitySettings.antiAliasing = 2;
             UniversalRenderPipelineAsset urp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
             if (urp == null) return;
-            urp.shadowDistance = 40f;
-            urp.supportsHDR = false;
+            urp.shadowDistance = 75f;
+            urp.supportsHDR = true;
+            urp.renderScale = 1f;
             urp.supportsCameraDepthTexture = false;
             urp.supportsCameraOpaqueTexture = false;
             urp.shadowCascadeCount = 2;
@@ -262,7 +268,7 @@ namespace AlpineShred.Editor
             if (skyMat.HasProperty("_SunColor")) skyMat.SetColor("_SunColor", AlpineDaylight.SunGlow);
             if (skyMat.HasProperty("_CloudColor")) skyMat.SetColor("_CloudColor", AlpineDaylight.CloudColor);
             if (skyMat.HasProperty("_SunDirection")) skyMat.SetVector("_SunDirection", new Vector4(toSun.x, toSun.y, toSun.z, 0f));
-            if (skyMat.HasProperty("_CloudCoverage")) skyMat.SetFloat("_CloudCoverage", 0.46f);
+            if (skyMat.HasProperty("_CloudCoverage")) skyMat.SetFloat("_CloudCoverage", 0.62f);
             if (skyMat.HasProperty("_CloudIntensity")) skyMat.SetFloat("_CloudIntensity", 0.85f);
             if (skyMat.HasProperty("_SunDiscPower")) skyMat.SetFloat("_SunDiscPower", 900f);
             if (skyMat.HasProperty("_SunGlow")) skyMat.SetFloat("_SunGlow", 1.15f);
@@ -296,15 +302,15 @@ namespace AlpineShred.Editor
 
             Bloom bloom = GetOrAdd<Bloom>(profile);
             bloom.active = true;
-            bloom.threshold.Override(1.55f);
-            bloom.intensity.Override(0.42f);
-            bloom.scatter.Override(0.58f);
+            bloom.threshold.Override(1.05f);
+            bloom.intensity.Override(0.28f);
+            bloom.scatter.Override(0.62f);
             bloom.tint.Override(new Color(1f, 0.98f, 0.94f));
 
             Vignette vignette = GetOrAdd<Vignette>(profile);
             vignette.active = true;
-            vignette.intensity.Override(0.08f);
-            vignette.smoothness.Override(0.35f);
+            vignette.intensity.Override(0.10f);
+            vignette.smoothness.Override(0.40f);
             vignette.color.Override(new Color(0.55f, 0.72f, 0.90f));
 
             ChromaticAberration chroma = GetOrAdd<ChromaticAberration>(profile);
@@ -313,9 +319,9 @@ namespace AlpineShred.Editor
 
             ColorAdjustments grading = GetOrAdd<ColorAdjustments>(profile);
             grading.active = true;
-            grading.postExposure.Override(0.04f);
-            grading.contrast.Override(8f);
-            grading.saturation.Override(12f);
+            grading.postExposure.Override(0.0f);
+            grading.contrast.Override(10f);
+            grading.saturation.Override(14f);
             grading.colorFilter.Override(Color.white);
 
             DestroyOrphanVolumeComponents(profile);
