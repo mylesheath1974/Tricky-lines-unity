@@ -164,7 +164,8 @@ namespace AlpineShred
             if (shader == null) shader = Shader.Find("Sprites/Default");
             if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
             Material m = new Material(shader) { name = matName };
-            Texture2D tex = SoftDisc();
+            Texture2D tex = Resources.Load<Texture2D>("VolumetricSnowPuff");
+            if (tex == null) tex = SoftDisc();
             m.mainTexture = tex;
             if (urp)
             {
