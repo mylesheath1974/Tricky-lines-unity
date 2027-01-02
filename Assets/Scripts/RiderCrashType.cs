@@ -26,6 +26,8 @@ namespace AlpineShred
             string n = hit.name ?? "";
             // Grind rails are for riding, not crashing.
             if (hit.CompareTag("GrindRail") || n.IndexOf("GrindRail", System.StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            // Cave walls deflect and slide; a glancing touch must not ragdoll.
+            if (n.IndexOf("IceCave", System.StringComparison.OrdinalIgnoreCase) >= 0) return false;
             if (n.IndexOf("Guardrail", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (n.IndexOf("FinishGate", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (n.IndexOf("Arch", System.StringComparison.OrdinalIgnoreCase) >= 0) return true;
