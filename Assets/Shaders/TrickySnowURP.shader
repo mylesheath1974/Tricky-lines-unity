@@ -2,88 +2,94 @@ Shader "TrickyLines/TrickySnowURP"
 {
     Properties
     {
-        _BaseColor ("Snow Albedo", Color) = (0.93, 0.96, 1.0, 1)
-        _ShadowTint ("Shadow Tint", Color) = (0.40, 0.56, 0.78, 1)
-        _GlacierTint ("Glacier Ice Tint", Color) = (0.72, 0.90, 1.0, 1)
-        _RimColor ("Rim Color", Color) = (0.82, 0.93, 1.0, 1)
-        _RimPower ("Rim Power", Range(0.5, 8)) = 3.2
-        _SparkleIntensity ("Sparkle Intensity", Range(0, 4)) = 1.05
-        _SparkleScale ("Sparkle Scale", Range(8, 180)) = 72
-        _DetailStrength ("Slope Detail", Range(0, 1)) = 0.42
-        _Smoothness ("Smoothness", Range(0, 1)) = 0.46
-        _CorduroyStrength ("Corduroy Strength", Range(0, 1)) = 0.42
-        _CorduroyScale ("Corduroy Scale", Range(1, 24)) = 6.5
-        _Markings ("Course Markings", Range(0, 1)) = 1
-        _CourseHalfWidth ("Course Half Width", Float) = 24
-        _LineColorA ("Cyan Line", Color) = (0.04, 0.84, 0.98, 1)
-        _LineColorB ("Orange Line", Color) = (0.98, 0.46, 0.06, 1)
-        _KickerX ("Kicker X", Vector) = (10.2, -3.6, -23.7, 1.4)
-        _KickerZ ("Kicker Z", Vector) = (190, 500, 700, 1500)
-        _KickerX5 ("Kicker X 5", Float) = 9.8
-        _KickerZ5 ("Kicker Z 5", Float) = 1760
+        _BaseColor ("Snow Tint", Color) = (0.95, 0.97, 1.0, 1)
+        _SnowPackedAlbedo ("Packed Snow Albedo", 2D) = "white" {}
+        _SnowPackedNormal ("Packed Snow Normal", 2D) = "bump" {}
+        _SnowPowderAlbedo ("Powder Snow Albedo", 2D) = "white" {}
+        _SnowPowderNormal ("Powder Snow Normal", 2D) = "bump" {}
+        _IceAlbedo ("Glacier Ice Albedo", 2D) = "white" {}
+        _IceNormal ("Glacier Ice Normal", 2D) = "bump" {}
+        _RockAlbedo ("Alpine Rock Albedo", 2D) = "gray" {}
+        _RockNormal ("Alpine Rock Normal", 2D) = "bump" {}
+        _ScatterColor ("Subsurface Shadow Tint", Color) = (0.42, 0.64, 0.92, 1)
+        _ScatterStrength ("Subsurface Strength", Range(0, 0.6)) = 0.24
+        _SparkleIntensity ("Sun Sparkle Intensity", Range(0, 3)) = 0.95
+        _PackedSmoothness ("Packed Snow Smoothness", Range(0, 1)) = 0.44
+        _PowderSmoothness ("Powder Snow Smoothness", Range(0, 1)) = 0.22
+        _IceSmoothness ("Glacier Ice Smoothness", Range(0, 1)) = 0.78
+        _RockSmoothness ("Rock Smoothness", Range(0, 1)) = 0.26
+        _RockSlopeStart ("Rock Slope Start Deg", Range(20, 75)) = 40.0
+        _RockSlopeEnd ("Rock Slope End Deg", Range(25, 85)) = 56.0
+        _ForceRock ("Force Rock Surface", Range(0, 1)) = 0.0
+        _SnowOnRock ("Snow On Upward Rock", Range(0, 1)) = 0.72
+        _ShowCourseMarkings ("Show Course Markings", Range(0, 1)) = 1.0
     }
 
     SubShader
     {
-        Tags
-        {
-            "RenderType" = "Opaque"
-            "Queue" = "Geometry"
-            "RenderPipeline" = "UniversalPipeline"
-        }
+        Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" "Queue"="Geometry" }
 
         Pass
         {
             Name "ForwardLit"
-            Tags { "LightMode" = "UniversalForward" }
+            Tags { "LightMode"="UniversalForward" }
 
             HLSLPROGRAM
-            #pragma target 3.0
-            #pragma vertex Vert
-            #pragma fragment Frag
-            #pragma multi_compile_fog
+            #pragma vertex vert
+            #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile_fog
+            #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            TEXTURE2D(_SnowPackedAlbedo); SAMPLER(sampler_SnowPackedAlbedo);
+            TEXTURE2D(_SnowPackedNormal); SAMPLER(sampler_SnowPackedNormal);
+            TEXTURE2D(_SnowPowderAlbedo); SAMPLER(sampler_SnowPowderAlbedo);
+            TEXTURE2D(_SnowPowderNormal); SAMPLER(sampler_SnowPowderNormal);
+            TEXTURE2D(_IceAlbedo);        SAMPLER(sampler_IceAlbedo);
+            TEXTURE2D(_IceNormal);        SAMPLER(sampler_IceNormal);
+            TEXTURE2D(_RockAlbedo);       SAMPLER(sampler_RockAlbedo);
+            TEXTURE2D(_RockNormal);       SAMPLER(sampler_RockNormal);
+
+            TEXTURE2D(_SnowTrailTex); SAMPLER(sampler_SnowTrailTex);
+            float4 _SnowTrailCenter;
+            float  _SnowTrailSize;
+
             CBUFFER_START(UnityPerMaterial)
-                float4 _BaseColor;
-                float4 _ShadowTint;
-                float4 _GlacierTint;
-                float4 _RimColor;
-                float _RimPower;
-                float _SparkleIntensity;
-                float _SparkleScale;
-                float _DetailStrength;
-                float _Smoothness;
-                float _CorduroyStrength;
-                float _CorduroyScale;
-                float _Markings;
-                float _CourseHalfWidth;
-                float4 _LineColorA;
-                float4 _LineColorB;
-                float4 _KickerX;
-                float4 _KickerZ;
-                float _KickerX5;
-                float _KickerZ5;
+                half4 _BaseColor;
+                half4 _ScatterColor;
+                half _ScatterStrength;
+                half _SparkleIntensity;
+                half _PackedSmoothness;
+                half _PowderSmoothness;
+                half _IceSmoothness;
+                half _RockSmoothness;
+                half _RockSlopeStart;
+                half _RockSlopeEnd;
+                half _ForceRock;
+                half _SnowOnRock;
+                half _ShowCourseMarkings;
             CBUFFER_END
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
-                float3 normalOS : NORMAL;
-                float2 uv : TEXCOORD0;
+                float3 normalOS   : NORMAL;
+                float2 uv         : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
-                float3 normalWS : TEXCOORD1;
-                float fogFactor : TEXCOORD2;
-                float2 courseUV : TEXCOORD3;
+                float3 normalWS   : TEXCOORD1;
+                float2 uv         : TEXCOORD2;
+                float  fogFactor  : TEXCOORD3;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             float Hash21(float2 p)
@@ -97,154 +103,205 @@ Shader "TrickyLines/TrickySnowURP"
             {
                 float2 i = floor(p);
                 float2 f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
+                float2 u = f * f * (3.0 - 2.0 * f);
                 float a = Hash21(i);
-                float b = Hash21(i + float2(1.0, 0.0));
-                float c = Hash21(i + float2(0.0, 1.0));
-                float d = Hash21(i + float2(1.0, 1.0));
-                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+                float b = Hash21(i + float2(1, 0));
+                float c = Hash21(i + float2(0, 1));
+                float d = Hash21(i + float2(1, 1));
+                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
             }
 
-            float SnowHeight(float2 xz, float powderMask)
+            half3 SampleTriplanarAlbedo(TEXTURE2D_PARAM(tex, samp), float3 posWS, float3 nWS, float scale)
             {
-                float macro = ValueNoise(xz * float2(0.08, 0.05)) * 0.65
-                            + ValueNoise(xz * float2(0.20, 0.13) + 7.3) * 0.35;
-                float2 windUv = float2(xz.x * 0.30 + xz.y * 0.13, xz.y * 0.17 - xz.x * 0.08);
-                float ripple = ValueNoise(windUv * 1.4) * 0.6 + ValueNoise(windUv * 3.0 + 4.1) * 0.4;
-                float micro = ValueNoise(xz * 2.1 + 13.7);
-                return macro * 0.58 + ripple * (0.26 + 0.52 * powderMask) + micro * 0.10;
+                float3 w = pow(abs(nWS), 4.0);
+                w /= max(w.x + w.y + w.z, 1e-4);
+                half3 cx = SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale).rgb;
+                half3 cy = SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale).rgb;
+                half3 cz = SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale).rgb;
+                return cx * w.x + cy * w.y + cz * w.z;
             }
 
-            Varyings Vert(Attributes input)
+            half3 SampleDetailNormalXZ(TEXTURE2D_PARAM(tex, samp), float2 xz, float scale)
             {
-                Varyings output;
-                VertexPositionInputs posInputs = GetVertexPositionInputs(input.positionOS.xyz);
-                VertexNormalInputs nrmInputs = GetVertexNormalInputs(input.normalOS);
-                output.positionCS = posInputs.positionCS;
-                output.positionWS = posInputs.positionWS;
-                output.normalWS = nrmInputs.normalWS;
-                output.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
-                output.courseUV = input.uv;
-                return output;
+                float2 uv1 = xz * scale;
+                float2 uv2 = mul(float2x2(0.8, -0.6, 0.6, 0.8), xz * (scale * 0.37));
+                half3 n1 = UnpackNormal(SAMPLE_TEXTURE2D(tex, samp, uv1));
+                half3 n2 = UnpackNormal(SAMPLE_TEXTURE2D(tex, samp, uv2));
+                return normalize(half3(n1.xy + n2.xy * 0.65, n1.z * n2.z));
             }
 
-            float ChevronMask(float3 posWS, float kx, float kz)
+            Varyings vert(Attributes IN)
             {
-                float dz = kz - posWS.z;
-                float along = saturate(1.0 - abs(dz - 9.0) / 7.5);
-                float dx = posWS.x - kx;
-                float lateral = saturate(1.0 - abs(dx) / 7.2);
-                float v = dz + abs(dx) * 0.72;
-                float stripe = abs(frac(v * 0.20) - 0.5);
-                float band = saturate(1.0 - stripe * 8.0);
-                float window = step(2.2, dz) * step(dz, 16.5);
-                return band * along * lateral * window;
+                Varyings OUT;
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
+                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
+                VertexNormalInputs normInputs = GetVertexNormalInputs(IN.normalOS);
+                OUT.positionCS = posInputs.positionCS;
+                OUT.positionWS = posInputs.positionWS;
+                OUT.normalWS = normalize(normInputs.normalWS);
+                OUT.uv = IN.uv;
+                OUT.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
+                return OUT;
             }
 
-            half4 Frag(Varyings input) : SV_Target
+            half4 frag(Varyings IN) : SV_Target
             {
-                float3 baseNormal = normalize(input.normalWS);
-                float2 xz = input.positionWS.xz;
-                float3 toCam = _WorldSpaceCameraPos - input.positionWS;
-                float camDist = length(toCam);
-                float3 viewDirWS = toCam / max(camDist, 0.0001);
+                UNITY_SETUP_INSTANCE_ID(IN);
+                float3 posWS = IN.positionWS;
+                float3 geomN = normalize(IN.normalWS);
+                float3 viewDirWS = normalize(GetWorldSpaceViewDir(posWS));
+                float camDist = length(_WorldSpaceCameraPos - posWS);
+                float detailFade = 1.0 - smoothstep(18.0, 95.0, camDist);
 
-                // courseUV.x holds signed normalized lateral distance [-1..1] along the curved mountain run
-                // (for non-terrain meshes with _Markings == 0, powderMask defaults cleanly)
-                float laneSigned = input.courseUV.x;
-                float laneAbs = abs(laneSigned);
-                float glacierTint = saturate(input.courseUV.y) * _Markings;
+                // Macro alpine wind-drift variation (eliminates any visible tiling!)
+                float macroA = ValueNoise(posWS.xz * 0.015);
+                float macroB = ValueNoise(posWS.xz * 0.052 + 17.3);
+                float macro = macroA * 0.65 + macroB * 0.35;
 
-                float powderMask = _Markings > 0.5
-                    ? smoothstep(0.76, 0.98, laneAbs)
-                    : 0.5;
-                float groomMask = (1.0 - powderMask) * _Markings;
+                // Groomed corridor vs off-piste powder
+                float laneDist = abs(IN.uv.x);
+                float powderMask = smoothstep(0.68, 0.92, laneDist + (macro - 0.5) * 0.16);
 
-                // Distance-faded procedural snow normals
-                float detailFade = saturate(1.0 - (camDist - 25.0) / 95.0);
-                float eps = 0.30;
-                float hC = SnowHeight(xz, powderMask);
-                float hX = SnowHeight(xz + float2(eps, 0.0), powderMask);
-                float hZ = SnowHeight(xz + float2(0.0, eps), powderMask);
-                float bumpAmp = lerp(0.30, 0.66, powderMask) * _DetailStrength * detailFade;
-                float3 procPerturb = float3((hC - hX) / eps, 0.0, (hC - hZ) / eps) * bumpAmp;
+                // Dual-scale photographic snow sampling
+                float2 uvA = posWS.xz * 0.11;
+                float2 uvB = mul(float2x2(0.8, -0.6, 0.6, 0.8), posWS.xz * 0.041);
+                half3 packedCol = lerp(
+                    SAMPLE_TEXTURE2D(_SnowPackedAlbedo, sampler_SnowPackedAlbedo, uvA).rgb,
+                    SAMPLE_TEXTURE2D(_SnowPackedAlbedo, sampler_SnowPackedAlbedo, uvB).rgb,
+                    0.45);
+                half3 powderCol = lerp(
+                    SAMPLE_TEXTURE2D(_SnowPowderAlbedo, sampler_SnowPowderAlbedo, uvA * 0.85).rgb,
+                    SAMPLE_TEXTURE2D(_SnowPowderAlbedo, sampler_SnowPowderAlbedo, uvB * 0.9).rgb,
+                    0.45);
 
-                // Curved corduroy following laneSigned * _CourseHalfWidth
-                float cordFade = saturate(1.0 - (camDist - 18.0) / 68.0);
-                float cordCoord = (_Markings > 0.5 ? laneSigned * _CourseHalfWidth : xz.x);
-                float cordPhase = cordCoord * _CorduroyScale + sin(xz.y * 0.065) * 0.25;
-                float groove = cos(cordPhase);
-                float grooveSlope = -sin(cordPhase);
-                float cordStrength = _CorduroyStrength * groomMask * cordFade;
-                float3 cordPerturb = float3(grooveSlope * 0.10 * cordStrength, 0.0, 0.0);
+                // Lift toward clean linear sunlit snow (~0.78..0.86) while retaining real photographic micro-texture
+                half3 snowAlbedo = lerp(packedCol, powderCol, powderMask);
+                snowAlbedo = lerp(half3(0.56, 0.61, 0.69), snowAlbedo * 0.78, 0.80) * _BaseColor.rgb;
+                snowAlbedo *= (0.90 + 0.16 * macro);
 
-                float3 snowNormal = normalize(baseNormal + procPerturb + cordPerturb);
+                half3 packedN = SampleDetailNormalXZ(TEXTURE2D_ARGS(_SnowPackedNormal, sampler_SnowPackedNormal), posWS.xz, 0.12);
+                half3 powderN = SampleDetailNormalXZ(TEXTURE2D_ARGS(_SnowPowderNormal, sampler_SnowPowderNormal), posWS.xz, 0.10);
+                half3 snowDetailN = normalize(lerp(packedN, powderN, powderMask));
 
-                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
-                Light mainLight = GetMainLight(shadowCoord);
-                float ndotl = saturate(dot(snowNormal, mainLight.direction));
-                float rawNdotl = saturate(dot(baseNormal, mainLight.direction));
-                float shadow = mainLight.shadowAttenuation;
+                // Subtle groomed corduroy normal ripple inside playable lane
+                float corduroy = sin(IN.uv.x * 360.0) * (1.0 - powderMask) * 0.048 * detailFade;
+                float driftX = (ValueNoise(posWS.xz * 0.055 + float2(0.2, 0)) - ValueNoise(posWS.xz * 0.055 - float2(0.2, 0))) * 0.95;
+                float driftZ = (ValueNoise(posWS.xz * 0.055 + float2(0, 0.2)) - ValueNoise(posWS.xz * 0.055 - float2(0, 0.2))) * 0.95;
+                // Large-scale tonal patches, sastrugi wind ripples & real-time board carve trail
+                float patchMacro = ValueNoise(posWS.xz * 0.022 + float2(7.3, 19.1));
+                float sastrugiX = sin(posWS.x * 0.55 + ValueNoise(posWS.xz * 0.13) * 5.0) * 0.075 * detailFade;
+                float sastrugiZ = cos(posWS.z * 0.32 + ValueNoise(posWS.xz * 0.10) * 4.5) * 0.028 * detailFade;
 
-                float valley = smoothstep(0.26, 0.78, hC);
-                float cordShade = lerp(0.93, 1.02, groove * 0.5 + 0.5);
-                float surfaceDetail = lerp(1.0, cordShade, cordStrength * 0.75);
-                surfaceDetail *= lerp(0.94, 1.03, valley);
-
-                float bermShade = lerp(1.0, 0.94, powderMask * 0.65);
-                float3 baseAlb = lerp(_BaseColor.rgb, _BaseColor.rgb * _GlacierTint.rgb, glacierTint * 0.65);
-                float3 albedo = baseAlb * surfaceDetail * bermShade;
-
-                float3 directLight = mainLight.color * (ndotl * shadow * 0.94);
-                float3 ambient = SampleSH(snowNormal) * 0.52;
-                float litFactor = saturate(shadow * smoothstep(0.05, 0.52, rawNdotl));
-                float3 shadowBounce = _ShadowTint.rgb * 0.68;
-                float3 indirectLight = lerp(shadowBounce, ambient, litFactor);
-
-                float3 color = albedo * (directLight + indirectLight);
-
-                // Subtle icy glow bounce inside the Ice Cave floor
-                color += float3(0.06, 0.24, 0.38) * max(0.0, glacierTint - 0.55) * 0.55;
-
-                float3 halfDir = normalize(mainLight.direction + viewDirWS);
-                float spec = pow(saturate(dot(snowNormal, halfDir)), lerp(28.0, 96.0, _Smoothness + glacierTint * 0.25));
-                color += spec * mainLight.color * shadow * (0.16 + glacierTint * 0.12);
-
-                float sparkleFade = saturate(1.0 - (camDist - 6.0) / 32.0);
-                if (_SparkleIntensity > 0.01 && sparkleFade > 0.01)
+                float trailDepth = 0.0;
+                float trailBerm = 0.0;
+                float2 trailGrad = float2(0.0, 0.0);
+                if (_SnowTrailSize > 1.0 && _ForceRock < 0.5)
                 {
-                    float2 spCell = floor(xz * _SparkleScale);
-                    float2 spView = floor(viewDirWS.xz * 9.0);
-                    float sparkleHash = Hash21(spCell + spView * 1.9);
-                    float sparkleGate = smoothstep(0.976, 0.997, sparkleHash);
-                    float sparkleSpec = pow(saturate(dot(viewDirWS, reflect(-mainLight.direction, baseNormal))), 14.0);
-                    color += sparkleGate * (0.25 + sparkleSpec * 1.1) * _SparkleIntensity * sparkleFade * shadow * float3(1.0, 0.99, 0.96);
+                    float2 tUV = (posWS.xz - _SnowTrailCenter.xy) / _SnowTrailSize + 0.5;
+                    if (tUV.x > 0.02 && tUV.x < 0.98 && tUV.y > 0.02 && tUV.y < 0.98)
+                    {
+                        float2 texel = float2(1.0 / 256.0, 1.0 / 256.0);
+                        half2 tC = SAMPLE_TEXTURE2D_LOD(_SnowTrailTex, sampler_SnowTrailTex, tUV, 0).rg;
+                        half  tL = SAMPLE_TEXTURE2D_LOD(_SnowTrailTex, sampler_SnowTrailTex, tUV - float2(texel.x, 0), 0).r;
+                        half  tR = SAMPLE_TEXTURE2D_LOD(_SnowTrailTex, sampler_SnowTrailTex, tUV + float2(texel.x, 0), 0).r;
+                        half  tD = SAMPLE_TEXTURE2D_LOD(_SnowTrailTex, sampler_SnowTrailTex, tUV - float2(0, texel.y), 0).r;
+                        half  tU = SAMPLE_TEXTURE2D_LOD(_SnowTrailTex, sampler_SnowTrailTex, tUV + float2(0, texel.y), 0).r;
+                        trailDepth = tC.r;
+                        trailBerm = tC.g;
+                        trailGrad = float2(tL - tR, tD - tU) * 1.65;
+                    }
+                }
+                snowDetailN.x += corduroy + driftX + sastrugiX + trailGrad.x;
+                snowDetailN.y += driftZ + sastrugiZ + trailGrad.y;
+
+                // Glacial ice factor (summit patches / cave floor)
+                float iceMask = saturate((IN.uv.y - 0.30) * 1.45) * (1.0 - _ForceRock);
+                half3 iceCol = SAMPLE_TEXTURE2D(_IceAlbedo, sampler_IceAlbedo, posWS.xz * 0.09).rgb;
+                half3 iceN = SampleDetailNormalXZ(TEXTURE2D_ARGS(_IceNormal, sampler_IceNormal), posWS.xz, 0.11);
+
+                // Large-scale snow tonal variation (cool shadowed hollows vs sunlit wind-packed crust)
+                half3 patchTint = lerp(half3(0.80, 0.87, 0.97), half3(1.02, 1.01, 0.98), patchMacro);
+                half3 variedSnow = snowAlbedo * patchTint;
+                // Carved board trench cool blue-grey shadow + bright rim berm
+                variedSnow = lerp(variedSnow, variedSnow * half3(0.72, 0.82, 0.96), saturate(trailDepth * 0.92));
+                variedSnow = lerp(variedSnow, variedSnow * 1.07, saturate(trailBerm * 0.45));
+                half3 albedo = lerp(variedSnow, iceCol * half3(0.76, 0.90, 1.0), iceMask * 0.72);
+                half3 detailN = normalize(lerp(snowDetailN, iceN, iceMask));
+                half smoothness = saturate(lerp(lerp(_PackedSmoothness, _PowderSmoothness, powderMask), _IceSmoothness, iceMask) + smoothstep(0.54, 0.88, patchMacro) * 0.16 - trailDepth * 0.18);
+
+                // Steep alpine granite rock blending (masked OFF inside Halfpipe z=950..1450 and groomed lane!)
+                float slopeDeg = degrees(acos(saturate(geomN.y)));
+                float inHalfpipe = step(940.0, posWS.z) * step(posWS.z, 1465.0) * (1.0 - smoothstep(0.95, 1.15, laneDist));
+                float rockMask = smoothstep(_RockSlopeStart, _RockSlopeEnd, slopeDeg + (macro - 0.5) * 10.0) * (1.0 - inHalfpipe);
+                rockMask = max(rockMask, _ForceRock);
+
+                if (rockMask > 0.01)
+                {
+                    half3 rockCol = SampleTriplanarAlbedo(TEXTURE2D_ARGS(_RockAlbedo, sampler_RockAlbedo), posWS, geomN, 0.065);
+                    // Snow settling naturally on upward-facing rock ledges!
+                    float ledgeSnow = smoothstep(0.40, 0.74, geomN.y + (macro - 0.5) * 0.30) * _SnowOnRock;
+                    half3 snowyRock = lerp(rockCol * 0.86, snowAlbedo * 1.05, ledgeSnow);
+                    albedo = lerp(albedo, snowyRock, rockMask);
+                    smoothness = lerp(smoothness, lerp(_RockSmoothness, _PowderSmoothness, ledgeSnow), rockMask);
                 }
 
-                float fresnel = pow(1.0 - saturate(dot(snowNormal, viewDirWS)), _RimPower);
-                color += _RimColor.rgb * fresnel * 0.14 * shadow;
+                // Subtle painted-snow boundary lines on main course so racing line stays readable without neon look
+                if (_ShowCourseMarkings > 0.5 && _ForceRock < 0.5)
+                {
+                    float edgeLine = smoothstep(0.032, 0.008, abs(laneDist - 0.80));
+                    half3 lineTint = (IN.uv.x < 0.0) ? half3(0.46, 0.74, 0.90) : half3(0.88, 0.58, 0.36);
+                    albedo = lerp(albedo, lineTint, edgeLine * 0.14);
+                }
 
-                // Curved course boundary lines (cyan left, orange right) following the mountain S-curves & halfpipe lips!
-                float edgeLine = saturate(1.0 - abs(laneAbs - 0.94) / 0.016) * _Markings;
-                float side = step(0.0, laneSigned);
-                float3 lineCol = lerp(_LineColorA.rgb, _LineColorB.rgb, side);
-                color = lerp(color, lineCol * (0.82 + 0.30 * shadow), edgeLine * 0.88);
+                // Perturb geometric normal with detail normal (faded smoothly with distance to prevent shimmer)
+                float3 tangent = normalize(cross(abs(geomN.y) < 0.99 ? float3(0,1,0) : float3(1,0,0), geomN));
+                float3 bitangent = cross(geomN, tangent);
+                float3 normalWS = normalize(geomN + (tangent * detailN.x + bitangent * detailN.y) * (0.95 * lerp(0.32, 1.0, detailFade)));
 
-                // Kicker approach chevrons
-                float c0 = ChevronMask(input.positionWS, _KickerX.x, _KickerZ.x);
-                float c1 = ChevronMask(input.positionWS, _KickerX.y, _KickerZ.y);
-                float c2 = ChevronMask(input.positionWS, _KickerX.z, _KickerZ.z);
-                float c3 = ChevronMask(input.positionWS, _KickerX.w, _KickerZ.w);
-                float c4 = ChevronMask(input.positionWS, _KickerX5, _KickerZ5);
-                float chevron = max(max(max(c0, c1), max(c2, c3)), c4) * _Markings;
-                float3 chevronCol = _LineColorB.rgb;
-                chevronCol = lerp(chevronCol, _LineColorA.rgb, step(0.01, c1));
-                chevronCol = lerp(chevronCol, _LineColorB.rgb, step(0.01, c2));
-                chevronCol = lerp(chevronCol, _LineColorA.rgb, step(0.01, c3));
-                color = lerp(color, chevronCol * 0.98, saturate(chevron) * 0.86);
+                // Full URP PBR lighting
+                InputData inputData = (InputData)0;
+                inputData.positionWS = posWS;
+                inputData.normalWS = normalWS;
+                inputData.viewDirectionWS = viewDirWS;
+                inputData.shadowCoord = TransformWorldToShadowCoord(posWS);
+                inputData.fogCoord = IN.fogFactor;
+                inputData.bakedGI = SampleSH(normalWS);
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(IN.positionCS);
 
-                color = MixFog(color, input.fogFactor);
-                return half4(color, 1);
+                SurfaceData surfaceData = (SurfaceData)0;
+                surfaceData.albedo = albedo;
+                surfaceData.metallic = 0.0;
+                surfaceData.smoothness = smoothness * lerp(0.80, 1.0, detailFade);
+                surfaceData.occlusion = lerp(0.84, 1.0, macro);
+                surfaceData.alpha = 1.0;
+
+                half4 col = UniversalFragmentPBR(inputData, surfaceData);
+
+                // Subsurface alpine blue-shadow scatter + crisp sunlit snow crystal sparkle
+                Light mainLight = GetMainLight(inputData.shadowCoord);
+                float ndl = dot(normalWS, mainLight.direction);
+                float shadowAtten = mainLight.shadowAttenuation;
+                float wrap = saturate((ndl + 0.38) / 1.38) - saturate(ndl);
+                half3 sss = _ScatterColor.rgb * (wrap * _ScatterStrength + (1.0 - shadowAtten) * 0.08) * albedo * (1.0 - rockMask);
+                col.rgb += sss;
+
+                // Pinpoint circular micro-crystal snow glints in direct sunlight (zero square blocks!)
+                if (detailFade > 0.05 && rockMask < 0.5)
+                {
+                    float2 spUV = posWS.xz * 68.0;
+                    float2 cell = floor(spUV);
+                    float2 local = frac(spUV) - 0.5;
+                    float circle = smoothstep(0.42, 0.08, length(local));
+                    float rnd = Hash21(cell);
+                    float3 microN = normalize(normalWS + float3(Hash21(cell + 3.1) - 0.5, 0.25, Hash21(cell + 7.7) - 0.5) * 0.65);
+                    float3 halfVec = normalize(mainLight.direction + viewDirWS);
+                    float glint = pow(saturate(dot(microN, halfVec)), 140.0) * step(0.88, rnd) * circle;
+                    col.rgb += mainLight.color * (glint * _SparkleIntensity * saturate(ndl) * shadowAtten * detailFade * 1.25);
+                }
+
+                col.rgb = MixFog(col.rgb, IN.fogFactor);
+                return col;
             }
             ENDHLSL
         }
@@ -252,62 +309,33 @@ Shader "TrickyLines/TrickySnowURP"
         Pass
         {
             Name "ShadowCaster"
-            Tags { "LightMode" = "ShadowCaster" }
-
+            Tags { "LightMode"="ShadowCaster" }
             ZWrite On
             ZTest LEqual
             ColorMask 0
-
             HLSLPROGRAM
-            #pragma target 3.0
             #pragma vertex ShadowPassVertex
             #pragma fragment ShadowPassFragment
-            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
+            #pragma multi_compile_instancing
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            ENDHLSL
+        }
 
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonMaterial.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
-
-            float3 _LightDirection;
-            float3 _LightPosition;
-
-            struct ShadowAttributes
-            {
-                float4 positionOS : POSITION;
-                float3 normalOS : NORMAL;
-            };
-
-            struct ShadowVaryings
-            {
-                float4 positionCS : SV_POSITION;
-            };
-
-            ShadowVaryings ShadowPassVertex(ShadowAttributes input)
-            {
-                ShadowVaryings output;
-                float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
-                float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
-                float3 lightDirectionWS = _LightDirection;
-                #if _CASTING_PUNCTUAL_LIGHT_SHADOW
-                lightDirectionWS = normalize(_LightPosition - positionWS);
-                #endif
-                float4 positionCS = TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS));
-                #if UNITY_REVERSED_Z
-                positionCS.z = min(positionCS.z, UNITY_NEAR_CLIP_VALUE);
-                #else
-                positionCS.z = max(positionCS.z, UNITY_NEAR_CLIP_VALUE);
-                #endif
-                output.positionCS = positionCS;
-                return output;
-            }
-
-            half4 ShadowPassFragment(ShadowVaryings input) : SV_TARGET
-            {
-                return 0;
-            }
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode"="DepthOnly" }
+            ZWrite On
+            ColorMask R
+            HLSLPROGRAM
+            #pragma vertex DepthOnlyVertex
+            #pragma fragment DepthOnlyFragment
+            #pragma multi_compile_instancing
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
             ENDHLSL
         }
     }
-
-    FallBack "Universal Render Pipeline/Lit"
+    Fallback "Universal Render Pipeline/Lit"
 }

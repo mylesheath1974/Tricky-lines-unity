@@ -1,0 +1,145 @@
+Alpine Shred — third-party notices
+=================================
+
+This file credits third-party assets shipped under Assets/AlpinePhotoreal/.
+All assets listed below are released under CC0 1.0 Universal. Commercial use,
+modification, and redistribution are allowed without required attribution.
+These credits are provided as a courtesy.
+
+CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+Poly Haven license: https://polyhaven.com/license
+ambientCG license: https://docs.ambientcg.com/license/
+
+HDRI sky
+--------
+Lago d'Isola (lago_disola)
+  Author: Andreas Mischok
+  Source: https://polyhaven.com/a/lago_disola
+  License: CC0 1.0 Universal
+  Used as: Assets/AlpinePhotoreal/HDRI/lago_disola_2k.hdr (resized panoramic sky)
+
+Scanned rock models
+-------------------
+Rock Face 01 (rock_face_01)
+  Author: Dario Barresi
+  Source: https://polyhaven.com/a/rock_face_01
+  License: CC0 1.0 Universal
+  Used as: Assets/AlpinePhotoreal/Models/rock_face_01.fbx
+
+Rock Face 02 (rock_face_02)
+  Authors: Dario Barresi, Rico Cilliers
+  Source: https://polyhaven.com/a/rock_face_02
+  License: CC0 1.0 Universal
+  Used as: Assets/AlpinePhotoreal/Models/rock_face_02.fbx
+
+Snow textures
+-------------
+The packed and powder snow maps under Assets/AlpinePhotoreal/Textures/
+(SnowPacked_*, SnowPowder_*) are derived from these CC0 sources:
+
+Snow 005 (Snow005)
+  Author: ambientCG (Lennart Demes)
+  Source: https://ambientcg.com/a/Snow005
+  License: CC0 1.0 Universal
+
+Snow 02 (snow_02)
+  Author: Rob Tuytel
+  Source: https://polyhaven.com/a/snow_02
+  License: CC0 1.0 Universal
+
+Snow 008 A (Snow008A)
+  Author: ambientCG (Lennart Demes)
+  Source: https://ambientcg.com/a/Snow008A
+  License: CC0 1.0 Universal
+
+Snow 01 (snow_01)
+  Author: Rob Tuytel
+  Source: https://polyhaven.com/a/snow_01
+  License: CC0 1.0 Universal
+
+Ice textures
+------------
+The glacier ice maps under Assets/AlpinePhotoreal/Textures/ (GlacierIce_*)
+are derived from these CC0 sources:
+
+Ice 001 (Ice001)
+  Author: ambientCG (Lennart Demes)
+  Source: https://ambientcg.com/a/Ice001
+  License: CC0 1.0 Universal
+
+Ice 003 (Ice003)
+  Author: ambientCG (Lennart Demes)
+  Source: https://ambientcg.com/a/Ice003
+  License: CC0 1.0 Universal
+
+Rock textures
+-------------
+The alpine rock maps under Assets/AlpinePhotoreal/Textures/ (AlpineRock_*)
+are derived from these CC0 sources:
+
+Rock 01 (rock_01)
+  Author: Rob Tuytel
+  Source: https://polyhaven.com/a/rock_01
+  License: CC0 1.0 Universal
+
+Rock 030 (Rock030)
+  Author: ambientCG (Lennart Demes)
+  Source: https://ambientcg.com/a/Rock030
+  License: CC0 1.0 Universal
+
+Dark Rock 02 (dark_rock_02)
+  Author: Amal Kumar
+  Source: https://polyhaven.com/a/dark_rock_02
+  License: CC0 1.0 Universal
+
+Timber textures
+---------------
+The chalet plank maps under Assets/AlpinePhotoreal/Textures/ (ChaletPlanks_*)
+are derived from:
+
+Brown Planks 03 (brown_planks_03)
+  Author: Rob Tuytel
+  Source: https://polyhaven.com/a/brown_planks_03
+  License: CC0 1.0 Universal
+
+Bark and conifer foliage textures
+---------------------------------
+The fir bark, bough, and tree-card maps under Assets/AlpinePhotoreal/Textures/
+(FirBark_*, FirBough_*, FirTreeCard_RGBA.png) are derived from these CC0
+Poly Haven fir scans. The original high-poly FBX trees are not shipped;
+the game uses branch-card conifers built from these textures.
+
+Fir Tree 01 (fir_tree_01)
+  Authors: Rob Tuytel, Rico Cilliers
+  Source: https://polyhaven.com/a/fir_tree_01
+  License: CC0 1.0 Universal
+
+Fir Sapling Medium (fir_sapling_medium)
+  Authors: Rob Tuytel, Rico Cilliers
+  Source: https://polyhaven.com/a/fir_sapling_medium
+  License: CC0 1.0 Universal
+
+Fir Sapling (fir_sapling)
+  Authors: Rob Tuytel, Rico Cilliers
+  Source: https://polyhaven.com/a/fir_sapling
+  License: CC0 1.0 Universal
+
+Particle sprites
+----------------
+VolumetricSnowPuff.png (Assets/AlpinePhotoreal/Particles/ and
+Assets/AlpinePhotoreal/Resources/) is a snow-puff sprite derived from
+these CC0 particle textures:
+
+Smoke Vapor Particles
+  Author: Fupi
+  Source: https://opengameart.org/content/smoke-vapor-particles
+  License: CC0 1.0 Universal
+
+Smoke particle assets (white puffs subset)
+  Author: Kenney
+  Source: https://opengameart.org/content/smoke-particle-assets
+  License: CC0 1.0 Universal
+
+Not included
+------------
+Microsoft Rocketbox characters were not used and are not shipped in this project.

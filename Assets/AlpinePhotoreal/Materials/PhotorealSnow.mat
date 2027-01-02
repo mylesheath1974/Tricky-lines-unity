@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: PhotorealSnow
+  m_Shader: {fileID: 4800000, guid: 4473b87231c4250819428d9b29c24efe, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _IceAlbedo:
+        m_Texture: {fileID: 2800000, guid: 4e5b540c34bc64cd3807854d91c37143, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _IceNormal:
+        m_Texture: {fileID: 2800000, guid: 92d6781370cf64ac5840f27dfa13e1dd, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockAlbedo:
+        m_Texture: {fileID: 2800000, guid: cfd67a34d108d47199a3c6b6d9354629, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockNormal:
+        m_Texture: {fileID: 2800000, guid: 232dad8f92ecd4c0585e4bdb19ca0734, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SnowPackedAlbedo:
+        m_Texture: {fileID: 2800000, guid: dd3761276ce9048dca515ee590f05e04, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SnowPackedNormal:
+        m_Texture: {fileID: 2800000, guid: 592dc008575974d228608f092e1c273e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SnowPowderAlbedo:
+        m_Texture: {fileID: 2800000, guid: b862a4e3860874762b6be404e47831f0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SnowPowderNormal:
+        m_Texture: {fileID: 2800000, guid: 3f0f95d08e28348dfafc157b1e56d5ba, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _ForceRock: 0
+    - _IceSmoothness: 0.76
+    - _PackedSmoothness: 0.36
+    - _PowderSmoothness: 0.18
+    - _RockSlopeEnd: 48
+    - _RockSlopeStart: 34
+    - _RockSmoothness: 0.22
+    - _ScatterStrength: 0.28
+    - _ShowCourseMarkings: 1
+    - _SnowOnRock: 0.85
+    - _SparkleIntensity: 0.72
+    m_Colors:
+    - _BaseColor: {r: 0.92, g: 0.95, b: 1, a: 1}
+    - _ScatterColor: {r: 0.36, g: 0.6, b: 0.92, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

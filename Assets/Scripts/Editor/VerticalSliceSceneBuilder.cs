@@ -105,12 +105,12 @@ namespace AlpineShred.Editor
             cam.farClipPlane = 2600f;
             cam.backgroundColor = AlpineDaylight.Horizon;
             cam.clearFlags = RenderSettings.skybox != null ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
-            cam.allowHDR = false;
+            cam.allowHDR = AlpineGraphicsQuality.UsePhotoreal;
             cam.allowMSAA = true;
             camObj.AddComponent<AudioListener>();
 
             UniversalAdditionalCameraData camData = cam.GetUniversalAdditionalCameraData();
-            camData.renderPostProcessing = false;
+            camData.renderPostProcessing = AlpineGraphicsQuality.UsePhotoreal;
             camData.renderShadows = true;
             camData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             camData.antialiasingQuality = AntialiasingQuality.Medium;
@@ -166,6 +166,7 @@ namespace AlpineShred.Editor
             // 10. Save Scene & add to Build Settings
             string dir = Path.GetDirectoryName(ScenePath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            AlpinePhotorealOverhaul.ApplyToScene(volume, cam);
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 

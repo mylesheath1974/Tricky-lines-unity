@@ -440,63 +440,57 @@ namespace AlpineShred
             Mesh lobeMeshA = BuildOrganicSnowLobeMesh(18, 12, 137);
             Mesh lobeMeshB = BuildOrganicSnowLobeMesh(16, 10, 293);
 
-            // 18 overlapping rolling snow-billow lobes in 3 dramatic staggered tiers:
-            // Tier 0 (7 lobes): massive crashing ground rollers across full 74m width
-            // Tier 1 (6 lobes): towering mid-crest curling forward overhang
-            // Tier 2 (5 lobes): churning upper summit cloud-billows reaching 24-28m high!
+            // Layered volumetric snow-cloud billboards (replaces faceted icosphere front!)
+            Material cloudBright = CreateVolumetricCloudMat("AvalancheCloudBrightMat", new Color(0.95f, 0.97f, 1.0f, 0.92f));
+            Material cloudShadow = CreateVolumetricCloudMat("AvalancheCloudShadowMat", new Color(0.66f, 0.78f, 0.91f, 0.94f));
+            Material cloudDeep   = CreateVolumetricCloudMat("AvalancheCloudDeepMat",   new Color(0.48f, 0.61f, 0.79f, 0.96f));
+            Mesh cloudQuad = BuildVolumetricCloudBillboardMesh();
+
             var lobes = new List<Transform>();
             var baseYs = new List<float>();
             var phases = new List<float>();
             var spins = new List<float>();
 
-            // Tier 0: lower crashing rollers
-            for (int i = 0; i < 7; i++)
+            for (int i = 0; i < 8; i++)
             {
-                float u = (i / 6f) * 2f - 1f;
-                float lx = u * (wallWidth * 0.45f);
-                float sx = Mathf.Lerp(13.5f, 17.5f, 1f - Mathf.Abs(u) * 0.4f);
-                float sy = Mathf.Lerp(9.5f, 13.5f, 1f - Mathf.Abs(u) * 0.35f);
-                float sz = Mathf.Lerp(11.5f, 15.0f, 1f - Mathf.Abs(u) * 0.3f);
-                float lz = 3.5f - Mathf.Abs(u) * 4.5f;
-                Transform tr = CreateLobe($"WaveRoller_{i}", lobeMeshA, (i % 2 == 0) ? brightSnow : shadowSnow,
-                    new Vector3(lx, sy * 0.42f, lz), new Vector3(sx, sy, sz));
-                lobes.Add(tr); baseYs.Add(sy * 0.42f); phases.Add(i * 1.1f); spins.Add(155f + (i % 3) * 25f);
+                float u = (i / 7f) * 2f - 1f;
+                float lx = u * (wallWidth * 0.48f);
+                float sz = Mathf.Lerp(23f, 29f, 1f - Mathf.Abs(u) * 0.3f);
+                float ly = Mathf.Lerp(10f, 14.5f, 1f - Mathf.Abs(u) * 0.3f);
+                Transform tr = CreateCloudBillow($"CloudBack_{i}", cloudQuad, cloudDeep,
+                    new Vector3(lx, ly, -6.5f - Mathf.Abs(u) * 3.5f), new Vector3(sz * 1.28f, sz, 1f));
+                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 0.9f); spins.Add((i % 2 == 0 ? 1f : -1f) * 12f);
             }
-
-            // Tier 1: curling mid-wave overhang crest
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 10; i++)
             {
-                float u = (i / 5f) * 2f - 1f;
-                float lx = u * (wallWidth * 0.41f);
-                float sx = Mathf.Lerp(14.0f, 18.5f, 1f - Mathf.Abs(u) * 0.35f);
-                float sy = Mathf.Lerp(11.5f, 16.0f, 1f - Mathf.Abs(u) * 0.35f);
-                float sz = Mathf.Lerp(13.0f, 16.5f, 1f - Mathf.Abs(u) * 0.25f);
-                float ly = Mathf.Lerp(11.0f, 14.5f, 1f - Mathf.Abs(u) * 0.3f);
-                float lz = 0.8f - Mathf.Abs(u) * 4.0f;
-                Transform tr = CreateLobe($"WaveCrest_{i}", lobeMeshB, brightSnow,
-                    new Vector3(lx, ly, lz), new Vector3(sx, sy, sz));
-                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 1.7f + 0.5f); spins.Add(115f + (i % 2) * 30f);
+                float u = (i / 9f) * 2f - 1f;
+                float lx = u * (wallWidth * 0.47f);
+                float sz = Mathf.Lerp(14f, 19.5f, 1f - Mathf.Abs(u) * 0.35f);
+                float ly = sz * 0.36f;
+                Transform tr = CreateCloudBillow($"CloudBase_{i}", cloudQuad, (i % 2 == 0) ? cloudShadow : cloudBright,
+                    new Vector3(lx, ly, 4.2f - Mathf.Abs(u) * 4.5f), new Vector3(sz * 1.2f, sz * 0.95f, 1f));
+                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 1.3f); spins.Add((i % 2 == 0 ? 1f : -1f) * 26f);
             }
-
-            // Tier 2: towering turbulent upper snow billows
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 10; i++)
             {
-                float u = (i / 4f) * 2f - 1f;
-                float lx = u * (wallWidth * 0.34f);
-                float sx = Mathf.Lerp(15.0f, 20.0f, 1f - Mathf.Abs(u) * 0.3f);
-                float sy = Mathf.Lerp(12.0f, 17.5f, 1f - Mathf.Abs(u) * 0.35f);
-                float sz = 14.0f;
-                float ly = Mathf.Lerp(17.5f, 22.0f, 1f - Mathf.Abs(u) * 0.35f);
-                float lz = -5.5f - Mathf.Abs(u) * 3.5f;
-                Transform tr = CreateLobe($"WaveSummitBillow_{i}", lobeMeshA, (i % 2 == 0) ? brightSnow : shadowSnow,
-                    new Vector3(lx, ly, lz), new Vector3(sx, sy, sz));
-                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 2.1f + 1.2f); spins.Add(80f + (i % 3) * 18f);
+                float u = (i / 9f) * 2f - 1f;
+                float lx = u * (wallWidth * 0.44f);
+                float sz = Mathf.Lerp(15.5f, 22.5f, 1f - Mathf.Abs(u) * 0.3f);
+                float ly = Mathf.Lerp(10.5f, 15.8f, 1f - Mathf.Abs(u) * 0.3f);
+                Transform tr = CreateCloudBillow($"CloudCrest_{i}", cloudQuad, cloudBright,
+                    new Vector3(lx, ly, 1.4f - Mathf.Abs(u) * 4.0f), new Vector3(sz * 1.15f, sz, 1f));
+                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 1.7f + 0.6f); spins.Add((i % 2 == 0 ? 1f : -1f) * 20f);
             }
-
-            // Solid shadowed glacial-blue snow backing core so no sky gaps ever peek through the wave!
-            Transform core = CreateLobe("WaveBackingCore", lobeMeshB, shadowSnow,
-                new Vector3(0f, wallHeight * 0.36f, -9.5f), new Vector3(wallWidth * 0.96f, wallHeight * 0.85f, 18f));
-            lobes.Add(core); baseYs.Add(wallHeight * 0.36f); phases.Add(0f); spins.Add(18f);
+            for (int i = 0; i < 8; i++)
+            {
+                float u = (i / 7f) * 2f - 1f;
+                float lx = u * (wallWidth * 0.36f);
+                float sz = Mathf.Lerp(16.5f, 23.5f, 1f - Mathf.Abs(u) * 0.3f);
+                float ly = Mathf.Lerp(17.5f, 23.5f, 1f - Mathf.Abs(u) * 0.35f);
+                Transform tr = CreateCloudBillow($"CloudSummit_{i}", cloudQuad, (i % 3 == 0) ? cloudShadow : cloudBright,
+                    new Vector3(lx, ly, -2.5f - Mathf.Abs(u) * 3.5f), new Vector3(sz * 1.2f, sz, 1f));
+                lobes.Add(tr); baseYs.Add(ly); phases.Add(i * 2.1f + 1.1f); spins.Add((i % 2 == 0 ? 1f : -1f) * 15f);
+            }
 
             _rollingLobes = lobes.ToArray();
             _lobeBaseY = baseYs.ToArray();
@@ -507,8 +501,8 @@ namespace AlpineShred
             _crestPlumes = CreateAvalancheParticles("AvalancheCrestPlumes",
                 new Vector3(0f, wallHeight * 0.62f, 4.0f),
                 new Vector3(wallWidth * 0.92f, 10.0f, 11f),
-                rateOverTime: 95f,
-                maxParticles: 180,
+                rateOverTime: 165f,
+                maxParticles: 280,
                 minSize: 7.5f,
                 maxSize: 14.5f,
                 minLifetime: 1.25f,
@@ -548,6 +542,62 @@ namespace AlpineShred
                 b.SetActive(false);
                 _boulders[i] = new RollingBoulder { tr = b.transform, active = false };
             }
+        }
+
+        private Material CreateVolumetricCloudMat(string name, Color tint)
+        {
+            Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
+            Material mat = new Material(sh) { name = name };
+            Texture2D puff = Resources.Load<Texture2D>("VolumetricSnowPuff");
+            if (puff != null)
+            {
+                if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", puff);
+                if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", puff);
+            }
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = 3000;
+            return mat;
+        }
+
+        private Mesh BuildVolumetricCloudBillboardMesh()
+        {
+            Mesh m = new Mesh { name = "AvalancheCloudQuad" };
+            m.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f, 0f),
+                new Vector3( 0.5f, -0.5f, 0f),
+                new Vector3( 0.5f,  0.5f, 0f),
+                new Vector3(-0.5f,  0.5f, 0f),
+            };
+            m.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
+            m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private Transform CreateCloudBillow(string name, Mesh quad, Material mat, Vector3 localPos, Vector3 localScale)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(_waveRoot.transform, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+            go.transform.localScale = localScale;
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = quad;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            return go.transform;
         }
 
         private Transform CreateLobe(string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
@@ -638,7 +688,7 @@ namespace AlpineShred
             {
                 Transform tr = _rollingLobes[i];
                 if (tr == null) continue;
-                tr.Rotate(Vector3.right, _lobeSpinSpeed[i] * speedMul * dt, Space.Self);
+                tr.Rotate(Vector3.forward, _lobeSpinSpeed[i] * speedMul * dt, Space.Self);
                 Vector3 lp = tr.localPosition;
                 lp.y = _lobeBaseY[i] + Mathf.Sin(t * 3.8f + _lobePhase[i]) * 1.15f;
                 tr.localPosition = lp;
